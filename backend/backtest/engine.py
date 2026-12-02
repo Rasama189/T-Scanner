@@ -7,7 +7,10 @@ incrocio EMA/VWAP con conferma in chiusura. Esecuzione:
 - uscite: chiusura oltre l'EMA (regola attuale), chiusura oltre il VWAP, oppure stop/target in multipli di ATR
   (se nella stessa candela vengono toccati entrambi conta lo stop: ipotesi prudente; un gap oltre lo stop si
   esegue all'apertura);
-- commissione applicata su ingresso e uscita; niente slippage né funding.
+- commissione applicata su ingresso e uscita; niente slippage né funding;
+- leva (x1–x10, margine isolato): rendimenti in % del margine = movimento del prezzo × leva; se il prezzo tocca il
+  prezzo di liquidazione (movimento contrario di 1/leva meno il margine di mantenimento) il margine è perso (−100%).
+  Uno stop più vicino della liquidazione scatta prima; un gap oltre la liquidazione perde comunque solo il margine.
 Questo modulo è puro (nessuna rete, nessun database): riceve candele [ts, o, h, l, c, vol] in ordine crescente.
 """
 from __future__ import annotations
@@ -43,6 +46,8 @@ class Params:
     hour_from: int | None = None  # fascia oraria UTC dell'ingresso [from, to)
     hour_to: int | None = None
     mtf: str = "off"  # allineamento richiesto sui timeframe superiori (chiusura ed EMA9 dal lato giusto del VWAP)
+    leverage: float = 1.0  # x1–x10, margine isolato
+    mmr_pct: float = 0.5  # margine di mantenimento in % del nozionale (OKX, primo scaglione: circa 0,4–0,5%)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -62,6 +67,8 @@ class Params:
         p.fee_pct = max(0.0, float(p.fee_pct))
         p.atr_stop, p.atr_target = max(0.1, float(p.atr_stop)), max(0.1, float(p.atr_target))
         p.rvol_min, p.atr_min_pct = max(0.0, float(p.rvol_min or 0)), max(0.0, float(p.atr_min_pct or 0))
+        p.leverage = max(1.0, min(10.0, float(p.leverage or 1)))
+        p.mmr_pct = max(0.0, min(5.0, float(p.mmr_pct)))
         for k in ("hour_from", "hour_to"):
             v = getattr(p, k)
             setattr(p, k, None if v in (None, "") else int(v) % 24)
@@ -160,6 +167,8 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         mtf.append(("1H", htf_alignment(candles, bar_ms, BAR_MS["1H"])))
     mtf = [(name, arr) for name, arr in mtf if BAR_MS[name] > bar_ms]
     fee2 = 2 * p.fee_pct
+    lev = p.leverage
+    liq_move = 1 / lev - p.mmr_pct / 100  # movimento contrario (frazione) che porta alla liquidazione
 
     def blocked(i: int, side: int) -> str | None:
         if rvol is not None and not (rvol[i] >= p.rvol_min):
@@ -185,12 +194,16 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
     def close(i: int, px: float, reason: str):
         nonlocal pos
         side, ep = pos["side"], pos["entry_px"]
-        gross = side * (px / ep - 1) * 100
+        move = side * (px / ep - 1) * 100  # movimento del prezzo a favore, in %
+        gross, net = move * lev, (move - fee2) * lev  # in % del margine
+        liq = reason == "liquidazione" or net <= -100
+        if liq:  # margine isolato: non si perde più del margine
+            gross, net, reason = max(gross, -100.0), -100.0, "liquidazione"
         trades.append({
             "inst": inst, "side": "long" if side == 1 else "short",
             "entry_ts": pos["entry_ts"], "entry_px": ep, "exit_ts": int(candles[i][0]) + bar_ms, "exit_px": px,
-            "bars": i - pos["i"], "gross": gross, "net": gross - fee2, "reason": reason,
-            "mfe": pos["mfe"], "mae": pos["mae"],
+            "bars": i - pos["i"], "move": move, "gross": gross, "net": net, "reason": reason, "liq": liq,
+            "mfe": pos["mfe"] * lev, "mae": max(-100.0, pos["mae"] * lev),
         })
         pos = None
 
@@ -198,8 +211,12 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         ts, o, h, l, c, _ = candles[i]
         if pos and i > pos["i"]:
             side, ep = pos["side"], pos["entry_px"]
-            if p.exit == "atr":
-                st, tg = pos["stop"], pos["target"]
+            lq, st = pos["liq"], pos["stop"]
+            stop_first = st is not None and lq is not None and side * (st - lq) > 0  # lo stop è più vicino della liquidazione
+            if lq is not None and not stop_first and side * ((l if side == 1 else h) - lq) <= 0:
+                close(i, o if side * (o - lq) <= 0 else lq, "liquidazione")
+            elif p.exit == "atr":
+                tg = pos["target"]
                 if side * (o - st) <= 0:
                     close(i, o, "stop (gap)")
                 elif side * ((l if side == 1 else h) - st) <= 0:
@@ -241,6 +258,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             funnel["blocked"]["ATR non pronto"] = funnel["blocked"].get("ATR non pronto", 0) + 1
             continue
         pos = {"side": side, "entry_px": c, "i": i, "entry_ts": int(ts) + bar_ms, "mfe": 0.0, "mae": 0.0,
+               "liq": c * (1 - side * liq_move) if liq_move > 0 else None,
                "stop": c - side * p.atr_stop * a if p.exit == "atr" else None,
                "target": c + side * p.atr_target * a if p.exit == "atr" else None}
     if pos:
@@ -250,12 +268,14 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
 
 # ------------------------------------------------------------------ statistiche
 def stats(trades: list[dict]) -> dict:
-    """Statistiche su rendimenti percentuali per trade a size fissa (niente interesse composto, leva 1x)."""
+    """Statistiche sui rendimenti per trade in % del margine, a margine fisso (somma, niente interesse composto).
+    `compound` è invece il capitale finale se ogni trade usa tutto il capitale come margine: con la leva una sola
+    liquidazione lo azzera (`ruined`)."""
     n = len(trades)
     base = {"count": n, "win_rate": None, "win_rate_gross": None, "avg_net": None, "avg_gross": None,
             "total_net": 0.0, "total_gross": 0.0, "profit_factor": None, "avg_win": None, "avg_loss": None,
             "max_drawdown": 0.0, "avg_bars": None, "best": None, "worst": None, "avg_mfe": None, "avg_mae": None,
-            "win_rate_ci": None, "long": None, "short": None}
+            "win_rate_ci": None, "long": None, "short": None, "liquidations": 0, "compound": 0.0, "ruined": False}
     if not n:
         return base
     net = [t["net"] for t in trades]
@@ -278,6 +298,9 @@ def stats(trades: list[dict]) -> dict:
         side_stats[s] = {"count": len(ts_), "win_rate": (sum(1 for x in ts_ if x > 0) / len(ts_)) if ts_ else None,
                          "total_net": sum(ts_)}
     loss_sum = -sum(losses)
+    cap = 1.0
+    for t in sorted(trades, key=lambda t: t["exit_ts"]):
+        cap *= max(0.0, 1 + t["net"] / 100)
     return {**base,
             "win_rate": wr, "win_rate_gross": sum(1 for x in gross if x > 0) / n, "win_rate_ci": [mid - half, mid + half],
             "avg_net": sum(net) / n, "avg_gross": sum(gross) / n, "total_net": sum(net), "total_gross": sum(gross),
@@ -285,6 +308,7 @@ def stats(trades: list[dict]) -> dict:
             "avg_win": sum(wins) / len(wins) if wins else None, "avg_loss": sum(losses) / len(losses) if losses else None,
             "max_drawdown": dd, "avg_bars": sum(t["bars"] for t in trades) / n, "best": max(net), "worst": min(net),
             "avg_mfe": sum(t["mfe"] for t in trades) / n, "avg_mae": sum(t["mae"] for t in trades) / n,
+            "liquidations": sum(1 for t in trades if t.get("liq")), "compound": (cap - 1) * 100, "ruined": cap <= 0,
             **side_stats}
 
 
@@ -319,23 +343,30 @@ def monte_carlo(nets: list[float], sims: int = 5000, seed: int = 7) -> dict | No
     if n < 5:
         return None
     rng = random.Random(seed)
-    finals, dds = [], []
+    finals, dds, comps = [], [], []
     for _ in range(sims):
         eq = peak = dd = 0.0
+        cap = 1.0
         for _ in range(n):
-            eq += nets[rng.randrange(n)]
+            x = nets[rng.randrange(n)]
+            eq += x
+            cap *= max(0.0, 1 + x / 100)
             if eq > peak:
                 peak = eq
             elif peak - eq > dd:
                 dd = peak - eq
         finals.append(eq)
         dds.append(dd)
+        comps.append((cap - 1) * 100)
     finals.sort()
     dds.sort()
+    ruin = sum(1 for x in comps if x <= -100) / sims
+    comps.sort()
     q = lambda a, x: a[min(len(a) - 1, int(x * len(a)))]
     return {"sims": sims, "p_profit": sum(1 for x in finals if x > 0) / sims,
             "final_p5": q(finals, 0.05), "final_p50": q(finals, 0.5), "final_p95": q(finals, 0.95),
-            "dd_p50": q(dds, 0.5), "dd_p95": q(dds, 0.95)}
+            "dd_p50": q(dds, 0.5), "dd_p95": q(dds, 0.95),
+            "p_ruin": ruin, "compound_p5": q(comps, 0.05), "compound_p50": q(comps, 0.5), "compound_p95": q(comps, 0.95)}
 
 
 def summarize(results: list[dict], p: Params, max_trades: int = 3000) -> dict:

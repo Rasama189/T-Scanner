@@ -120,3 +120,49 @@ def test_params_validation():
         Params.from_dict({"bar": "2m"})
     p = Params.from_dict({"hour_from": "", "hour_to": 25, "unknown": 1})
     assert p.hour_from is None and p.hour_to == 1
+
+
+def test_leverage_scales_returns_on_margin():
+    cs = mk(wave())
+    a = run_instrument("X", cs, Params(fee_pct=0.05))["trades"]
+    b = run_instrument("X", cs, Params(fee_pct=0.05, leverage=5))["trades"]
+    assert len(a) == len(b)
+    for x, y in zip(a, b):
+        assert y["move"] == pytest.approx(x["move"])
+        if not y["liq"]:
+            assert y["net"] == pytest.approx(x["net"] * 5)
+
+
+def test_liquidation_loses_only_the_margin():
+    # long che scende del 15%: a 10x (liquidazione a circa -9,5%) perde tutto il margine, a 1x no
+    closes = wave(300) + [100.0] * 5
+    cs = mk(closes)
+    p10 = Params(fee_pct=0, leverage=10, sides="long")
+    tr = run_instrument("X", cs, p10)["trades"]
+    assert tr
+    # forzo un crollo subito dopo l'ingresso del primo trade
+    i = next(k for k, c in enumerate(cs) if c[0] + BAR == tr[0]["entry_ts"])
+    ep = cs[i][4]
+    crash = [r[:] for r in cs]
+    crash[i + 1] = [crash[i + 1][0], ep, ep, ep * 0.85, ep * 0.86, 1.0]
+    t10 = run_instrument("X", crash, p10)["trades"][0]
+    assert t10["liq"] and t10["net"] == -100 and t10["reason"] == "liquidazione"
+    assert t10["exit_px"] == pytest.approx(ep * (1 - (0.1 - 0.005)))
+    t1 = run_instrument("X", crash, Params(fee_pct=0, leverage=1, sides="long"))["trades"][0]
+    assert not t1["liq"] and t1["net"] > -100
+
+
+def test_tight_stop_fires_before_liquidation():
+    cs = mk(wave(), spread=0.002)
+    p = Params(fee_pct=0, leverage=10, exit="atr", atr_stop=0.5, atr_target=3)
+    for t in run_instrument("X", cs, p)["trades"]:
+        assert not t["liq"]
+
+
+def test_compound_and_ruin():
+    tr = [{"net": 50.0, "gross": 50.0, "side": "long", "exit_ts": 1, "bars": 1, "mfe": 0, "mae": 0},
+          {"net": -100.0, "gross": -100.0, "side": "long", "exit_ts": 2, "bars": 1, "mfe": 0, "mae": 0, "liq": True}]
+    s = stats(tr)
+    assert s["liquidations"] == 1 and s["ruined"] and s["compound"] == pytest.approx(-100)
+    mc = monte_carlo([10.0] * 9 + [-100.0], sims=500)
+    assert 0 < mc["p_ruin"] < 1

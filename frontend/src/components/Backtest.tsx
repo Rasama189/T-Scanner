@@ -29,12 +29,13 @@ interface Form {
   hour_from: number
   hour_to: number
   mtf: 'off' | '15m' | '1H' | 'both'
+  leverage: number
 }
 
 const DEFAULT: Form = {
   universe: 'chart', top: 10, list: '', days: 30, bar: '3m', ema_len: 9, confirm: true, sides: 'both', exit: 'ema',
   atr_stop: 1.5, atr_target: 3, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
-  atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off',
+  atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off', leverage: 1,
 }
 
 function loadForm(): Form {
@@ -86,7 +87,7 @@ export function Backtest() {
     const params = {
       bar: f.bar, ema_len: f.ema_len, confirm: f.confirm, sides: f.sides, exit: f.exit, atr_stop: f.atr_stop,
       atr_target: f.atr_target, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
-      vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf,
+      vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf, leverage: f.leverage,
       hour_from: f.hours ? f.hour_from : null, hour_to: f.hours ? f.hour_to : null,
     }
     setBusy(true)
@@ -113,7 +114,7 @@ export function Backtest() {
         <div className="section-head bt-head">
           <div>
             <span className="strong" style={{ fontSize: 13 }}>Backtest</span>
-            <span className="faint bt-sub">Regole dello scanner su candele storiche OKX · risultati netti di commissioni, size fissa, leva 1x</span>
+            <span className="faint bt-sub">Regole dello scanner su candele storiche OKX · risultati netti di commissioni, in % del margine, margine fisso</span>
           </div>
           <span className="grow" />
           <button className="btn ghost icon" onClick={close} title="Chiudi"><X size={15} /></button>
@@ -160,6 +161,11 @@ export function Backtest() {
                 </div>
               )}
               <Field label="Uscita a tempo" hint="Dopo N candele, 0 = mai"><NumIn value={f.max_bars} onChange={(v) => set('max_bars', v)} /></Field>
+              <Field label="Leva" hint={f.leverage > 1 ? `Margine isolato: liquidazione a circa −${num(100 / f.leverage - 0.5, 1)}% di prezzo` : 'Senza leva: rendimenti = movimento del prezzo'}>
+                <select className="select num" value={f.leverage} onChange={(e) => set('leverage', Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => <option key={v} value={v}>x{v}</option>)}
+                </select>
+              </Field>
               <Field label="Commissione per lato" hint={f.fee_pct == null ? 'Dalla taker del conto paper' : 'Maker OKX base 0,02%, taker 0,05%'}>
                 <NumIn value={fee} step={0.01} suffix="%" onChange={(v) => set('fee_pct', v)} />
               </Field>
@@ -214,7 +220,7 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
   return (
     <div className="bt-results">
       <div className="bt-meta faint num">
-        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
+        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
       </div>
       {Object.keys(r.errors).length > 0 && <p className="bt-err">Storico non disponibile per: {Object.keys(r.errors).map(shortInst).join(', ')}</p>}
       <div className="stats num bt-stats">
@@ -224,6 +230,8 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
         <Stat label="Totale netto" v={pctv(s.total_net, 1)} cls={s.total_net >= 0 ? 'up' : 'down'} was={p && pctv(p.total_net, 1)} sub={`lordo ${pctv(s.total_gross, 1)}`} />
         <Stat label="Media per trade" v={pctv(s.avg_net, 3)} cls={(s.avg_net ?? 0) >= 0 ? 'up' : 'down'} was={p && pctv(p.avg_net, 3)} sub={`lordo ${pctv(s.avg_gross, 3)}`} />
         <Stat label="Drawdown max" v={pctv(-s.max_drawdown, 1)} was={p && pctv(-p.max_drawdown, 1)} />
+        {(r.params.leverage ?? 1) > 1 && <Stat label="Liquidazioni" v={String(s.liquidations ?? 0)} cls={s.liquidations ? 'down' : undefined} was={p && String(p.liquidations ?? 0)} />}
+        <Stat label="Tutto il capitale ogni trade" v={s.ruined ? 'azzerato' : pctv(s.compound, 1)} cls={s.ruined || s.compound < 0 ? 'down' : 'up'} was={p && (p.ruined ? 'azzerato' : pctv(p.compound, 1))} sub="interesse composto" />
         <Stat label="Media vinte / perse" v={`${pctv(s.avg_win, 2)} / ${pctv(s.avg_loss, 2)}`} />
         <Stat label="Durata media" v={s.avg_bars == null ? '–' : duration(s.avg_bars * barMs(r.params.bar))} sub={s.avg_mfe == null ? undefined : `escursione ${pctv(s.avg_mfe, 2)} / ${pctv(s.avg_mae, 2)}`} />
       </div>
@@ -235,6 +243,12 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
             Probabilità di chiudere in utile <strong className={mc.p_profit >= 0.5 ? 'up' : 'down'}>{pctu(mc.p_profit, 0)}</strong>
             <span className="faint"> · risultato: 5% peggiore {pctv(mc.final_p5, 1)}, mediano {pctv(mc.final_p50, 1)}, 5% migliore {pctv(mc.final_p95, 1)} · drawdown mediano {pctv(-mc.dd_p50, 1)}, pessimo {pctv(-mc.dd_p95, 1)}</span>
           </div>
+          {mc.p_ruin != null && (
+            <div className="num">
+              Usando tutto il capitale come margine: probabilità di azzerarlo <strong className={mc.p_ruin > 0.05 ? 'down' : undefined}>{pctu(mc.p_ruin, 0)}</strong>
+              <span className="faint"> · capitale finale: 5% peggiore {pctv(mc.compound_p5, 1)}, mediano {pctv(mc.compound_p50, 1)}, 5% migliore {pctv(mc.compound_p95, 1)}</span>
+            </div>
+          )}
         </div>
       )}
       <Curve curve={r.curve} />
