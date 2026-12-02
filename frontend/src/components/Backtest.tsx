@@ -56,7 +56,7 @@ export function Backtest() {
   const [res, setRes] = useState<any>(null)
   const [prev, setPrev] = useState<any>(null)
   const [busy, setBusy] = useState(false)
-  const [prog, setProg] = useState<{ done: number; total: number; inst: string | null; phase: string } | null>(null)
+  const [prog, setProg] = useState<Prog | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [shown, setShown] = useState(200)
   const close = () => setState({ backtestOpen: false })
@@ -184,23 +184,15 @@ export function Backtest() {
             <div className="bt-actions">
               <button type="button" className="btn sm ghost" onClick={() => setF({ ...DEFAULT, universe: f.universe, list: f.list, top: f.top })} disabled={busy}>Strategia attuale</button>
               <span className="grow" />
-              {busy ? (
-                <button key="cancel" type="button" className="btn danger" onClick={cancel}><Square size={12} /> Annulla</button>
-              ) : (
-                <button key="run" type="submit" className="btn primary"><Play size={12} /> Esegui</button>
-              )}
+              {busy && <button key="cancel" type="button" className="btn sm ghost" onClick={cancel}><Square size={11} /> Annulla</button>}
+              <button key="run" type="submit" className="btn primary" disabled={busy}><Play size={12} /> {busy ? 'In corso…' : 'Esegui'}</button>
             </div>
-            {busy && (
-              <div className="bt-prog num">
-                <div className="bt-bar"><span style={{ width: `${prog ? (prog.done / Math.max(1, prog.total)) * 100 : 3}%` }} /></div>
-                <span className="faint">{prog ? (prog.phase === 'calcolo' ? 'Calcolo dei risultati…' : `Storico ${shortInst(prog.inst ?? '')} · ${prog.done + 1}/${prog.total}`) : 'Avvio…'}</span>
-              </div>
-            )}
             {err && <p className="bt-err" role="alert">{err}</p>}
           </form>
           <div className="bt-res scroll">
+            {busy && <Running prog={prog} />}
             {res ? <Results r={res} prev={prev} shown={shown} more={() => setShown((x) => x + 300)} onPick={(inst) => { select(inst); close() }} /> : (
-              <div className="empty">
+              !busy && <div className="empty">
                 <strong>Nessun test ancora.</strong>
                 Scegli strumenti, periodo e timeframe e premi Esegui. Ingresso alla chiusura della candela del segnale, commissione su ingresso e uscita, nessuno slippage né funding: i risultati sono una stima ottimistica dell'esecuzione reale.
               </div>
@@ -420,6 +412,27 @@ function Hours({ data }: { data: { hour: number; count: number; total_net: numbe
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+type Prog = { done: number; total: number; inst: string | null; phase: string; frac?: number }
+
+/** Avanzamento ben visibile nell'area dei risultati: la prima volta lo storico va scaricato da OKX. */
+function Running({ prog }: { prog: Prog | null }) {
+  const pct = prog ? ((prog.done + (prog.phase === 'dati' ? prog.frac ?? 0 : 0)) / Math.max(1, prog.total)) * 100 : 0
+  const label = !prog ? 'Avvio del test…'
+    : prog.phase === 'calcolo' ? 'Calcolo dei risultati…'
+    : `Scarico lo storico di ${shortInst(prog.inst ?? '')} da OKX · strumento ${prog.done + 1} di ${prog.total}`
+  return (
+    <div className="bt-running" role="status">
+      <div className="bt-running-head num">
+        <strong>Test in corso</strong>
+        <span className="faint">{Math.round(pct)}%</span>
+      </div>
+      <div className="bt-bar big"><span style={{ width: `${Math.max(2, pct)}%` }} /></div>
+      <span className="faint">{label}</span>
+      <span className="faint bt-hint">La prima volta lo storico arriva da OKX (circa 1 minuto per coppia ogni 30 giorni sul 3m e per i timeframe da 15m in su); poi resta salvato e i test durano meno di un secondo.</span>
     </div>
   )
 }

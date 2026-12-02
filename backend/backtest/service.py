@@ -27,7 +27,7 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-async def load_candles(inst: str, bar: str, start: int, end: int) -> list[list[float]]:
+async def load_candles(inst: str, bar: str, start: int, end: int, progress=None) -> list[list[float]]:
     """Candele confermate [ts,o,h,l,c,vol] tra start ed end, scaricando solo quello che manca in cache."""
     bar_ms = BAR_MS[bar]
     have = db.q("SELECT MIN(ts) a, MAX(ts) b FROM bt_candles WHERE inst=? AND bar=?", (inst, bar))[0]
@@ -41,8 +41,25 @@ async def load_candles(inst: str, bar: str, start: int, end: int) -> list[list[f
             ranges.append((start, have["a"] - bar_ms, True))
         if have["b"] + bar_ms < end:
             ranges.append((have["b"] + bar_ms, end, False))
+    total = sum(e - s for s, e, _ in ranges) or 1
+    got = 0
+    chunk = 2000 * bar_ms  # circa 20 pagine di OKX: l'avanzamento si muove durante il download
     for s, e, older in ranges:
-        cs = [c for c in await rest.candles_between(inst, bar, s, e) if c["confirm"]]
+        cs = []
+        hi = e
+        while hi >= s:  # dal più recente al più vecchio, come pagina OKX
+            lo = max(s, hi - chunk + bar_ms)
+            part = await rest.candles_between(inst, bar, lo, hi)
+            cs = part + cs
+            got += hi - lo + bar_ms
+            if progress:
+                progress(min(1.0, got / total))
+            if backtester.cancel:
+                raise ValueError("Backtest annullato")
+            if not part and older:
+                break  # prima della quotazione: niente di più vecchio
+            hi = lo - bar_ms
+        cs = [c for c in sorted({c["ts"]: c for c in cs}.values(), key=lambda c: c["ts"]) if c["confirm"]]
         await asyncio.to_thread(db.many, "INSERT OR REPLACE INTO bt_candles(inst,bar,ts,o,h,l,c,vol) VALUES(?,?,?,?,?,?,?,?)",
                                 [(inst, bar, c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]) for c in cs])
         if older:
@@ -97,7 +114,9 @@ class Backtester:
                     raise ValueError("Backtest annullato")
                 hub.push("backtest_progress", {"done": k, "total": len(names), "inst": inst, "phase": "dati"})
                 try:
-                    cs = await load_candles(inst, src, load_from, end)
+                    def prog(frac, k=k, inst=inst, n=len(names)):
+                        hub.push("backtest_progress", {"done": k, "total": n, "inst": inst, "phase": "dati", "frac": frac})
+                    cs = await load_candles(inst, src, load_from, end, prog)
                 except Exception as e:
                     log.warning("candele %s: %s", inst, e)
                     results.append({"inst": inst, "trades": [], "funnel": {"signals": 0, "in_position": 0, "taken": 0,
