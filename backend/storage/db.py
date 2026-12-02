@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS liquidations (
   inst TEXT NOT NULL, ts INTEGER NOT NULL, px REAL NOT NULL, sz REAL NOT NULL, pos_side TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_liq ON liquidations(inst, ts, px, sz);
+-- candele storiche scaricate per il backtest (solo confermate)
+CREATE TABLE IF NOT EXISTS bt_candles (
+  inst TEXT NOT NULL, bar TEXT NOT NULL, ts INTEGER NOT NULL,
+  o REAL NOT NULL, h REAL NOT NULL, l REAL NOT NULL, c REAL NOT NULL, vol REAL NOT NULL,
+  PRIMARY KEY (inst, bar, ts)
+) WITHOUT ROWID;
 """
 
 

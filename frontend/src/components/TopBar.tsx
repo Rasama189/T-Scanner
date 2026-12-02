@@ -1,4 +1,4 @@
-import { PanelLeft, PanelRight, Settings2 } from 'lucide-react'
+import { FlaskConical, PanelLeft, PanelRight, Settings2 } from 'lucide-react'
 import { setState, useStore } from '../lib/store'
 import { num, signed, hhmm } from '../lib/format'
 import { useNow } from './ui'
@@ -62,6 +62,9 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
         <span className="label">P&amp;L oggi</span>
         <span className={`num strong ${acc && acc.day_pnl > 0 ? 'up' : acc && acc.day_pnl < 0 ? 'down' : ''}`}>{acc ? signed(acc.day_pnl, 2) : '–'}</span>
       </div>
+      <button className="btn ghost sm" title="Backtest: prova le regole dello scanner sullo storico" onClick={() => setState({ backtestOpen: true })}>
+        <FlaskConical size={14} /> Backtest
+      </button>
       <button className="btn ghost icon" title="Impostazioni" onClick={() => setState({ settingsOpen: true })}>
         <Settings2 size={15} />
       </button>

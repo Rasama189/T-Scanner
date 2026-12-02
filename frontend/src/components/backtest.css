@@ -1,0 +1,254 @@
+/* Backtest: pannello grande sopra la dashboard, impostazioni a sinistra e risultati a destra. */
+.bt {
+  position: fixed;
+  inset: 16px;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  max-width: 1240px;
+  margin: 0 auto;
+  background: var(--soot-1);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--r-3);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9);
+  animation: fade 0.2s var(--ease-out);
+  overflow: hidden;
+}
+.bt-head > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.bt-sub {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bt-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 320px 1fr;
+}
+.bt-form {
+  border-right: 1px solid var(--seam);
+  padding: 4px 0 16px;
+  display: flex;
+  flex-direction: column;
+}
+.bt-group {
+  margin: 0;
+  padding: 10px 14px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--seam);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.bt-group legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 2px;
+}
+.bt-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.bt-field {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  align-items: center;
+  gap: 8px;
+}
+.bt-field > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.bt-fhint {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.bt-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.bt-two .bt-field {
+  grid-template-columns: 1fr;
+  gap: 3px;
+}
+.bt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 4px;
+}
+.bt-actions .grow {
+  flex: 1;
+}
+.bt-prog {
+  padding: 6px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+}
+.bt-bar {
+  height: 2px;
+  background: var(--seam);
+  overflow: hidden;
+}
+.bt-bar span {
+  display: block;
+  height: 100%;
+  background: var(--sodium);
+  transition: width 0.25s var(--ease-out);
+}
+.bt-err {
+  margin: 8px 14px 0;
+  color: var(--short-ink);
+  font-size: 11.5px;
+}
+.bt-results .bt-err {
+  margin: 0 16px 8px;
+}
+.bt-res {
+  min-width: 0;
+}
+.bt-results {
+  padding: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+}
+.bt-results > .label {
+  padding: 14px 16px 6px;
+}
+.bt-meta {
+  padding: 10px 16px 8px;
+  font-size: 11px;
+}
+.bt-stats .stat-v {
+  font-size: 15px;
+}
+.bt-was {
+  font-size: 10.5px;
+}
+.bt-mc {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--seam);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.45;
+}
+.bt-curve {
+  padding: 10px 16px 6px;
+}
+.bt-curve canvas {
+  height: 140px;
+}
+.bt-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  padding: 6px 16px 0;
+}
+.bt-cols > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.bt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.bt-table td,
+.bt-table th {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--seam);
+  text-align: right;
+}
+.bt-table td:first-child,
+.bt-table th:first-child {
+  text-align: left;
+}
+.bt-table th {
+  font-weight: 500;
+  color: var(--bone-3);
+  font-size: 10.5px;
+}
+.bt-inst {
+  width: calc(100% - 32px);
+  margin: 0 16px;
+}
+.bt-inst tbody tr,
+.bt-trade {
+  cursor: pointer;
+}
+.bt-inst tbody tr:hover,
+.bt-trade:hover {
+  background: var(--soot-2);
+}
+.bt-results .jr-list {
+  padding: 0 4px;
+}
+.bt-hours {
+  min-width: 0;
+}
+.bt-hgrid {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 2px;
+  height: 120px;
+}
+.bt-h {
+  display: grid;
+  grid-template-rows: 1fr 1fr 14px;
+  font-size: 9.5px;
+  text-align: center;
+}
+.bt-hpos,
+.bt-hneg {
+  display: flex;
+  min-height: 0;
+}
+.bt-hpos {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--seam-2);
+}
+.bt-hneg {
+  align-items: flex-start;
+}
+.bt-hpos span,
+.bt-hneg span {
+  width: 100%;
+  min-height: 1px;
+}
+.up-bg {
+  background: var(--long);
+  opacity: 0.75;
+}
+.down-bg {
+  background: var(--short);
+  opacity: 0.75;
+}
+@media (max-width: 1100px) {
+  .bt {
+    inset: 8px;
+  }
+  .bt-body {
+    grid-template-columns: 270px 1fr;
+  }
+  .bt-sub {
+    display: none;
+  }
+}

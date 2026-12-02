@@ -23,6 +23,7 @@ from backend.okx.rest import BAR_MS, rest
 from backend.paper.account import PaperError
 from backend.paper.engine import paper
 from backend.paper.replay import replay
+import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.scanner.engine import scanner
 from backend.storage.db import db
 from backend.storage.orderflow import recorder

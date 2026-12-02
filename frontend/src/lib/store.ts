@@ -16,6 +16,7 @@ export interface State {
   seen: Record<number, boolean>
   toasts: Toast[]
   settingsOpen: boolean
+  backtestOpen: boolean
   journalVersion: number
   favorites: FavState[]
   stopped: boolean
@@ -44,6 +45,7 @@ let state: State = {
   seen: {},
   toasts: [],
   settingsOpen: false,
+  backtestOpen: false,
   journalVersion: 0,
   favorites: [],
   stopped: false,

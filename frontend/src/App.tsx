@@ -4,6 +4,7 @@ import { SignalsPanel } from './components/Signals'
 import { ChartPanel } from './components/ChartPanel'
 import { AccountPanel } from './components/AccountPanel'
 import { SettingsDrawer } from './components/SettingsDrawer'
+import { Backtest } from './components/Backtest'
 import { Toasts } from './components/Toasts'
 import { askPermission } from './lib/alerts'
 import { useStore } from './lib/store'
@@ -27,6 +28,7 @@ export default function App() {
       <ChartPanel />
       {right && <AccountPanel />}
       <SettingsDrawer />
+      <Backtest />
       <Toasts />
       {!linkOk && (
         <div className="offline" role="alert">

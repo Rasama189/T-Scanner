@@ -104,13 +104,14 @@ class OkxRest:
         data = await self._get(path, params, self.rl_history if history else self.rl_candles)
         return sorted(self._parse_candles(data), key=lambda c: c["ts"])
 
-    async def candles_range(self, inst: str, bar: str, count: int, end: int | None = None) -> list[dict]:
+    async def candles_range(self, inst: str, bar: str, count: int, end: int | None = None,
+                            max_pages: int = 200) -> list[dict]:
         """Scarica almeno `count` candele fino a `end` (escluso), paginando all'indietro."""
         out: dict[int, dict] = {}
         after = end
         use_history = False
         guard = 0
-        while len(out) < count and guard < 200:
+        while len(out) < count and guard < max_pages:
             guard += 1
             try:
                 batch = await self.candles(inst, bar, 300 if not use_history else 100, after, history=use_history)
@@ -133,7 +134,7 @@ class OkxRest:
         bar_ms = BAR_MS[bar]
         end = min(end, int(time.time() * 1000))
         n = max(1, (end - start) // bar_ms + 1)
-        cs = await self.candles_range(inst, bar, n + 2, end=end + bar_ms)
+        cs = await self.candles_range(inst, bar, n + 2, end=end + bar_ms, max_pages=max(200, n // 100 + 30))
         return [c for c in cs if start <= c["ts"] <= end]
 
     async def liquidations(self, inst: str) -> list[list]:
