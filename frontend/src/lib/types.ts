@@ -1,0 +1,185 @@
+export interface Instrument {
+  instId: string
+  base: string
+  quote: string
+  tickSz: number
+  lotSz: number
+  minSz: number
+  ctVal: number
+  lever: number
+}
+
+export interface NewsItem {
+  title: string
+  source: string
+  ts: number
+  url: string
+  sentiment: string | null
+  provider: string
+}
+
+export interface Signal {
+  id: number
+  ts: number
+  close_ts: number
+  inst: string
+  side: 'long' | 'short'
+  confirmed: number
+  price: number
+  ema: number
+  vwap: number
+  vol24h: number | null
+  news: NewsItem[] | null
+  mtf?: Record<string, 'pro' | 'contro' | 'misto'> | null
+}
+
+export interface Tracked {
+  id: number
+  signal_id: number | null
+  inst: string
+  side: 'long' | 'short'
+  entry_px: number
+  entry_ts: number
+  candle_ts: number
+  exit_signal_ts: number | null
+  exit_signal_px: number | null
+  paper_pos: number
+  status: string
+}
+
+export interface Ticker {
+  last: number
+  bid: number
+  ask: number
+  ts: number
+  open24h?: number
+  high24h?: number
+  low24h?: number
+}
+
+export interface Status {
+  connected: boolean
+  instruments: number
+  ready: number
+  warm_total: number
+  warm_done: number
+  next_close: number
+  server_time: number
+  last_scan: { ts?: number; evaluated?: number; signals?: number; unconfirmed?: number; seconds?: number }
+  focus: string | null
+  error?: string
+}
+
+export interface Position {
+  inst: string
+  side: 'long' | 'short'
+  qty: number
+  entry: number
+  leverage: number
+  mode: string
+  margin: number
+  open_ts: number
+  fees: number
+  funding: number
+  realized: number
+  sl: number | null
+  tp: number | null
+  mark: number
+  upnl: number
+  liq: number | null
+  signal_id: number | null
+}
+
+export interface Order {
+  id: number
+  inst: string
+  side: 'buy' | 'sell'
+  type: 'market' | 'limit' | 'stop_market' | 'stop_limit'
+  qty: number
+  px: number | null
+  trigger: number | null
+  reduce_only: boolean
+  sl: number | null
+  tp: number | null
+  ts: number
+  triggered: boolean
+}
+
+export interface Account {
+  name: string
+  balance: number
+  equity: number
+  available: number
+  used_margin: number
+  day_pnl: number
+  positions: Position[]
+  orders: Order[]
+}
+
+export interface FavState {
+  inst: string
+  last: number | null
+  open24h: number | null
+  close: number | null
+  ema: number | null
+  vwap: number | null
+  vol24h: number | null
+  last_signal: { id: number; ts: number; side: 'long' | 'short'; price: number } | null
+  listed: boolean
+}
+
+export interface Settings {
+  favorites: string[]
+  cryptopanic_token_set: boolean
+  quote_ccys: string[]
+  excluded_instruments: string[]
+  paper: {
+    initial_balance: number
+    leverage: number
+    margin_mode: 'isolated' | 'cross'
+    maker_fee: number
+    taker_fee: number
+    funding: boolean
+    market_at_book: boolean
+    maint_margin: number
+  }
+  notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; sound: boolean }
+  orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
+}
+
+export interface ReplayInfo {
+  active: boolean
+  inst: string | null
+  speed: number
+  playing: boolean
+  cursor_ts: number | null
+  end_ts: number | null
+  remaining: number
+}
+
+export interface Candle {
+  ts: number
+  o: number
+  h: number
+  l: number
+  c: number
+  vol: number
+  volCcy?: number
+  confirm: boolean
+}
+
+export interface FootprintCandle {
+  t: number
+  first?: number
+  last?: number
+  levels: [number, number, number][] // prezzo, acquisti, vendite (valuta base)
+}
+
+export interface HeatCol {
+  ts: number
+  step: number
+  b: [number, number][]
+  a: [number, number][]
+}
+
+export type Trade = [number, number, number, number] // ts, px, sz (base), lato (+1 acquisto aggressore)

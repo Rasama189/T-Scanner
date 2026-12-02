@@ -1,0 +1,108 @@
+"""Database SQLite locale: segnali, posizioni seguite, conto paper, diario, registrazioni order flow."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+from backend.config import DB_PATH
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,            -- apertura della candela che ha generato il segnale (ms)
+  close_ts INTEGER NOT NULL,      -- chiusura candela (ms)
+  inst TEXT NOT NULL,
+  side TEXT NOT NULL,
+  confirmed INTEGER NOT NULL,
+  price REAL, ema REAL, vwap REAL, vol24h REAL,
+  news TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_signals_ts ON signals(ts);
+CREATE TABLE IF NOT EXISTS tracked (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  signal_id INTEGER,
+  inst TEXT NOT NULL,
+  side TEXT NOT NULL,
+  entry_px REAL NOT NULL,
+  entry_ts INTEGER NOT NULL,
+  candle_ts INTEGER NOT NULL,     -- candela di riferimento: l'uscita si controlla sulle successive
+  exit_signal_ts INTEGER,
+  exit_signal_px REAL,
+  paper_pos INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'open',
+  closed_ts INTEGER, closed_px REAL
+);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS journal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account TEXT NOT NULL,
+  inst TEXT, side TEXT,
+  entry_px REAL, exit_px REAL, qty REAL,
+  open_ts INTEGER, close_ts INTEGER,
+  fees REAL, funding REAL, pnl REAL,
+  signal_id INTEGER, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS of_trades (
+  inst TEXT NOT NULL, ts INTEGER NOT NULL, px REAL NOT NULL, sz REAL NOT NULL, side INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_oft ON of_trades(inst, ts);
+CREATE TABLE IF NOT EXISTS of_book (
+  inst TEXT NOT NULL, ts INTEGER NOT NULL, step REAL NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_ofb ON of_book(inst, ts);
+CREATE TABLE IF NOT EXISTS liquidations (
+  inst TEXT NOT NULL, ts INTEGER NOT NULL, px REAL NOT NULL, sz REAL NOT NULL, pos_side TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_liq ON liquidations(inst, ts, px, sz);
+"""
+
+
+class DB:
+    def __init__(self, path: Path = DB_PATH):
+        self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.executescript(SCHEMA)
+        # colonne aggiunte dopo la prima versione
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(signals)")}
+        if "mtf" not in cols:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN mtf TEXT")
+        self.lock = threading.RLock()
+
+    def q(self, sql: str, args: tuple = ()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def x(self, sql: str, args: tuple = ()) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            return cur.lastrowid
+
+    def many(self, sql: str, rows: list[tuple]) -> None:
+        if not rows:
+            return
+        with self.lock:
+            self.conn.execute("BEGIN")
+            self.conn.executemany(sql, rows)
+            self.conn.execute("COMMIT")
+
+    # --- kv json ---
+    def get(self, k: str, default=None):
+        r = self.q("SELECT v FROM kv WHERE k=?", (k,))
+        return json.loads(r[0]["v"]) if r else default
+
+    def set(self, k: str, v) -> None:
+        self.x("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
+
+    def prune_orderflow(self, days: int) -> None:
+        cutoff = int(time.time() * 1000) - days * 86_400_000
+        self.x("DELETE FROM of_trades WHERE ts < ?", (cutoff,))
+        self.x("DELETE FROM of_book WHERE ts < ?", (cutoff,))
+        self.x("DELETE FROM liquidations WHERE ts < ?", (cutoff,))
+
+
+db = DB()

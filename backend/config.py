@@ -1,0 +1,94 @@
+"""Configurazione locale: impostazioni utente e token, salvate in data/config.json (mai nel codice)."""
+from __future__ import annotations
+
+import copy
+import json
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+DATA_DIR.mkdir(exist_ok=True)
+CONFIG_PATH = DATA_DIR / "config.json"
+DB_PATH = DATA_DIR / "scanner.db"
+FRONTEND_DIST = ROOT / "frontend" / "dist"
+
+OKX_REST = "https://www.okx.com"
+OKX_WS_PUBLIC = "wss://ws.okx.com:443/ws/v5/public"  # la porta 8443 viene dismessa da OKX
+OKX_WS_BUSINESS = "wss://ws.okx.com:443/ws/v5/business"
+
+DEFAULTS: dict = {
+    "cryptopanic_token": "",
+    "quote_ccys": ["USDT", "USDC"],
+    "excluded_instruments": [],
+    "favorites": [],
+    "paper": {
+        "initial_balance": 10000.0,
+        "leverage": 1,
+        "margin_mode": "isolated",  # isolated | cross
+        "maker_fee": 0.02,  # percentuale
+        "taker_fee": 0.05,  # percentuale
+        "funding": True,
+        "market_at_book": True,
+        "maint_margin": 0.5,  # percentuale, stima per il prezzo di liquidazione
+    },
+    "notifications": {
+        "new_signal": True,
+        "exit_signal": True,
+        "paper_fill": True,
+        "disconnect": True,
+        "sound": True,
+    },
+    "orderflow": {
+        "retention_days": 30,
+        "big_trade_usd": 50000,
+        "big_trade_auto": True,  # soglia calcolata per ogni coppia dai suoi trade
+        "tape_speed_seconds": 10,
+    },
+    "filters": {},  # riservato per la v2
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+class Config:
+    def __init__(self, path: Path = CONFIG_PATH):
+        self.path = path
+        self._lock = threading.Lock()
+        self.data = copy.deepcopy(DEFAULTS)
+        if path.exists():
+            try:
+                self.data = _merge(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        self.save()
+
+    def save(self) -> None:
+        with self._lock:
+            self.path.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def update(self, patch: dict) -> dict:
+        self.data = _merge(self.data, patch)
+        self.save()
+        return self.data
+
+    def public(self) -> dict:
+        """Impostazioni da mandare al browser (il token viene solo segnalato come presente)."""
+        d = copy.deepcopy(self.data)
+        tok = d.pop("cryptopanic_token", "")
+        d["cryptopanic_token_set"] = bool(tok)
+        return d
+
+    def __getitem__(self, k):
+        return self.data[k]
+
+
+config = Config()

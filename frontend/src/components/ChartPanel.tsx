@@ -1,0 +1,382 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { ChevronDown, FastForward, History, Layers, Pause, Play, Ruler, Search, SkipForward, X } from 'lucide-react'
+import { Chart, type Indicators } from '../chart/Chart'
+import { chart as store, loadChart, loadReplayHistory } from '../lib/chartData'
+import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
+import { NO_FAVS, select, toast, useStore } from '../lib/store'
+import { link } from '../lib/ws'
+import { compact, ddhhmm, hhmm, num, pct, px, shortInst } from '../lib/format'
+import { FavStar, Popover, Seg, useNow } from './ui'
+import { NewsPanel } from './NewsPanel'
+import { HelpButton, HelpView } from './HelpView'
+
+const DEFAULT_IND: Indicators = {
+  ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', profile: true,
+  deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
+  walls: true, heatmap: true, sessionStats: true,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true,
+}
+
+function useChart() {
+  return useSyncExternalStore(store.subscribe, () => store.get().version)
+}
+
+export function ChartPanel() {
+  const selected = useStore((s) => s.selected)
+  const replay = useStore((s) => s.replay)
+  const instruments = useStore((s) => s.instruments)
+  const linkOk = useStore((s) => s.link)
+  const bigKey = useStore((s) => `${s.settings?.orderflow.big_trade_auto}|${s.settings?.orderflow.big_trade_usd}`)
+  const [bar, setBar] = useState('3m')
+  const [ind, setInd] = useState<Indicators>(() => ({ ...DEFAULT_IND, ...JSON.parse(localStorage.getItem('indicators') || '{}') }))
+  const [anchorTool, setAnchorTool] = useState(false)
+  const [anchoredRange, setAnchoredRange] = useState<[number, number] | null>(null)
+  useEffect(() => {
+    if (!anchorTool) return
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setAnchorTool(false)
+    window.addEventListener('keydown', esc)
+    return () => window.removeEventListener('keydown', esc)
+  }, [anchorTool])
+  const [menu, setMenu] = useState<DOMRect | null>(null)
+  const [pick, setPick] = useState<DOMRect | null>(null)
+  const [rp, setRp] = useState<DOMRect | null>(null)
+  useChart()
+  const d = store.get()
+
+  useEffect(() => localStorage.setItem('indicators', JSON.stringify(ind)), [ind])
+  useEffect(() => {
+    if (!selected || !linkOk || replay.active || !Object.keys(instruments).length) return
+    loadChart(selected, bar)
+  }, [selected, bar, linkOk, replay.active, Object.keys(instruments).length > 0, bigKey])
+
+  const set = <K extends keyof Indicators>(k: K, v: Indicators[K]) => setInd((x) => ({ ...x, [k]: v }))
+
+  return (
+    <main className="col col-center" aria-label="Grafico">
+      <div className="chart-toolbar">
+        <button className="inst-pick" onClick={(e) => setPick(e.currentTarget.getBoundingClientRect())} disabled={replay.active} title="Cambia strumento">
+          <span className="inst-name">{selected ? shortInst(selected) : 'Scegli strumento'}</span>
+          <ChevronDown size={13} className="faint" />
+        </button>
+        {selected && !replay.active && <FavStar inst={selected} size={15} />}
+        {replay.active ? <span className="tag replay">Replay · conto separato</span> : <Quote inst={selected} />}
+        <span className="grow" />
+        <Seg value={bar} onChange={(v) => setBar(v)} options={[
+          { v: '3m', label: '3m' }, { v: '15m', label: '15m' }, { v: '1H', label: '1h' }, { v: '4H', label: '4h' },
+        ]} />
+        <button className={`btn ghost sm ${menu ? 'on' : ''}`} onClick={(e) => setMenu(e.currentTarget.getBoundingClientRect())} title="Indicatori e livelli di order flow">
+          <Layers size={13} /> <span className="tb-label">Indicatori</span>
+        </button>
+        <button className={`btn ghost sm ${anchorTool ? 'on' : ''}`} onClick={() => setAnchorTool((x) => !x)} title="Trascina sul grafico per un profilo di volume su quell'intervallo">
+          <Ruler size={13} /> <span className="tb-label">Profilo ancorato</span>
+        </button>
+        {!replay.active && (
+          <button className="btn ghost sm" onClick={(e) => setRp(e.currentTarget.getBoundingClientRect())} disabled={!selected} title="Replay delle candele storiche">
+            <History size={13} /> <span className="tb-label">Replay</span>
+          </button>
+        )}
+      </div>
+
+      <div className="chart-area">
+        {d.loading && <div className="chart-loading"><div className="skeleton" style={{ width: 180, height: 10 }} /><span className="faint">Carico le candele di {shortInst(d.inst)}…</span></div>}
+        {d.error && (
+          <div className="chart-loading">
+            <span className="down">Grafico non caricato: {d.error}</span>
+            <button className="btn" onClick={() => selected && loadChart(selected, bar)}>Riprova</button>
+          </div>
+        )}
+        <Chart ind={ind} anchorTool={anchorTool} onAnchorDone={() => setAnchorTool(false)}
+          anchoredRange={anchoredRange} onAnchoredChange={setAnchoredRange} />
+        {anchoredRange && !anchorTool && (
+          <button className="btn sm chart-clear-anchor" onClick={() => setAnchoredRange(null)}>Rimuovi profilo ancorato</button>
+        )}
+        {ind.sessionStats && <SessionBox />}
+        {ind.oi && <OiBox />}
+        <Coverage />
+        {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del profilo · Esc per annullare</div>}
+        {replay.active && <ReplayBar />}
+      </div>
+
+      <NewsPanel inst={replay.active ? replay.inst : selected} />
+
+      {menu && (
+        <IndicatorsMenu anchor={menu} ind={ind} set={set} onClose={() => setMenu(null)}
+          anchoredOn={!!anchoredRange || anchorTool}
+          onAnchored={(on) => {
+            if (on) {
+              setAnchorTool(true)
+              setMenu(null) // chiude il menu: ora si trascina sul grafico
+            } else {
+              setAnchoredRange(null)
+              setAnchorTool(false)
+            }
+          }} />
+      )}
+      {pick && <InstrumentPicker anchor={pick} onClose={() => setPick(null)} />}
+      {rp && selected && <ReplayStart anchor={rp} inst={selected} onClose={() => setRp(null)} />}
+    </main>
+  )
+}
+
+function Quote({ inst }: { inst: string | null }) {
+  const [info, setInfo] = useState<any>(null)
+  useChart()
+  const d = store.get()
+  useEffect(() => {
+    if (!inst) return
+    let alive = true
+    const load = () => link.call('info', { inst }).then((r) => alive && setInfo(r)).catch(() => {})
+    load()
+    const t = setInterval(load, 10_000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [inst])
+  if (!inst) return null
+  const last = d.inst === inst ? d.ticker?.last ?? d.candles[d.candles.length - 1]?.c : info?.ticker?.last
+  const open = info?.ticker?.open24h
+  const ch = last && open ? last / open - 1 : null
+  const tick = d.instrument?.tickSz
+  return (
+    <div className="quote">
+      <span className={`quote-last num ${ch != null ? (ch >= 0 ? 'up' : 'down') : ''}`}>{px(last, tick)}</span>
+      <span className="quote-item"><span className="label">Da 00:00 UTC</span><span className={`num ${ch != null && ch >= 0 ? 'up' : 'down'}`}>{pct(ch)}</span></span>
+      <span className="quote-item"><span className="label">Vol. 24h</span><span className="num">{compact(info?.vol24h)}</span></span>
+      <span className="quote-item" title={info?.funding?.next ? `Prossimo regolamento alle ${hhmm(info.funding.next)}` : ''}>
+        <span className="label">Funding</span><span className="num">{info?.funding ? pct(info.funding.rate, 4) : '–'}</span>
+      </span>
+      <span className="quote-item"><span className="label">Open interest</span><span className="num">{compact(info?.oi?.oi)}</span></span>
+    </div>
+  )
+}
+
+function SessionBox() {
+  useChart()
+  const d = store.get()
+  const st = useMemo(() => {
+    const last = d.candles[d.candles.length - 1]
+    return last && d.barMs <= 3_600_000 ? sessionStats(d.candles, sessionOf(last.ts)) : null
+  }, [d.version - (d.version % 8), d.structVersion])
+  if (!st) return null
+  const tick = d.instrument?.tickSz
+  return (
+    <div className="session-box num" aria-label="Statistiche di sessione">
+      <div><span className="label">IB {st.ibDone ? '' : '(in corso)'}</span> {px(st.ibLow, tick)} – {px(st.ibHigh, tick)}</div>
+      <div><span className="label">Range</span> {px(st.low, tick)} – {px(st.high, tick)}</div>
+      <div><span className="label">Chiusure su</span> {num(st.upPct * 100, 0)}%</div>
+      <div><span className="label">Estensione</span> <span className="up">↑{num(st.extUp, 1)}×</span> <span className="down">↓{num(st.extDown, 1)}×</span></div>
+    </div>
+  )
+}
+
+/** Lettura dell'open interest nell'ultima ora, rispetto al prezzo. */
+function OiBox() {
+  useChart()
+  const d = store.get()
+  if (d.mode !== 'live' || d.oi.length < 3 || !d.candles.length) return null
+  const now = d.oi[d.oi.length - 1]
+  const back = d.oi.find((o) => o[0] >= now[0] - 3_600_000) ?? d.oi[0]
+  const oiCh = back[2] ? now[2] / back[2] - 1 : 0
+  const last = d.candles[d.candles.length - 1]
+  const ref = d.candles.find((c) => c.ts >= back[0]) ?? d.candles[0]
+  const prCh = ref.o ? last.c / ref.o - 1 : 0
+  const r = oiReading(prCh, oiCh)
+  return (
+    <div className={`oi-box ${r.tone}`} title="Open interest = contratti aperti in totale. Fonte: OKX, punti ogni 5 minuti">
+      <span className="label">Open interest 1h</span>
+      <span className="num"><b className={oiCh >= 0 ? 'up' : 'down'}>{pct(oiCh, 2)}</b> · prezzo <b className={prCh >= 0 ? 'up' : 'down'}>{pct(prCh, 2)}</b></span>
+      <span className="oi-read">{r.text}</span>
+    </div>
+  )
+}
+
+function Coverage() {
+  useChart()
+  const d = store.get()
+  if (d.mode === 'replay' || d.loading) return null
+  const from = d.coverage.from
+  return (
+    <div className="coverage" title="Footprint, delta e big trades esistono solo per i periodi registrati: il programma registra sempre la coppia aperta, i preferiti e le coppie in posizione, finché è acceso. La heatmap solo la coppia aperta.">
+      <span className={`rec-dot ${from ? 'on' : ''}`} />
+      {from ? `Order flow registrato da ${ddhhmm(from)} · ${compact(d.coverage.trades)} trade` : 'Registrazione order flow avviata ora'}
+    </div>
+  )
+}
+
+function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: { anchor: DOMRect; ind: Indicators; set: <K extends keyof Indicators>(k: K, v: Indicators[K]) => void; onClose: () => void; anchoredOn: boolean; onAnchored: (on: boolean) => void }) {
+  const [help, setHelp] = useState<string | null>(null)
+  const C = ({ k, label, hint }: { k: keyof Indicators; label: string; hint?: string }) => (
+    <div className="ind-row">
+      <label className="check"><input type="checkbox" checked={!!ind[k]} onChange={(e) => set(k, e.target.checked as any)} />{label}</label>
+      {hint && <span className="faint ind-hint">{hint}</span>}
+      <HelpButton onClick={() => setHelp(k)} label={label} />
+    </div>
+  )
+  return (
+    <Popover anchor={anchor} onClose={onClose} align="right" width={help ? 460 : 340}>
+      {help ? (
+        <HelpView id={help} on={help in ind ? !!ind[help as keyof Indicators] : null}
+          onToggle={(v) => set(help as keyof Indicators, v as any)} onBack={() => setHelp(null)} />
+      ) : (
+        <div className="ind-menu">
+          <div className="ind-group">
+            <div className="label">Prezzo</div>
+            <C k="ema" label="EMA 9" />
+            <C k="vwap" label="VWAP di sessione" />
+            <C k="volume" label="Volume" />
+            <C k="markers" label="Segnali, ingressi e uscite" />
+          </div>
+          <div className="ind-group">
+            <div className="label">Order flow</div>
+            <C k="footprint" label="Footprint" hint="ingrandisci" />
+            {ind.footprint && (
+              <div style={{ padding: '2px 0 6px 21px' }}>
+                <Seg value={ind.fpMode} onChange={(v) => set('fpMode', v)} options={[
+                  { v: 'bidask', label: 'Bid/Ask' }, { v: 'volume', label: 'Volume' }, { v: 'delta', label: 'Delta' },
+                ]} />
+              </div>
+            )}
+            <C k="cvd" label="Delta e CVD" />
+            <C k="divergences" label="Divergenze di delta" />
+            <C k="bigTrades" label="Big trades" />
+            <C k="icebergs" label="Iceberg" hint="stima" />
+            <C k="effort" label="Sforzo sul volume" hint="stima" />
+            <C k="liquidations" label="Liquidazioni" hint="dati OKX" />
+            <C k="oi" label="Open interest" hint="pannello" />
+          </div>
+          <div className="ind-group">
+            <div className="label">Profili e sessione</div>
+            <C k="profile" label="Volume profile" hint="POC · VA 70%" />
+            <C k="deltaProfile" label="Delta profile" />
+            <C k="tpo" label="TPO" hint="30 min" />
+            <C k="sessionStats" label="Statistiche di sessione" />
+            <C k="vwapBands" label="Bande del VWAP" hint="±1σ ±2σ" />
+            <C k="prevDay" label="Livelli di ieri" hint="max, min, POC" />
+            <div className="ind-row">
+              <label className="check"><input type="checkbox" checked={anchoredOn} onChange={(e) => onAnchored(e.target.checked)} />Profilo ancorato</label>
+              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}</span>
+              <HelpButton onClick={() => setHelp('anchored')} label="Profilo ancorato" />
+            </div>
+          </div>
+          <div className="ind-group">
+            <div className="label">Liquidità</div>
+            <C k="heatmap" label="Heatmap della liquidità" />
+            <C k="walls" label="Muri di liquidità" />
+            <C k="zones" label="Zone di liquidità" hint="stima" />
+          </div>
+        </div>
+      )}
+    </Popover>
+  )
+}
+
+function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () => void }) {
+  const instruments = useStore((s) => s.instruments)
+  const favs = useStore((s) => s.settings?.favorites ?? NO_FAVS)
+  const [q, setQ] = useState('')
+  const [i, setI] = useState(0)
+  const list = useMemo(() => {
+    const qq = q.trim().toUpperCase()
+    const all = [...favs.filter((f) => instruments[f]), ...Object.keys(instruments).filter((x) => !favs.includes(x))]
+    const hits = qq ? all.filter((x) => x.includes(qq)).sort((a, b) => (a.startsWith(qq) ? -1 : 0) - (b.startsWith(qq) ? -1 : 0)) : all
+    return hits.slice(0, 60)
+  }, [q, instruments, favs])
+  const choose = (inst: string) => {
+    select(inst)
+    onClose()
+  }
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={280}>
+      <div className="picker">
+        <div className="sig-search" style={{ borderBottom: '1px solid var(--seam)' }}>
+          <Search size={13} className="faint" />
+          <input autoFocus className="sig-search-input" placeholder={`Cerca tra ${Object.keys(instruments).length} perpetual`} value={q}
+            onChange={(e) => { setQ(e.target.value); setI(0) }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') setI((x) => Math.min(list.length - 1, x + 1))
+              if (e.key === 'ArrowUp') setI((x) => Math.max(0, x - 1))
+              if (e.key === 'Enter' && list[i]) choose(list[i])
+            }} />
+        </div>
+        <div className="scroll" style={{ maxHeight: 320 }}>
+          {list.map((x, k) => (
+            <button key={x} className={`menu-item ${k === i ? 'hl' : ''}`} onClick={() => choose(x)} onMouseEnter={() => setI(k)}>
+              <FavStar inst={x} size={12} />
+              <span className="strong">{x.split('-')[0]}</span><span className="faint">-{x.split('-')[1]}</span>
+              <span className="hint">leva max {instruments[x].lever}x</span>
+            </button>
+          ))}
+          {!list.length && <div className="empty">Nessun perpetual corrisponde a “{q}”.</div>}
+        </div>
+      </div>
+    </Popover>
+  )
+}
+
+function ReplayStart({ anchor, inst, onClose }: { anchor: DOMRect; inst: string; onClose: () => void }) {
+  const instrument = useStore((s) => s.instruments[inst])
+  const def = new Date(Date.now() - 86_400_000)
+  def.setMinutes(0, 0, 0)
+  const p = (n: number) => String(n).padStart(2, '0')
+  const [when, setWhen] = useState(`${def.getFullYear()}-${p(def.getMonth() + 1)}-${p(def.getDate())}T${p(def.getHours())}:00`)
+  const [speed, setSpeed] = useState('1')
+  const [busy, setBusy] = useState(false)
+  const start = async () => {
+    setBusy(true)
+    try {
+      const r = await link.call('replay_start', { inst, start_ts: new Date(when).getTime(), speed: Number(speed) })
+      loadReplayHistory(r.history, instrument)
+      onClose()
+    } catch (e: any) {
+      toast({ kind: 'error', title: 'Replay non avviato', body: e.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Popover anchor={anchor} onClose={onClose} align="right" width={280}>
+      <div className="dlg">
+        <div className="dlg-head"><span className="strong">Replay · {shortInst(inst)}</span></div>
+        <div className="dlg-body">
+          <label className="field"><span className="label">Riproduci dal</span>
+            <input className="input num" type="datetime-local" value={when} max={new Date().toISOString().slice(0, 16)} onChange={(e) => setWhen(e.target.value)} />
+          </label>
+          <div className="field"><span className="label">Velocità</span>
+            <Seg full value={speed} onChange={setSpeed} options={[{ v: '1', label: '1x' }, { v: '2', label: '2x' }, { v: '5', label: '5x' }, { v: '10', label: '10x' }]} />
+          </div>
+          <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>1x = una candela al secondo. Gli ordini vanno sul conto di replay, separato da quello live. Footprint solo per i periodi registrati.</p>
+        </div>
+        <div className="dlg-foot">
+          <button className="btn ghost" onClick={onClose}>Annulla</button>
+          <button className={`btn primary ${busy ? 'loading' : ''}`} onClick={start}>Avvia replay</button>
+        </div>
+      </div>
+    </Popover>
+  )
+}
+
+function ReplayBar() {
+  const r = useStore((s) => s.replay)
+  useNow(500)
+  const ctl = (action: string, value?: number) => link.call('replay_control', { action, value }).catch((e) => toast({ kind: 'error', title: 'Replay', body: e.message }))
+  const stop = async () => {
+    await link.call('replay_stop')
+  }
+  return (
+    <div className="replay-bar" role="toolbar" aria-label="Comandi replay">
+      {r.playing ? (
+        <button className="btn icon" onClick={() => ctl('pause')} title="Pausa"><Pause size={14} /></button>
+      ) : (
+        <button className="btn icon primary" onClick={() => ctl('play')} title="Riproduci" disabled={!r.remaining}><Play size={14} /></button>
+      )}
+      <button className="btn icon" onClick={() => ctl('step')} title="Candela successiva" disabled={!r.remaining}><SkipForward size={14} /></button>
+      <FastForward size={13} className="faint" />
+      <Seg value={String(r.speed)} onChange={(v) => ctl('speed', Number(v))} options={[{ v: '1', label: '1x' }, { v: '2', label: '2x' }, { v: '5', label: '5x' }, { v: '10', label: '10x' }]} />
+      <span className="num replay-time">{r.cursor_ts ? ddhhmm(r.cursor_ts) : '–'}</span>
+      <span className="faint num">{r.remaining} candele rimaste</span>
+      <span className="grow" />
+      <button className="btn sm" onClick={stop}><X size={13} /> Esci dal replay</button>
+    </div>
+  )
+}

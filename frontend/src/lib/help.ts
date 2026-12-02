@@ -1,0 +1,377 @@
+// Guida degli indicatori: cos'è, come si legge, come usarlo con la strategia EMA9/VWAP, limiti.
+// I numeri citati (soglie, periodi) sono quelli usati davvero dal programma.
+
+export interface Help {
+  title: string
+  kind: 'prezzo' | 'registrato' | 'stima' | 'sessione' | 'diretta'
+  what: string
+  read: string[]
+  use: string[]
+  limits?: string
+}
+
+export const KIND_LABEL: Record<Help['kind'], string> = {
+  prezzo: 'Dalle candele',
+  registrato: 'Dai trade registrati',
+  stima: 'Stima',
+  sessione: 'Dalla sessione',
+  diretta: 'In tempo reale',
+}
+
+export const HELP: Record<string, Help> = {
+  ema: {
+    title: 'EMA 9',
+    kind: 'prezzo',
+    what: 'Media mobile esponenziale delle ultime 9 chiusure. Dà più peso alle candele recenti (ogni nuova chiusura pesa il 20%), quindi segue il prezzo da vicino. È calcolata come ta.ema di TradingView: stesso valore che vedi lì sugli stessi perpetual OKX.',
+    read: [
+      'La linea chiara sul grafico. Prezzo sopra l’EMA e EMA che sale: spinta rialzista di breve. Prezzo sotto e EMA che scende: spinta ribassista.',
+      'Più il prezzo si allontana dall’EMA, più il movimento è “tirato”: spesso torna a toccarla.',
+      'Un’EMA piatta e attraversata di continuo indica un mercato laterale: gli incroci lì valgono poco.',
+    ],
+    use: [
+      'È metà del segnale: lo scanner cerca l’incrocio dell’EMA9 con il VWAP.',
+      'Conferma d’ingresso: per un long la candela deve chiudere sopra l’EMA9, per uno short sotto.',
+      'Regola d’uscita: per le posizioni “Entrato”, la prima candela successiva che chiude oltre l’EMA9 dal lato sbagliato fa scattare l’uscita.',
+    ],
+    limits: 'Su candele molto ampie l’EMA reagisce in ritardo. Il valore della candela in formazione cambia finché la candela non chiude: lo scanner usa solo candele chiuse.',
+  },
+  vwap: {
+    title: 'VWAP di sessione',
+    kind: 'sessione',
+    what: 'Prezzo medio ponderato per i volumi da inizio sessione: per ogni candela si prende (apertura + massimo + minimo + chiusura) / 4 e lo si pesa con il suo volume. Riparte ogni giorno alle 00:00 UTC (01:00 in Italia, 02:00 con l’ora legale), come TradingView per le crypto.',
+    read: [
+      'La linea azzurra. È il “prezzo giusto” della giornata secondo chi ha scambiato: sopra il VWAP comandano i compratori, sotto i venditori.',
+      'Nelle prime ore della sessione il VWAP si muove molto; più avanza la giornata, più diventa stabile e rispettato.',
+      'Il prezzo che torna sul VWAP e rimbalza è un classico punto di ripartenza del trend.',
+    ],
+    use: [
+      'È l’altra metà del segnale: EMA9 che attraversa il VWAP dal basso verso l’alto = long, dall’alto verso il basso = short.',
+      'Nella scheda Preferiti vedi per ogni coppia se l’ultima chiusura è sopra o sotto il VWAP.',
+      'Un incrocio lontano dal VWAP della sessione precedente o subito dopo le 00:00 UTC è meno affidabile: il VWAP è ancora giovane.',
+    ],
+    limits: 'Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
+  },
+  volume: {
+    title: 'Volume',
+    kind: 'prezzo',
+    what: 'Quantità scambiata in ogni candela, in contratti OKX. Le barre in basso sul grafico sono verdi se la candela ha chiuso in rialzo, rosse se in ribasso.',
+    read: [
+      'Volume che cresce nella direzione del movimento: il movimento ha partecipazione.',
+      'Rottura di un livello con volume basso: più probabile che sia falsa.',
+      'Picco di volume dopo una lunga discesa o salita: spesso è esaurimento o assorbimento (vedi “Sforzo sul volume”).',
+    ],
+    use: [
+      'Prima di premere “Entrato” guarda il volume della candela del segnale: un incrocio con volume sopra la media pesa di più di uno su volume piatto.',
+      'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di USDT lo spread e lo slittamento diventano importanti.',
+    ],
+  },
+  markers: {
+    title: 'Segnali, ingressi e uscite',
+    kind: 'prezzo',
+    what: 'Marcatori sul grafico ricalcolati sullo storico con le stesse regole dello scanner, più le tue posizioni seguite.',
+    read: [
+      'Freccia verde “L” sotto la candela: segnale long confermato. Freccia rossa “S” sopra: segnale short.',
+      'Cerchio chiaro “Entrato”: candela in cui hai segnato l’ingresso.',
+      'Quadrato giallo “Uscita”: candela che ha fatto scattare la regola d’uscita su una posizione seguita, anche se poi l’hai chiusa.',
+    ],
+    use: [
+      'Scorri all’indietro per vedere come si sono comportati i segnali precedenti sulla stessa coppia: è il modo più rapido per capire se in quel momento la strategia funziona su quello strumento.',
+      'Molti segnali alternati a breve distanza = mercato laterale: meglio aspettare.',
+    ],
+    limits: 'Le frecce dei segnali si calcolano sulle candele da 3 minuti, il timeframe dello scanner. Gli incroci non confermati non compaiono sul grafico: li trovi nello Storico con “Mostra incroci non confermati”.',
+  },
+  footprint: {
+    title: 'Footprint',
+    kind: 'registrato',
+    what: 'Radiografia di ogni candela: quanto è stato scambiato a ogni livello di prezzo, separando chi ha comprato a mercato (aggressore in acquisto) da chi ha venduto a mercato. Si costruisce dai singoli trade di OKX.',
+    read: [
+      'Allarga le candele (trascina l’asse del tempo o usa la rotella): le celle compaiono quando c’è spazio, i numeri quando le candele sono larghe.',
+      'Bid/Ask: in ogni colonna, casella rossa a sinistra = vendite a mercato, casella verde a destra = acquisti a mercato, per livello (intestazione VEND. / ACQ. in cima). Più la casella è accesa, più volume. La candela sta sul bordo sinistro della colonna e si ingrossa quando zoomi.',
+      'Con il footprint visibile la heatmap resta attenuata sullo sfondo, per non coprire i numeri.',
+      'Bordo giallo: il POC della candela, il livello con più volume.',
+      'Bordo verde o rosso: squilibrio diagonale 3:1 — gli acquisti a un livello superano di 3 volte le vendite al livello sotto (o viceversa). Più squilibri in fila = una parte domina.',
+      'Modalità Volume: solo il totale per livello. Modalità Delta: acquisti meno vendite per livello, verde se prevalgono gli acquisti.',
+    ],
+    use: [
+      'Su una candela di segnale long, cerca squilibri in acquisto nella parte bassa e POC vicino alla chiusura: conferma che i compratori hanno davvero spinto.',
+      'Squilibri in vendita al massimo di una candela long (o il contrario per lo short) avvertono che qualcuno sta assorbendo: valuta di aspettare la candela successiva.',
+    ],
+    limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3 e 15 minuti.',
+  },
+  cvd: {
+    title: 'Delta per candela e CVD',
+    kind: 'registrato',
+    what: 'Il delta è acquisti a mercato meno vendite a mercato in ogni candela. Il CVD (Cumulative Volume Delta) è la somma dei delta dall’inizio della sessione (azzerato alle 00:00 UTC). Sono nel pannello sotto il grafico: barre per il delta, linea gialla per il CVD.',
+    read: [
+      'Barra verde alta: in quella candela hanno dominato gli acquisti aggressivi. Rossa: le vendite.',
+      'CVD che sale insieme al prezzo: il rialzo è sostenuto da acquisti reali.',
+      'Prezzo che sale con CVD piatto o in discesa: il rialzo è fatto da poco volume o da venditori passivi che si ritirano, quindi è fragile (vedi Divergenze).',
+    ],
+    use: [
+      'Per un long sull’incrocio EMA9/VWAP vuoi un delta positivo sulla candela del segnale e il CVD in salita nelle candele prima.',
+      'Durante una posizione seguita, un CVD che si gira contro di te spesso anticipa la chiusura oltre l’EMA9.',
+    ],
+    limits: 'Le candele senza trade registrati restano vuote nel pannello.',
+  },
+  divergences: {
+    title: 'Divergenze di delta',
+    kind: 'registrato',
+    what: 'Segnala quando prezzo e CVD vanno in direzioni opposte. Il programma cerca massimi e minimi “a pivot” (più alti/bassi delle 3 candele prima e dopo) nella stessa sessione e li confronta con il CVD negli stessi punti.',
+    read: [
+      'Linea rossa tratteggiata sopra due massimi, “div. ribassista”: il prezzo ha fatto un massimo più alto ma il CVD un massimo più basso. Gli acquisti si stanno esaurendo.',
+      'Linea verde sotto due minimi, “div. rialzista”: minimo più basso del prezzo con CVD più alto. Le vendite si stanno esaurendo.',
+    ],
+    use: [
+      'Una divergenza ribassista appena prima di un segnale long è un motivo per non entrare o entrare più piccolo.',
+      'Una divergenza contraria alla tua posizione seguita è un avviso precoce: prepara l’uscita.',
+    ],
+    limits: 'Un pivot è confermato solo 3 candele dopo, quindi la divergenza compare con un po’ di ritardo. Serve il CVD registrato su entrambi i punti.',
+  },
+  bigTrades: {
+    title: 'Big trades',
+    kind: 'registrato',
+    what: 'Bolle sul grafico per le esecuzioni grandi. Trade dello stesso lato nello stesso millisecondo vengono uniti, perché sono un unico ordine a mercato che ha “mangiato” più livelli.',
+    read: [
+      'Bolla verde: grande acquisto a mercato. Rossa: grande vendita. La grandezza cresce con l’importo in USDT (scritto dentro le bolle più grandi).',
+      'La soglia è automatica per ogni coppia: conta come big trade l’1% delle esecuzioni più grandi delle ultime 3 ore (con pochi dati, una stima dal volume delle 24 ore). Così funziona sia su BTC sia sulle monete piccole. La soglia in uso è scritta in cima al Nastro; in Impostazioni → Order flow puoi passare a una soglia fissa.',
+      'Zoomando indietro (candele strette) le bolle di ogni candela si uniscono in un solo cerchio: grande quanto il totale dei big trade, posto al loro prezzo medio, con l’anello verde per la quota di acquisti e rosso per le vendite. Zoomando avanti tornano le bolle singole.',
+    ],
+    use: [
+      'Big trade a favore nella candela del segnale: qualcuno di grosso è entrato nella stessa direzione.',
+      'Big trade contrari che non muovono il prezzo: c’è un compratore (o venditore) passivo che assorbe — spesso un livello che tiene.',
+    ],
+    limits: 'Sul grafico vedi tutte le grandi esecuzioni registrate per lo strumento aperto, anche delle ore precedenti (sotto un quarto della soglia non vengono caricate dallo storico). Solo con candele da 3 minuti per lo storico.',
+  },
+  icebergs: {
+    title: 'Iceberg (stima)',
+    kind: 'stima',
+    what: 'Ordini nascosti che mostrano nel book solo una piccola parte e si ricaricano. Il programma li stima: se a un prezzo, entro 15 secondi, viene eseguito più di 2,5 volte la quantità massima mai visibile a quel prezzo, lì c’è probabilmente un iceberg.',
+    read: [
+      'Rombo giallo con “iceberg?” al prezzo stimato. Se gli aggressori compravano, l’iceberg è in vendita (resistenza); se vendevano, è in acquisto (supporto).',
+    ],
+    use: [
+      'Un iceberg in vendita appena sopra un segnale long è un ostacolo vicino: valuta un target prima di quel livello.',
+      'Un iceberg in acquisto sotto la tua entrata long è un buon riferimento per lo stop (subito sotto).',
+    ],
+    limits: 'È una stima: OKX non pubblica i singoli ordini (dati MBO), quindi possono esserci falsi positivi, soprattutto su coppie poco liquide. Gli iceberg si rilevano solo mentre il grafico è aperto e non vengono salvati: ricaricando la pagina ripartono da zero.',
+  },
+  effort: {
+    title: 'Sforzo sul volume (stima)',
+    kind: 'stima',
+    what: 'Candele con molto volume ma poco movimento: volume oltre 1,8 volte la media delle ultime 20 candele e range sotto 0,6 volte la media. Tanto sforzo, poco risultato: qualcuno sta assorbendo.',
+    read: [
+      'Cerchietto giallo sopra la candela.',
+      'Dopo una salita: i venditori assorbono gli acquisti, possibile fine del rialzo. Dopo una discesa: i compratori assorbono, possibile minimo.',
+    ],
+    use: [
+      'Un segnale che arriva subito dopo una candela di sforzo nella direzione opposta al trend precedente è più interessante: l’assorbimento ha preparato l’inversione.',
+      'Una candela di sforzo contro la tua posizione aperta è un campanello d’allarme.',
+    ],
+    limits: 'Versione nostra dell’idea “effort vs result”, non una copia di indicatori proprietari.',
+  },
+  profile: {
+    title: 'Volume profile di sessione',
+    kind: 'sessione',
+    what: 'Istogramma orizzontale sul lato destro: quanto volume è passato a ogni prezzo dall’inizio della sessione (00:00 UTC).',
+    read: [
+      'POC (barra gialla): il prezzo con più volume, il “magnete” della giornata.',
+      'Value Area (barre più chiare, tra VAL e VAH): la zona dove è passato il 70% del volume. Fuori da quella zona il prezzo è considerato “caro” o “a sconto”.',
+      'Zone con poco volume (barre corte): il prezzo tende ad attraversarle in fretta.',
+    ],
+    use: [
+      'Un long che parte vicino a VAL o al POC con il prezzo che rientra nella Value Area ha spazio fino al POC e a VAH: buoni target.',
+      'Un long che nasce già sopra VAH ha meno spazio e rischia il ritorno nella Value Area.',
+    ],
+    limits: 'Dove mancano i trade registrati il volume di ogni candela è distribuito in modo uniforme tra massimo e minimo: il grafico lo segnala con “profilo stimato”.',
+  },
+  deltaProfile: {
+    title: 'Delta profile',
+    kind: 'registrato',
+    what: 'Per ogni prezzo della sessione, acquisti a mercato meno vendite a mercato. Le barre partono da una linea centrale: verso destra (verde) prevalgono gli acquisti, verso sinistra (rosso) le vendite.',
+    read: [
+      'Livelli con delta molto positivo: lì i compratori hanno spinto con decisione.',
+      'Delta molto negativo a un prezzo dove poi il prezzo è risalito: i venditori sono rimasti intrappolati, spesso quel livello diventa supporto.',
+    ],
+    use: [
+      'Usalo insieme al volume profile: un POC con delta positivo è un supporto più solido per i long.',
+    ],
+    limits: 'Solo sui periodi con trade registrati.',
+  },
+  tpo: {
+    title: 'TPO (Market Profile)',
+    kind: 'sessione',
+    what: 'Ogni periodo di 30 minuti della sessione riceve una lettera (A = 00:00–00:30 UTC, B = 00:30–01:00…). La lettera viene scritta a ogni prezzo toccato in quel periodo. Il risultato mostra quanto tempo il mercato ha passato a ogni prezzo.',
+    read: [
+      'Le prime due lettere (azzurre) formano l’initial balance.',
+      'Righe lunghe: prezzi accettati, dove il mercato si è fermato a lungo.',
+      'Lettere gialle: “single print”, prezzi toccati in un solo periodo. Sono movimenti rapidi e spesso vengono ricoperti più tardi.',
+    ],
+    use: [
+      'I single print sopra o sotto il prezzo attuale sono possibili target: il prezzo tende a tornare a “riempirli”.',
+      'Un segnale che spinge fuori dalla zona più accettata, con nuove lettere che si allungano nella direzione del segnale, indica un mercato che sta cambiando valore.',
+    ],
+    limits: 'Calcolato dalle candele, quindi con la loro risoluzione: compare solo con candele da 3 o 15 minuti (con 1h e 4h le mezz’ore non si distinguono).',
+  },
+  sessionStats: {
+    title: 'Statistiche di sessione',
+    kind: 'sessione',
+    what: 'Riquadro in alto a sinistra e linee azzurre tratteggiate. Initial balance (IB) = massimo e minimo della prima ora di sessione (00:00–01:00 UTC). Range = massimo e minimo del giorno. Chiusure su = percentuale di candele chiuse in rialzo. Estensione = di quante volte l’ampiezza dell’IB il prezzo è uscito sopra (↑) o sotto (↓).',
+    read: [
+      'Estensione bassa (sotto 1×) e prezzo dentro l’IB: giornata di equilibrio, laterale.',
+      'Estensione oltre 1,5–2× da un lato: giornata di trend in quella direzione.',
+      'Chiusure su molto sopra o sotto il 50%: la pressione dominante della giornata.',
+    ],
+    use: [
+      'Nelle giornate laterali i segnali EMA9/VWAP si alternano spesso: meglio prendere solo quelli vicino agli estremi dell’IB.',
+      'Nelle giornate di trend privilegia i segnali nella direzione dell’estensione.',
+    ],
+    limits: 'Non disponibili con candele da 4 ore: la prima ora non si ricava da una candela così lunga.',
+  },
+  heatmap: {
+    title: 'Heatmap della liquidità',
+    kind: 'registrato',
+    what: 'Gli ordini in attesa nel book di OKX disegnati nel tempo: ogni colonna è un’istantanea del book (entro il 3% sopra e sotto il prezzo), ogni rettangolo una fascia di prezzo. Il colore va dalla fuliggine al giallo e al bianco al crescere della quantità in attesa.',
+    read: [
+      'Strisce orizzontali chiare e continue: grossi ordini che restano lì, livelli che il mercato rispetta.',
+      'Una striscia che sparisce appena il prezzo si avvicina: ordine finto o ritirato (“spoofing”), non fidarti.',
+      'Una striscia che viene mangiata dal prezzo: il livello è stato rotto davvero.',
+    ],
+    use: [
+      'Metti il target di un segnale poco prima della prossima striscia chiara nella direzione del trade.',
+      'Uno stop appena dietro una striscia che resiste da tempo è più protetto.',
+    ],
+    limits: 'Il programma salva un’istantanea ogni 5 secondi (più una al secondo in diretta) e solo per lo strumento aperto: la heatmap si riempie col tempo. All’apertura del grafico si caricano le ultime 6 ore registrate. Con il footprint visibile resta attenuata.',
+  },
+  walls: {
+    title: 'Muri di liquidità',
+    kind: 'registrato',
+    what: 'Livelli del book attuale con una quantità oltre 4 volte la media. Sul grafico si guardano i 40 livelli più vicini per lato (linea spessa con la quantità, dall’ultima candela verso destra); nel DOM le righe visibili, in grassetto.',
+    read: [
+      'Muro verde sotto il prezzo: grosso ordine in acquisto, possibile supporto. Muro rosso sopra: grosso ordine in vendita, possibile resistenza.',
+    ],
+    use: [
+      'Evita di entrare in un long con un muro in vendita a pochi tick: lo spazio per il profitto è poco.',
+      'Se un muro viene consumato con big trades, spesso il prezzo accelera nella stessa direzione.',
+    ],
+    limits: 'I muri possono essere ritirati in un attimo: guardali insieme alla heatmap per capire se sono stabili.',
+  },
+  zones: {
+    title: 'Zone di liquidità (stima)',
+    kind: 'stima',
+    what: 'Fasce di prezzo dove negli ultimi minuti registrati (fino a 360 istantanee della heatmap) la quantità in attesa è stata in media oltre 3 volte la mediana. Sono le zone che il book ha difeso con costanza, non un singolo ordine.',
+    read: [
+      'Banda verde: zona difesa in acquisto. Banda rossa: zona difesa in vendita. Vengono mostrate le 6 più forti.',
+    ],
+    use: [
+      'Buoni riferimenti per stop (dietro una zona a favore) e target (prima di una zona contraria).',
+    ],
+    limits: 'Versione nostra dell’idea di “zone” dei software di order flow. Serve un po’ di storico della heatmap.',
+  },
+  anchored: {
+    title: 'Profilo ancorato',
+    kind: 'sessione',
+    what: 'Un volume profile calcolato solo sull’intervallo che scegli tu. Premi “Profilo ancorato” nella barra del grafico e trascina sul grafico dall’inizio alla fine dell’intervallo.',
+    read: [
+      'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
+    ],
+    use: [
+      'Ancoralo dall’inizio di un movimento (per esempio dal segnale) per vedere a che prezzo si è concentrato il volume di quel movimento: se il prezzo ci torna, spesso trova supporto o resistenza.',
+      'Ancoralo su una fase laterale per trovarne il centro di valore prima di una rottura.',
+    ],
+    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele. Si rimuove con “Rimuovi profilo ancorato”.',
+  },
+  dom: {
+    title: 'DOM (scala prezzi)',
+    kind: 'diretta',
+    what: 'Il book di OKX in verticale, centrato sul prezzo attuale. Per ogni prezzo: Bid = quantità in attesa di comprare, Prezzo, Ask = quantità in attesa di vendere, Scambiato = volume eseguito a quel prezzo nella sessione (dai trade registrati). “Raggruppa” unisce 1, 2, 5 o 10 fasce per riga.',
+    read: [
+      'Sopra il prezzo trovi le offerte in vendita (Ask, rosse), sotto le richieste in acquisto (Bid, verdi). La riga tratteggiata è il prezzo attuale.',
+      'Barre più lunghe = più quantità in attesa a quel prezzo. Righe in grassetto = muri, oltre 4 volte la media delle righe visibili.',
+      'Colonna Scambiato: dove si è scambiato di più oggi (come un volume profile in piccolo).',
+      'Prezzo sottolineato: il tuo prezzo di ingresso paper. Prezzo giallo: un tuo ordine in attesa.',
+    ],
+    use: [
+      'Clic su una casella Bid: ordine limite paper di acquisto a quel prezzo, con l’importo del ticket. Clic su Ask: vendita limite.',
+      'Maiuscolo + clic: ordine stop a quel prezzo (per entrare in rottura o per uscire).',
+      'Prima di un ingresso su segnale guarda se c’è un muro contrario a pochi tick: lascia poco spazio al trade.',
+    ],
+    limits: 'Solo in tempo reale e per lo strumento aperto nel grafico: OKX non fornisce lo storico del book, quindi nel replay il DOM non c’è. Mostra le 40 migliori quotazioni per lato.',
+  },
+  tape: {
+    title: 'Nastro (Time & Sales)',
+    kind: 'diretta',
+    what: 'L’elenco delle esecuzioni man mano che avvengono: ora, prezzo, quantità e importo in USDT. Trade dello stesso lato nello stesso millisecondo sono uniti in una riga, perché sono un unico ordine a mercato. Sopra l’elenco: velocità del nastro e bilancio acquisti/vendite.',
+    read: [
+      'Riga verde: qualcuno ha comprato a mercato. Riga rossa: ha venduto a mercato.',
+      'Riga in grassetto con sfondo: big trade, cioè esecuzione sopra la soglia della coppia (scritta in cima al nastro, automatica o fissa).',
+      'Velocità del nastro: esecuzioni al secondo nel periodo impostato (predefinito 10 secondi). Le barrette mostrano l’ultimo minuto, una per secondo; l’ultima è gialla.',
+      'Barra Acq./Vend.: quanto è stato comprato e venduto a mercato nello stesso periodo. Verde lunga = pressione in acquisto.',
+    ],
+    use: [
+      'Un segnale con nastro che accelera e barra verde dominante (per un long) ha più probabilità di partire subito.',
+      'Nastro che rallenta molto dopo un movimento: il movimento perde forza, spesso arriva una pausa o un ritorno verso l’EMA9.',
+      'Molti big trade contrari che non muovono il prezzo: qualcuno assorbe dall’altra parte.',
+    ],
+    limits: 'Solo in tempo reale per lo strumento aperto; all’apertura carica le ultime 400 esecuzioni registrate. Non disponibile nel replay.',
+  },
+  liquidations: {
+    title: 'Liquidazioni',
+    kind: 'diretta',
+    what: 'Posizioni chiuse a forza da OKX perché il margine non bastava più. Arrivano dal canale pubblico delle liquidazioni di OKX, per tutti i perpetual, e il programma le salva sempre; all’apertura del grafico carica anche le ultime 100 dell’exchange. Ogni quadrato è una liquidazione al prezzo di fallimento della posizione.',
+    read: [
+      'Quadrato rosso: long liquidati, cioè vendite forzate. Quadrato verde: short liquidati, acquisti forzati. Più grande il quadrato, più grande l’importo (scritto dentro i più grandi).',
+      'Zoomando indietro si uniscono in un quadrato per candela; la tacca in basso mostra la quota del lato minoritario.',
+      'Una fila di quadrati rossi in discesa è una cascata di liquidazioni: il prezzo scende perché i long vengono chiusi a forza, non per scelta.',
+    ],
+    use: [
+      'Una cascata di liquidazioni spesso segna la fine del movimento: quando i venditori forzati finiscono, il prezzo rimbalza. Un segnale long subito dopo una grossa ondata di long liquidati è più interessante.',
+      'Un segnale nella stessa direzione della cascata (short durante liquidazioni di long) arriva spesso tardi: attenzione al rimbalzo.',
+    ],
+    limits: 'OKX pubblica le liquidazioni in forma riassunta (al massimo una al secondo per coppia), quindi i totali sono indicativi.',
+  },
+  oi: {
+    title: 'Open interest',
+    kind: 'diretta',
+    what: 'Il valore totale dei contratti aperti sulla coppia, in USDT, da OKX (un punto ogni 5 minuti, l’ultimo aggiornato in diretta). Sta in un pannello sotto il grafico; in basso a sinistra un riquadro confronta l’ultima ora di open interest con il prezzo e scrive cosa significa.',
+    read: [
+      'Prezzo su e OI su: entrano nuove posizioni long, il rialzo ha “benzina”.',
+      'Prezzo su e OI giù: il rialzo viene dagli short che chiudono, è più fragile.',
+      'Prezzo giù e OI su: entrano nuovi short, pressione in vendita.',
+      'Prezzo giù e OI giù: escono i long (anche liquidati), il ribasso si sta sfogando.',
+    ],
+    use: [
+      'Prendi i long quando prezzo e OI salgono insieme, e gli short quando il prezzo scende con OI in aumento.',
+      'Un segnale long con OI in calo (solo short che chiudono) merita un target più vicino.',
+    ],
+    limits: 'Lo storico copre le ultime 8 ore circa (100 punti da 5 minuti), poi si allunga finché il grafico resta aperto.',
+  },
+  vwapBands: {
+    title: 'Bande del VWAP',
+    kind: 'sessione',
+    what: 'Linee a 1 e 2 deviazioni standard sopra e sotto il VWAP di sessione, calcolate sugli stessi prezzi (ohlc4) e volumi del VWAP. Misurano quanto il prezzo si è allontanato dal suo prezzo medio della giornata.',
+    read: [
+      'Tra −1σ e +1σ (zona azzurrina): prezzo “normale” per la sessione.',
+      'Oltre ±2σ: prezzo tirato, spesso torna verso il VWAP.',
+      'In un trend forte il prezzo cammina lungo la banda +1σ (o −1σ) senza tornare al VWAP.',
+    ],
+    use: [
+      'Un incrocio long nato vicino al VWAP ha spazio fino a +1σ e +2σ: sono target naturali.',
+      'Un long quando il prezzo è già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP.',
+    ],
+  },
+  prevDay: {
+    title: 'Livelli di ieri',
+    kind: 'sessione',
+    what: 'Massimo, minimo, VWAP finale e profilo (POC, VAH, VAL) della sessione precedente (00:00–24:00 UTC), riportati come linee sulla sessione di oggi.',
+    read: [
+      'Max e min di ieri: livelli che il mercato guarda tutti, spesso fanno da resistenza e supporto.',
+      'VWAP di ieri e POC di ieri: prezzi “di equilibrio” della giornata precedente, il prezzo ci torna spesso.',
+      'Aprire sopra il VAH di ieri e restarci è segno di forza; tornare dentro la Value Area di ieri spesso porta fino al POC.',
+    ],
+    use: [
+      'Usali come target: un long che parte sotto il POC di ieri ha un primo obiettivo lì.',
+      'Uno stop appena oltre il max o il min di ieri è protetto da un livello che tutti vedono.',
+    ],
+    limits: 'Il profilo di ieri è esatto solo dove i trade erano registrati; altrove è stimato dalle candele.',
+  },
+}

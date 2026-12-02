@@ -1,0 +1,751 @@
+// Livelli di order flow disegnati su canvas, allineati al grafico.
+import type { ChartData } from '../lib/chartData'
+import {
+  aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
+  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile,
+} from '../lib/orderflow'
+import { compact, hhmm } from '../lib/format'
+
+const DAY_MS = 86_400_000
+
+export interface Mapper {
+  x: (ts: number) => number | null // centro della candela con quel ts di apertura
+  xt: (ms: number) => number | null // un istante qualsiasi
+  y: (p: number) => number | null
+  spacing: number
+  width: number // area del grafico senza scala prezzi
+  height: number
+  from: number // ts visibili
+  to: number
+  pMin: number
+  pMax: number
+}
+
+export interface Layers {
+  heatmap: boolean
+  footprint: boolean
+  fpMode: 'bidask' | 'volume' | 'delta'
+  profile: boolean
+  deltaProfile: boolean
+  tpo: boolean
+  bigTrades: boolean
+  icebergs: boolean
+  divergences: boolean
+  effort: boolean
+  zones: boolean
+  walls: boolean
+  sessionStats: boolean
+  liquidations: boolean
+  vwapBands: boolean
+  prevDay: boolean
+  anchored: [number, number] | null
+}
+
+const C = {
+  bone: 'rgba(237,228,209,',
+  long: 'rgba(92,201,138,',
+  short: 'rgba(240,93,70,',
+  sodium: 'rgba(240,180,60,',
+  vwap: 'rgba(141,185,218,',
+}
+
+// rampa del calore: fuliggine → brace → sodio → osso
+const HEAT: string[] = (() => {
+  const stops = [
+    [0, [40, 26, 16, 0]],
+    [0.25, [92, 38, 18, 0.16]],
+    [0.5, [176, 82, 28, 0.3]],
+    [0.75, [240, 180, 60, 0.46]],
+    [1, [250, 240, 214, 0.66]],
+  ] as const
+  const out: string[] = []
+  for (let i = 0; i < 64; i++) {
+    const t = i / 63
+    let k = 0
+    while (k < stops.length - 2 && t > stops[k + 1][0]) k++
+    const [t0, a] = stops[k]
+    const [t1, b] = stops[k + 1]
+    const f = (t - t0) / (t1 - t0)
+    const m = (j: number) => a[j] + (b[j] - a[j]) * f
+    out.push(`rgba(${m(0) | 0},${m(1) | 0},${m(2) | 0},${m(3).toFixed(3)})`)
+  }
+  return out
+})()
+
+export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const cols = d.heat
+  if (!cols.length) return
+  // riferimento di intensità: 96° percentile delle quantità visibili
+  const sample: number[] = []
+  for (let i = 0; i < cols.length; i += Math.max(1, Math.floor(cols.length / 200))) {
+    const c = cols[i]
+    if (c.ts < m.from - 600_000 || c.ts > m.to + d.barMs) continue
+    for (const l of c.b) sample.push(l[1])
+    for (const l of c.a) sample.push(l[1])
+  }
+  if (!sample.length) return
+  sample.sort((a, b) => a - b)
+  const ref = sample[Math.floor(sample.length * 0.96)] || 1
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i]
+    const next = cols[i + 1]
+    if (c.ts > m.to + d.barMs) break
+    const endTs = next ? Math.min(next.ts, c.ts + 15_000) : c.ts + 2000
+    if (endTs < m.from - d.barMs) continue
+    const x0 = m.xt(c.ts)
+    const x1 = m.xt(endTs)
+    if (x0 == null || x1 == null || x1 < 0 || x0 > m.width) continue
+    const w = Math.max(1, x1 - x0 + 0.6)
+    for (const side of [c.b, c.a]) {
+      for (const [p, s] of side) {
+        if (p < m.pMin - c.step || p > m.pMax + c.step) continue
+        const y0 = m.y(p + c.step)
+        const y1 = m.y(p)
+        if (y0 == null || y1 == null) continue
+        const t = Math.min(1, s / ref)
+        if (t < 0.1) continue
+        g.fillStyle = HEAT[Math.round(t * 63)]
+        g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
+      }
+    }
+  }
+}
+
+export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {
+  if (L.zones) {
+    for (const z of liquidityZones(d.heat)) {
+      const y0 = m.y(z.hi)
+      const y1 = m.y(z.lo)
+      if (y0 == null || y1 == null) continue
+      g.fillStyle = (z.side === 'bid' ? C.long : C.short) + '0.07)'
+      g.fillRect(0, y0, m.width, Math.max(2, y1 - y0))
+      g.strokeStyle = (z.side === 'bid' ? C.long : C.short) + '0.35)'
+      g.setLineDash([1, 3])
+      g.beginPath()
+      g.moveTo(0, y0 + 0.5)
+      g.lineTo(m.width, y0 + 0.5)
+      g.moveTo(0, y1 - 0.5)
+      g.lineTo(m.width, y1 - 0.5)
+      g.stroke()
+      g.setLineDash([])
+      label(g, 'zona liquidità', 6, y0 - 3, (z.side === 'bid' ? C.long : C.short) + '0.8)', 'left')
+    }
+  }
+  if (L.walls && d.book.bids.length) {
+    const lastX = m.x(d.candles[d.candles.length - 1]?.ts ?? 0) ?? m.width
+    for (const [side, levels] of [['bid', d.book.bids], ['ask', d.book.asks]] as const) {
+      for (const [p, s] of walls(levels)) {
+        const y = m.y(p)
+        if (y == null) continue
+        const col = side === 'bid' ? C.long : C.short
+        g.strokeStyle = col + '0.85)'
+        g.lineWidth = 2
+        g.beginPath()
+        g.moveTo(lastX, y)
+        g.lineTo(m.width, y)
+        g.stroke()
+        g.lineWidth = 1
+        label(g, `muro ${compact(s)}`, m.width - 4, y - 4, col + '0.95)', 'right')
+      }
+    }
+  }
+}
+
+function label(g: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, align: CanvasTextAlign) {
+  g.font = '600 10px Archivo'
+  g.textAlign = align
+  g.textBaseline = 'alphabetic'
+  g.fillStyle = color
+  g.fillText(text, x, y)
+}
+
+/**
+ * Footprint: celle per fascia di prezzo dentro ogni candela visibile.
+ * Come nello schema della guida: candela sottile a sinistra della colonna, poi due caselle per livello,
+ * vendite a mercato (rosso, numero a destra) e acquisti a mercato (verde, numero a sinistra), separate da uno spazio.
+ */
+export const FP_MIN_SPACING = 22
+
+export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, mode: Layers['fpMode']) {
+  if (m.spacing < FP_MIN_SPACING) return
+  const tick = d.instrument?.tickSz ?? 0.0001
+  const pxPerPrice = m.height / Math.max(1e-12, m.pMax - m.pMin)
+  const step = niceStep(14 / pxPerPrice, tick)
+  const colW = m.spacing * 0.94
+  const showText = m.spacing >= 64
+  const gap = showText ? 3 : 1.5
+  const fs = Math.min(11, Math.max(9, m.spacing / 11))
+  for (const c of d.candles) {
+    if (c.ts < m.from - d.barMs || c.ts > m.to) continue
+    const x = m.x(c.ts)
+    if (x == null) continue
+    const left = x - colW / 2
+    const right = x + colW / 2
+    const lv = fpFor(d.fp, c.ts, d.barMs)
+    const has = !!lv && lv.size > 0
+    // con i trade registrati la candela sta sul bordo sinistro della colonna e si ingrossa con lo zoom;
+    // senza trade registrati si disegna una candela normale, larga come nel grafico
+    const up = c.c >= c.o
+    const col = up ? C.long : C.short
+    const bodyW = has ? Math.max(4, Math.min(14, m.spacing * 0.12)) : Math.max(4, Math.min(28, m.spacing * 0.42))
+    const cx = has ? left + bodyW / 2 + 1 : x
+    const yh = m.y(c.h)
+    const yl = m.y(c.l)
+    const yo = m.y(c.o)
+    const yc = m.y(c.c)
+    if (yh != null && yl != null && yo != null && yc != null) {
+      g.strokeStyle = col + '0.9)'
+      g.lineWidth = bodyW >= 10 ? 1.5 : 1
+      g.beginPath()
+      g.moveTo(Math.round(cx) + 0.5, yh)
+      g.lineTo(Math.round(cx) + 0.5, yl)
+      g.stroke()
+      g.lineWidth = 1
+      g.fillStyle = col + (has ? '0.95)' : '0.85)')
+      g.fillRect(Math.round(cx - bodyW / 2) + 0.5, Math.min(yo, yc), bodyW, Math.max(1, Math.abs(yo - yc)))
+    }
+    if (!has) continue
+    const x0 = left + bodyW + 5 // inizio delle celle
+    const mid = (x0 + right) / 2
+    const halfW = (right - x0) / 2 - gap / 2
+    const agg = aggregate(lv, step)
+    let maxV = 0
+    let maxSide = 0
+    let maxAbsD = 0
+    let pocP = 0
+    let topY = Infinity
+    for (const [p, [b, s]] of agg) {
+      if (b + s > maxV) {
+        maxV = b + s
+        pocP = p
+      }
+      maxSide = Math.max(maxSide, b, s)
+      maxAbsD = Math.max(maxAbsD, Math.abs(b - s))
+    }
+    g.font = `560 ${fs}px Archivo`
+    g.textBaseline = 'middle'
+    for (const [p, [b, s]] of agg) {
+      const y0 = m.y(p + step)
+      const y1 = m.y(p)
+      if (y0 == null || y1 == null || y1 < 0 || y0 > m.height) continue
+      topY = Math.min(topY, y0)
+      const h = Math.max(1, y1 - y0 - 1.5)
+      const yt = y0 + 0.75
+      const ym = yt + h / 2
+      if (mode === 'bidask') {
+        g.fillStyle = C.short + (0.14 + (s / (maxSide || 1)) * 0.6).toFixed(3) + ')'
+        g.fillRect(x0, yt, halfW, h)
+        g.fillStyle = C.long + (0.14 + (b / (maxSide || 1)) * 0.6).toFixed(3) + ')'
+        g.fillRect(mid + gap / 2, yt, halfW, h)
+        // squilibrio diagonale 3:1 (acquisti a p contro vendite a p - step, e viceversa)
+        const below = agg.get(bucketOf(p - step, step))
+        if (below && b > 0 && b >= below[1] * 3) {
+          g.strokeStyle = C.long + '1)'
+          g.lineWidth = 1.4
+          g.strokeRect(mid + gap / 2 + 0.7, yt + 0.7, halfW - 1.4, h - 1.4)
+        }
+        const above = agg.get(bucketOf(p + step, step))
+        if (above && s > 0 && s >= above[0] * 3) {
+          g.strokeStyle = C.short + '1)'
+          g.lineWidth = 1.4
+          g.strokeRect(x0 + 0.7, yt + 0.7, halfW - 1.4, h - 1.4)
+        }
+        g.lineWidth = 1
+        if (showText && h >= 9) {
+          g.fillStyle = C.bone + '0.95)'
+          g.textAlign = 'right'
+          g.fillText(compact(s), mid - gap / 2 - 4, ym)
+          g.textAlign = 'left'
+          g.fillText(compact(b), mid + gap / 2 + 4, ym)
+        }
+      } else {
+        const t = mode === 'delta' ? Math.abs(b - s) / (maxAbsD || 1) : (b + s) / (maxV || 1)
+        g.fillStyle = mode === 'delta'
+          ? (b >= s ? C.long : C.short) + (0.12 + t * 0.55).toFixed(3) + ')'
+          : C.bone + (0.06 + t * 0.3).toFixed(3) + ')'
+        g.fillRect(x0, yt, right - x0, h)
+        if (showText && h >= 9) {
+          g.fillStyle = C.bone + '0.95)'
+          g.textAlign = 'center'
+          g.fillText(mode === 'delta' ? (b - s >= 0 ? '+' : '−') + compact(Math.abs(b - s)) : compact(b + s), (x0 + right) / 2, ym)
+        }
+      }
+      if (p === pocP) {
+        g.strokeStyle = C.sodium + '1)'
+        g.lineWidth = 1.6
+        g.strokeRect(x0 - 0.5, yt - 0.5, right - x0 + 1, h + 1)
+        g.lineWidth = 1
+      }
+    }
+    // intestazione della colonna, come nello schema
+    if (showText && mode === 'bidask' && topY > 12 && topY < m.height) {
+      g.font = '650 8.5px Archivo'
+      g.textBaseline = 'alphabetic'
+      g.textAlign = 'right'
+      g.fillStyle = C.short + '0.95)'
+      g.fillText('VEND.', mid - gap / 2 - 4, topY - 4)
+      g.textAlign = 'left'
+      g.fillStyle = C.long + '0.95)'
+      g.fillText('ACQ.', mid + gap / 2 + 4, topY - 4)
+    }
+  }
+}
+
+function sessionCandles(d: ChartData) {
+  const last = d.candles[d.candles.length - 1]
+  if (!last) return { session: 0, cs: [] as typeof d.candles }
+  const session = sessionOf(last.ts)
+  return { session, cs: d.candles.filter((c) => sessionOf(c.ts) === session) }
+}
+
+function profileStep(d: ChartData, m: Mapper, px = 5) {
+  const tick = d.instrument?.tickSz ?? 0.0001
+  const pxPerPrice = m.height / Math.max(1e-12, m.pMax - m.pMin)
+  return niceStep(px / pxPerPrice, tick)
+}
+
+function drawProfileBars(g: CanvasRenderingContext2D, pr: Profile, m: Mapper, step: number, right: number, maxW: number, kind: 'volume' | 'delta') {
+  for (const l of pr.levels) {
+    const y0 = m.y(l.p + step)
+    const y1 = m.y(l.p)
+    if (y0 == null || y1 == null || y1 < 0 || y0 > m.height) continue
+    const h = Math.max(1, y1 - y0 - 0.5)
+    if (kind === 'volume') {
+      const w = (l.v / (pr.max || 1)) * maxW
+      const inVA = pr.val != null && pr.vah != null && l.p >= pr.val && l.p < pr.vah
+      g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : C.bone + (inVA ? '0.16)' : '0.07)')
+      g.fillRect(right - w, y0, w, h)
+    } else {
+      const dlt = l.b - l.s
+      const w = (Math.abs(dlt) / (pr.maxDelta || 1)) * maxW
+      g.fillStyle = (dlt >= 0 ? C.long : C.short) + '0.6)'
+      g.fillRect(dlt >= 0 ? right : right - w, y0, w, h)
+    }
+  }
+}
+
+export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {
+  const { session, cs } = sessionCandles(d)
+  if (!cs.length) return
+  const step = profileStep(d, m)
+  if (L.profile || L.deltaProfile) {
+    const pr = profile(d.candles, d.fp, session, session + 86_400_000, step, d.barMs)
+    if (L.profile) {
+      drawProfileBars(g, pr, m, step, m.width - 2, Math.min(96, m.width * 0.12), 'volume')
+      for (const [p, name] of [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const) {
+        if (p == null) continue
+        const y = m.y(p)
+        if (y == null) continue
+        g.strokeStyle = C.bone + '0.25)'
+        g.setLineDash([3, 3])
+        g.beginPath()
+        g.moveTo(m.width - Math.min(96, m.width * 0.12) - 8, y)
+        g.lineTo(m.width, y)
+        g.stroke()
+        g.setLineDash([])
+        label(g, name, m.width - Math.min(96, m.width * 0.12) - 12, y + 3, C.bone + '0.6)', 'right')
+      }
+      if (pr.estimated) label(g, 'profilo stimato dove mancano i trade registrati', m.width - 4, m.height - 6, C.bone + '0.4)', 'right')
+    }
+    if (L.deltaProfile) {
+      const cx = m.width - (L.profile ? Math.min(96, m.width * 0.12) + 60 : 60)
+      g.strokeStyle = C.bone + '0.15)'
+      g.beginPath()
+      g.moveTo(cx, 0)
+      g.lineTo(cx, m.height)
+      g.stroke()
+      drawProfileBars(g, pr, m, step, cx, 50, 'delta')
+    }
+  }
+  if (L.tpo && d.barMs <= 1_800_000) {  // con candele da 1h o 4h le mezz'ore non si distinguono
+    const tStep = profileStep(d, m, 11)
+    const { rows, single } = tpo(d.candles, session, tStep)
+    const x0 = m.x(session)
+    if (x0 != null) {
+      g.font = '600 9.5px Archivo'
+      g.textAlign = 'left'
+      g.textBaseline = 'middle'
+      for (const [p, letters] of rows) {
+        const y0 = m.y(p + tStep)
+        const y1 = m.y(p)
+        if (y0 == null || y1 == null) continue
+        const yc = (y0 + y1) / 2
+        const isSingle = single.includes(p)
+        letters.forEach((ch, i) => {
+          const x = x0 + i * 7
+          if (x > m.width) return
+          g.fillStyle = isSingle ? C.sodium + '0.9)' : ch === 'A' || ch === 'B' ? C.vwap + '0.75)' : C.bone + '0.42)'
+          g.fillText(ch, x, yc)
+        })
+      }
+    }
+  }
+  if (L.anchored) {
+    const [a, b] = L.anchored
+    const lo = Math.min(a, b)
+    const hi = Math.max(a, b)
+    const pr = profile(d.candles, d.fp, lo, hi, step, d.barMs)
+    const xa = m.x(lo)
+    const xb = m.x(hi)
+    if (xa != null && xb != null) {
+      g.fillStyle = C.vwap + '0.05)'
+      g.fillRect(xa - m.spacing / 2, 0, xb - xa + m.spacing, m.height)
+      g.strokeStyle = C.vwap + '0.4)'
+      g.setLineDash([2, 3])
+      g.strokeRect(xa - m.spacing / 2 + 0.5, 0.5, xb - xa + m.spacing - 1, m.height - 1)
+      g.setLineDash([])
+      const w = Math.max(40, Math.min(160, xb - xa + m.spacing))
+      // profilo che cresce da sinistra dentro l'intervallo
+      for (const l of pr.levels) {
+        const y0 = m.y(l.p + step)
+        const y1 = m.y(l.p)
+        if (y0 == null || y1 == null) continue
+        const ww = (l.v / (pr.max || 1)) * w
+        g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : C.vwap + '0.32)'
+        g.fillRect(xa - m.spacing / 2, y0, ww, Math.max(1, y1 - y0 - 0.5))
+      }
+      label(g, `profilo ancorato ${hhmm(lo)}–${hhmm(hi + d.barMs)}`, xa - m.spacing / 2 + 4, 14, C.vwap + '0.9)', 'left')
+    }
+  }
+}
+
+export function drawSessionLines(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  if (d.barMs > 3_600_000) return // la prima ora non si ricava da candele da 4h
+  const { session } = sessionCandles(d)
+  const st = sessionStats(d.candles, session)
+  if (!st) return
+  const xs = m.x(session) ?? 0
+  const xe = m.x(session + 3_600_000)
+  for (const [p, name] of [[st.ibHigh, 'IB alto'], [st.ibLow, 'IB basso']] as const) {
+    const y = m.y(p)
+    if (y == null) continue
+    g.strokeStyle = C.vwap + '0.5)'
+    g.setLineDash([5, 4])
+    g.beginPath()
+    g.moveTo(Math.max(0, xs), y + 0.5)
+    g.lineTo(m.width, y + 0.5)
+    g.stroke()
+    g.setLineDash([])
+    label(g, name, Math.max(4, xs + 2), y - 3, C.vwap + '0.85)', 'left')
+  }
+  if (xe != null && xe > 0 && xe < m.width) {
+    g.strokeStyle = C.vwap + '0.25)'
+    g.beginPath()
+    g.moveTo(xe, 0)
+    g.lineTo(xe, m.height)
+    g.stroke()
+  }
+  // separatore di sessione (00:00 UTC)
+  if (xs > 0 && xs < m.width) {
+    g.strokeStyle = C.bone + '0.18)'
+    g.setLineDash([1, 3])
+    g.beginPath()
+    g.moveTo(xs - m.spacing / 2, 0)
+    g.lineTo(xs - m.spacing / 2, m.height)
+    g.stroke()
+    g.setLineDash([])
+  }
+}
+
+/** Sotto questa larghezza di candela i big trade si uniscono in un solo cerchio per candela. */
+export const BIG_GROUP_SPACING = 48
+
+export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, threshold: number) {
+  // storico registrato fino al primo trade arrivato in diretta, poi quelli in diretta
+  const liveFrom = d.big.length ? d.big[0].ts : Infinity
+  const all = d.bigHist.length ? [...d.bigHist.filter((t) => t.ts < liveFrom), ...d.big] : d.big
+  const visible = all.filter((t) => t.usd >= threshold && t.ts >= m.from - d.barMs && t.ts <= m.to + d.barMs)
+  g.font = '600 9.5px Archivo'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+
+  if (m.spacing >= BIG_GROUP_SPACING) {
+    // zoom avanti: un cerchio per ogni esecuzione grande
+    for (const t of visible) {
+      const x = m.xt(t.ts)
+      const y = m.y(t.px)
+      if (x == null || y == null) continue
+      const r = Math.max(4, Math.min(28, Math.sqrt(t.usd / threshold) * 5))
+      const col = t.side > 0 ? C.long : C.short
+      g.fillStyle = col + '0.16)'
+      g.strokeStyle = col + '0.9)'
+      g.lineWidth = 1.3
+      g.beginPath()
+      g.arc(x, y, r, 0, Math.PI * 2)
+      g.fill()
+      g.stroke()
+      if (r >= 11) {
+        g.fillStyle = C.bone + '0.95)'
+        g.fillText(compact(t.usd), x, y)
+      }
+    }
+    g.lineWidth = 1
+    return
+  }
+
+  // zoom indietro: un solo cerchio per candela, al prezzo medio dei big trade,
+  // grande quanto il totale, con l'anello diviso tra acquisti (verde) e vendite (rosso)
+  const groups = new Map<number, { buy: number; sell: number; pv: number; usd: number }>()
+  for (const t of visible) {
+    const k = t.ts - (t.ts % d.barMs)
+    const gr = groups.get(k) ?? { buy: 0, sell: 0, pv: 0, usd: 0 }
+    if (t.side > 0) gr.buy += t.usd
+    else gr.sell += t.usd
+    gr.pv += t.px * t.usd
+    gr.usd += t.usd
+    groups.set(k, gr)
+  }
+  const rMax = Math.max(5, Math.min(26, 4 + m.spacing * 1.4))
+  for (const [k, gr] of groups) {
+    const x = m.x(k)
+    const y = m.y(gr.pv / gr.usd)
+    if (x == null || y == null) continue
+    const r = Math.max(4, Math.min(rMax, Math.sqrt(gr.usd / threshold) * 4))
+    const buyShare = gr.buy / gr.usd
+    const dom = buyShare >= 0.5 ? C.long : C.short
+    g.fillStyle = dom + '0.18)'
+    g.beginPath()
+    g.arc(x, y, r, 0, Math.PI * 2)
+    g.fill()
+    // anello: arco verde per la quota di acquisti, rosso per le vendite (partendo dall'alto)
+    const start = -Math.PI / 2
+    const split = start + buyShare * Math.PI * 2
+    g.lineWidth = r >= 10 ? 2.4 : 1.6
+    if (gr.buy > 0) {
+      g.strokeStyle = C.long + '0.95)'
+      g.beginPath()
+      g.arc(x, y, r, start, split)
+      g.stroke()
+    }
+    if (gr.sell > 0) {
+      g.strokeStyle = C.short + '0.95)'
+      g.beginPath()
+      g.arc(x, y, r, split, start + Math.PI * 2)
+      g.stroke()
+    }
+    if (r >= 12) {
+      g.fillStyle = C.bone + '0.95)'
+      g.fillText(compact(gr.usd), x, y)
+    }
+  }
+  g.lineWidth = 1
+}
+
+export function drawIcebergs(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  for (const e of d.icebergs.events) {
+    if (e.ts < m.from - d.barMs) continue
+    const x = m.xt(e.ts)
+    const y = m.y(e.px)
+    if (x == null || y == null) continue
+    g.strokeStyle = C.sodium + '0.95)'
+    g.lineWidth = 1.4
+    g.beginPath()
+    g.moveTo(x, y - 6)
+    g.lineTo(x + 6, y)
+    g.lineTo(x, y + 6)
+    g.lineTo(x - 6, y)
+    g.closePath()
+    g.stroke()
+    label(g, 'iceberg?', x + 8, y + 3, C.sodium + '0.85)', 'left')
+  }
+  g.lineWidth = 1
+}
+
+export function drawDivergencesAndEffort(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {
+  if (L.divergences) {
+    const ds = deltaSeries(d.candles, d.fp, d.barMs)
+    for (const dv of divergences(d.candles, ds)) {
+      const xa = m.x(dv.a.ts)
+      const xb = m.x(dv.b.ts)
+      const ya = m.y(dv.a.p)
+      const yb = m.y(dv.b.p)
+      if (xa == null || xb == null || ya == null || yb == null) continue
+      const off = dv.kind === 'ribassista' ? -8 : 8
+      const col = dv.kind === 'ribassista' ? C.short : C.long
+      g.strokeStyle = col + '0.85)'
+      g.setLineDash([4, 3])
+      g.lineWidth = 1.3
+      g.beginPath()
+      g.moveTo(xa, ya + off)
+      g.lineTo(xb, yb + off)
+      g.stroke()
+      g.setLineDash([])
+      g.lineWidth = 1
+      label(g, `div. ${dv.kind}`, xb + 4, yb + off + (off < 0 ? -2 : 10), col + '0.9)', 'left')
+    }
+  }
+  if (L.effort) {
+    for (const ts of effort(d.candles)) {
+      if (ts < m.from || ts > m.to) continue
+      const c = d.candles.find((x) => x.ts === ts)
+      const x = m.x(ts)
+      const y = c ? m.y(c.h) : null
+      if (x == null || y == null) continue
+      g.strokeStyle = C.sodium + '0.95)'
+      g.lineWidth = 1.4
+      g.beginPath()
+      g.arc(x, y - 9, 3.5, 0, Math.PI * 2)
+      g.stroke()
+      g.lineWidth = 1
+    }
+  }
+}
+
+/** Liquidazioni forzate: quadrati (una posizione chiusa a forza). Rosso = long liquidati, verde = short liquidati. */
+export function drawLiquidations(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const vis = d.liqs.filter((l) => l[0] >= m.from - d.barMs && l[0] <= m.to + d.barMs)
+  if (!vis.length) return
+  // soglia di visibilità: le liquidazioni piccole restano puntini
+  const usd = vis.map((l) => l[1] * l[2]).sort((a, b) => a - b)
+  const ref = usd[Math.floor(usd.length * 0.5)] || 1
+  g.font = '650 9.5px Archivo'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  const square = (x: number, y: number, s: number, longs: number, shorts: number, total: number, label: boolean) => {
+    const col = longs >= shorts ? C.short : C.long
+    g.fillStyle = col + '0.2)'
+    g.fillRect(x - s, y - s, s * 2, s * 2)
+    g.lineWidth = 1.6
+    g.strokeStyle = col + '0.95)'
+    g.strokeRect(x - s, y - s, s * 2, s * 2)
+    // tacca: quota della parte minoritaria
+    if (longs > 0 && shorts > 0) {
+      const minor = longs >= shorts ? C.long : C.short
+      const frac = Math.min(longs, shorts) / (longs + shorts)
+      g.fillStyle = minor + '0.95)'
+      g.fillRect(x - s, y + s - 3, s * 2 * frac, 3)
+    }
+    g.lineWidth = 1
+    if (label) {
+      g.fillStyle = C.bone + '0.95)'
+      g.fillText(compact(total), x, y)
+    }
+  }
+  if (m.spacing >= BIG_GROUP_SPACING) {
+    for (const [ts, px, sz, side] of vis) {
+      const x = m.xt(ts)
+      const y = m.y(px)
+      if (x == null || y == null) continue
+      const v = px * sz
+      const s = Math.max(3, Math.min(20, Math.sqrt(v / ref) * 4))
+      square(x, y, s, side === 'long' ? v : 0, side === 'short' ? v : 0, v, s >= 11)
+    }
+    return
+  }
+  // zoom indietro: un quadrato per candela
+  const groups = new Map<number, { l: number; s: number; pv: number; v: number }>()
+  for (const [ts, px, sz, side] of vis) {
+    const k = ts - (ts % d.barMs)
+    const gr = groups.get(k) ?? { l: 0, s: 0, pv: 0, v: 0 }
+    const v = px * sz
+    if (side === 'long') gr.l += v
+    else gr.s += v
+    gr.pv += px * v
+    gr.v += v
+    groups.set(k, gr)
+  }
+  const sMax = Math.max(4, Math.min(20, 3 + m.spacing * 1.2))
+  for (const [k, gr] of groups) {
+    const x = m.x(k)
+    const y = m.y(gr.pv / gr.v)
+    if (x == null || y == null) continue
+    const s = Math.max(3, Math.min(sMax, Math.sqrt(gr.v / ref) * 3.5))
+    square(x, y, s, gr.l, gr.s, gr.v, s >= 11)
+  }
+}
+
+/** Bande del VWAP a ±1 e ±2 deviazioni standard. */
+export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const bands = vwapBands(d.candles)
+  const pts = (k: number) => {
+    const out: [number, number][] = []
+    for (let i = 0; i < d.candles.length; i++) {
+      const c = d.candles[i]
+      if (c.ts < m.from - d.barMs * 2 || c.ts > m.to + d.barMs) continue
+      // la sessione nuova riparte: interrompe la linea
+      const x = m.x(c.ts)
+      const y = m.y(bands[i].vwap + k * bands[i].sd)
+      if (x == null || y == null) continue
+      if (i > 0 && sessionOf(c.ts) !== sessionOf(d.candles[i - 1].ts)) out.push([NaN, NaN])
+      out.push([x, y])
+    }
+    return out
+  }
+  const line = (p: [number, number][], alpha: number, dash: number[]) => {
+    g.strokeStyle = C.vwap + alpha + ')'
+    g.setLineDash(dash)
+    g.lineWidth = 1.2
+    g.beginPath()
+    let pen = false
+    for (const [x, y] of p) {
+      if (isNaN(x)) {
+        pen = false
+        continue
+      }
+      if (pen) g.lineTo(x, y)
+      else g.moveTo(x, y)
+      pen = true
+    }
+    g.stroke()
+    g.setLineDash([])
+  }
+  const up1 = pts(1)
+  const dn1 = pts(-1)
+  // area tra ±1: il prezzo "normale" della sessione
+  g.fillStyle = C.vwap + '0.05)'
+  let seg: [number, number][] = []
+  const flush = (i: number) => {
+    if (seg.length > 1) {
+      g.beginPath()
+      seg.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y)))
+      for (let j = i - 1; j >= i - seg.length; j--) if (!isNaN(dn1[j]?.[0])) g.lineTo(dn1[j][0], dn1[j][1])
+      g.closePath()
+      g.fill()
+    }
+    seg = []
+  }
+  up1.forEach((p, i) => (isNaN(p[0]) ? flush(i) : seg.push(p)))
+  flush(up1.length)
+  line(up1, 0.55, [4, 3])
+  line(dn1, 0.55, [4, 3])
+  line(pts(2), 0.4, [1, 3])
+  line(pts(-2), 0.4, [1, 3])
+  const last = d.candles.length - 1
+  if (last >= 0) {
+    for (const k of [2, 1, -1, -2]) {
+      const y = m.y(bands[last].vwap + k * bands[last].sd)
+      if (y != null) label(g, `${k > 0 ? '+' : '−'}${Math.abs(k)}σ`, m.width - 6, y - 3, C.vwap + '0.85)', 'right')
+    }
+  }
+}
+
+/** Livelli della sessione precedente come linee orizzontali sulla sessione in corso. */
+export function drawPrevDay(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const tick = d.instrument?.tickSz ?? 0.0001
+  const pxPerPrice = m.height / Math.max(1e-12, m.pMax - m.pMin)
+  const pd = prevDayLevels(d.candles, d.fp, d.barMs, niceStep(5 / pxPerPrice, tick))
+  if (!pd) return
+  const xs = Math.max(0, m.x(pd.session + DAY_MS) ?? 0)
+  const items: [number | null, string, string, number[]][] = [
+    [pd.high, 'Max ieri', C.bone, [6, 3]],
+    [pd.low, 'Min ieri', C.bone, [6, 3]],
+    [pd.vwap, 'VWAP ieri', C.vwap, [2, 3]],
+    [pd.poc, 'POC ieri', C.sodium, [2, 3]],
+    [pd.vah, 'VAH ieri', C.bone, [1, 4]],
+    [pd.val, 'VAL ieri', C.bone, [1, 4]],
+  ]
+  for (const [p, name, col, dash] of items) {
+    if (p == null) continue
+    const y = m.y(p)
+    if (y == null || y < -2 || y > m.height + 2) continue
+    g.strokeStyle = col + (name.startsWith('VA') ? '0.35)' : '0.6)')
+    g.setLineDash(dash)
+    g.lineWidth = 1
+    g.beginPath()
+    g.moveTo(xs, y + 0.5)
+    g.lineTo(m.width, y + 0.5)
+    g.stroke()
+    g.setLineDash([])
+    label(g, name, xs + 4, y - 3, col + '0.85)', 'left')
+  }
+}

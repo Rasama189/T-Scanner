@@ -1,0 +1,13 @@
+.venv/
+data/
+__pycache__/
+*.pyc
+frontend/node_modules/
+.pytest_cache/
+
+# impostazioni locali di Claude e dell'editor
+.claude/settings.local.json
+.impeccable/config.local.json
+# file temporanei
+*.log
+Thumbs.db

@@ -1,0 +1,546 @@
+"""Scanner Crypto OKX EMA9/VWAP — server locale (FastAPI) e dashboard su http://localhost:8000."""
+from __future__ import annotations
+
+import asyncio
+import os
+import logging
+import sys
+import time
+import webbrowser
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.config import FRONTEND_DIST, config
+from backend.hub import hub
+from backend.indicators.core import ema_series, evaluate_series, vwap_series
+from backend.news.service import news
+from backend.okx.market import market
+from backend.okx.rest import BAR_MS, rest
+from backend.paper.account import PaperError
+from backend.paper.engine import paper
+from backend.paper.replay import replay
+from backend.scanner.engine import scanner
+from backend.storage.db import db
+from backend.storage.orderflow import recorder
+
+from logging.handlers import RotatingFileHandler
+
+from backend.config import DATA_DIR
+from backend.supervise import forever, keep, restarts
+
+LOG_DIR = DATA_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+_fmt = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+logging.basicConfig(level=logging.INFO, format=_fmt, handlers=[
+    logging.StreamHandler(sys.stdout),
+    # registro su file: 5 file da 5 MB, il più vecchio si cancella da solo
+    RotatingFileHandler(LOG_DIR / "scanner.log", maxBytes=5_000_000, backupCount=5, encoding="utf-8"),
+])
+STARTED = int(time.time() * 1000)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("main")
+PORT = 8000
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+# ---------------------------------------------------------------- avvio
+async def boot():
+    paper.load()
+    market.start_public()
+    market.listeners_state.append(lambda ok: hub.push("connection", {"connected": ok, "ts": now_ms()}))
+    await paper.start()
+    forever("registrazione order flow", recorder.run)
+    forever("stato", status_loop)
+    forever("registrazione trade preferiti", trade_watch_loop)
+    forever("manutenzione oraria", housekeeping)
+    while True:
+        try:
+            await market.load_instruments()
+            break
+        except Exception as e:
+            log.warning("elenco strumenti non disponibile (%s), nuovo tentativo tra 10 s", e)
+            hub.push("status", {**scanner.status(), "error": f"OKX non raggiungibile: {e}"})
+            await asyncio.sleep(10)
+    insts = list(market.instruments)
+    log.info("strumenti nello scanner: %d", len(insts))
+    await market.refresh_vol24h()
+    await market.start_candles(insts)
+    await scanner.resume_tracking()
+    for inst in config["favorites"]:
+        if inst in market.instruments:
+            await market.need_ticker(inst, "favorite", True)
+    forever("scanner", scanner.run)
+    await scanner.warm(insts)
+    log.info("riscaldamento completato: %d strumenti pronti", len(scanner.ind))
+
+
+def favorites_state() -> list[dict]:
+    """Per ogni preferito: prezzo, variazione da 00:00 UTC, EMA9/VWAP dell'ultima candela chiusa, ultimo segnale."""
+    out = []
+    for inst in config["favorites"]:
+        tk = market.tickers.get(inst)
+        st = scanner.ind.get(inst)
+        ema = vwap = close = None
+        if st and st.candles:
+            close, ema, vwap = st.candles[-1][4], st.ema[-1], st.vwap[-1]
+        sig = db.q("SELECT id, ts, side, price FROM signals WHERE inst=? AND confirmed=1 ORDER BY ts DESC LIMIT 1", (inst,))
+        out.append({"inst": inst, "last": tk["last"] if tk else close, "open24h": tk.get("open24h") if tk else None,
+                    "close": close, "ema": ema, "vwap": vwap, "vol24h": market.vol24h.get(inst),
+                    "last_signal": sig[0] if sig else None, "listed": inst in market.instruments})
+    return out
+
+
+async def trade_watch_loop():
+    """Footprint senza buchi per le coppie che contano: preferiti, posizioni seguite e posizioni paper."""
+    while True:
+        try:
+            if market.public and market.instruments:
+                wanted = set(config["favorites"]) | {t["inst"] for t in scanner.tracked()}
+                wanted |= set(paper.accounts["live"].positions) if "live" in paper.accounts else set()
+                await market.sync_trade_watch(wanted)
+        except Exception as e:
+            log.warning("registrazione trade: %s", e)
+        await asyncio.sleep(10)
+
+
+async def status_loop():
+    while True:
+        await asyncio.sleep(5)
+        hub.push("status", scanner.status())
+        if config["favorites"]:
+            hub.push("favorites", favorites_state())
+        # P&L teorico delle posizioni seguite: prezzi aggiornati
+        tr = scanner.tracked()
+        if tr:
+            hub.push("prices", {t["inst"]: market.tickers.get(t["inst"]) for t in tr})
+
+
+async def housekeeping():
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            added, removed = await market.load_instruments()
+            if removed:
+                await market.stop_candles(removed)
+                scanner.drop(removed)
+            if added:
+                await market.start_candles(added)
+                await scanner.warm(added)
+            await market.refresh_vol24h()
+            await asyncio.to_thread(db.prune_orderflow, int(config["orderflow"]["retention_days"]))
+        except Exception as e:
+            log.warning("aggiornamento orario: %s", e)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    keep(boot())
+    yield
+    paper.save()
+
+
+app = FastAPI(title="Scanner OKX EMA9/VWAP", lifespan=lifespan)
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    await hub.handle(ws)
+
+
+@app.get("/api/journal.csv")
+async def journal_csv(account: str = "live"):
+    return PlainTextResponse(paper.journal_csv(account), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="diario-{account}.csv"'})
+
+
+# ---------------------------------------------------------------- comandi dal browser
+@hub.command("health")
+async def cmd_health():
+    return {"started": STARTED, "uptime_s": int(time.time() - STARTED / 1000), "restarts": restarts,
+            "connected": market.connected, "ready": len(scanner.ind), "instruments": len(market.instruments)}
+
+
+@hub.command("shutdown")
+async def cmd_shutdown():
+    """Spegnimento pulito dalla dashboard: salva il conto e chiude (il lanciatore non lo riavvia)."""
+    keep(_shutdown())
+    return {"ok": True}
+
+
+async def _shutdown():
+    log.info("spegnimento richiesto dalla dashboard")
+    paper.save()
+    hub.push("shutdown", {"ts": now_ms()})
+    await asyncio.sleep(0.5)
+    os._exit(0)
+
+
+@app.post("/api/shutdown")
+async def http_shutdown():
+    keep(_shutdown())
+    return {"ok": True}
+
+
+@hub.command("state")
+async def cmd_state():
+    return {
+        "status": scanner.status(),
+        "settings": config.public(),
+        "instruments": list(market.instruments.values()),
+        "active": scanner.signals(active_only=True),
+        "history": scanner.signals(limit=300),
+        "tracked": scanner.tracked(),
+        "prices": {t["inst"]: market.tickers.get(t["inst"]) for t in scanner.tracked()},
+        "paper": {k: a.snapshot() for k, a in paper.accounts.items()},
+        "replay": replay.info(),
+        "favorites": favorites_state(),
+    }
+
+
+@hub.command("favorite")
+async def cmd_favorite(inst: str, on: bool = True):
+    favs = [f for f in config["favorites"] if f != inst]
+    if on:
+        if inst not in market.instruments:
+            raise ValueError(f"Strumento non disponibile: {inst}")
+        favs.append(inst)
+    config.update({"favorites": favs})
+    await market.need_ticker(inst, "favorite", on)
+    hub.push("settings", config.public())
+    hub.push("favorites", favorites_state())
+    return favs
+
+
+@hub.command("favorites_order")
+async def cmd_favorites_order(order: list[str]):
+    favs = [f for f in order if f in config["favorites"]] + [f for f in config["favorites"] if f not in order]
+    config.update({"favorites": favs})
+    hub.push("favorites", favorites_state())
+    return favs
+
+
+@hub.command("signals")
+async def cmd_signals(include_unconfirmed: bool = False, before: int | None = None, limit: int = 300):
+    return scanner.signals(limit=limit, include_unconfirmed=include_unconfirmed, before=before)
+
+
+@hub.command("chart")
+async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool = True):
+    for _ in range(60):  # subito dopo l'avvio l'elenco degli strumenti arriva in un attimo: aspettalo
+        if market.instruments:
+            break
+        await asyncio.sleep(0.5)
+    if inst not in market.instruments:
+        raise ValueError(f"Strumento non disponibile: {inst}")
+    if focus:
+        await market.set_focus(inst)
+    if bar == "3m" and inst in scanner.ind:
+        st = scanner.ind[inst]
+        # dati identici a quelli dello scanner, con più storico se serve
+        cs = await rest.candles_range(inst, "3m", count)
+    else:
+        cs = await rest.candles_range(inst, bar, count)
+    closed = [c for c in cs if c["confirm"]]
+    rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
+    ema = ema_series([r[4] for r in rows])
+    vw = vwap_series(rows)
+    marks = [m for m in evaluate_series(rows) if m["confirmed"]] if bar == "3m" else []
+    forming = [c for c in cs if not c["confirm"]]
+    start = closed[0]["ts"] if closed else now_ms() - 86_400_000
+    fp = await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1) if bar == "3m" else []
+    heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
+    tk = market.tickers.get(inst)
+    if config["orderflow"].get("big_trade_auto", True):
+        big_thr = await asyncio.to_thread(recorder.auto_big_threshold, inst, market.vol24h.get(inst), now_ms())
+    else:
+        big_thr = float(config["orderflow"]["big_trade_usd"])
+    return {
+        "inst": inst, "bar": bar, "candles": closed + forming, "ema": ema, "vwap": vw, "markers": marks,
+        "instrument": market.instruments[inst], "ticker": tk, "footprint": fp, "heatmap": heat,
+        "trades": await asyncio.to_thread(recorder.recent_trades, inst, 400),
+        "coverage": await asyncio.to_thread(recorder.coverage, inst),
+        "liquidations": await _liquidations(inst, start),
+        "oi_history": await _oi_history(inst),
+        # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
+        "tracked": [t for t in scanner.tracked(include_closed=True)
+                    if t["inst"] == inst and t["entry_ts"] >= start],
+        "big_threshold": big_thr,
+        "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
+        "big": await asyncio.to_thread(recorder.big_trades, inst, start, now_ms() + 1,
+                                       max(100.0, big_thr / 4)) if bar == "3m" else [],
+    }
+
+
+async def _liquidations(inst: str, start: int) -> list[list]:
+    """Liquidazioni registrate + le ultime 100 da OKX (che coprono anche i periodi a programma spento)."""
+    try:
+        ct = market.instruments[inst]["ctVal"]
+        fresh = await rest.liquidations(inst)
+        await asyncio.to_thread(db.many, "INSERT OR IGNORE INTO liquidations(inst,ts,px,sz,pos_side) VALUES(?,?,?,?,?)",
+                                [(inst, r[0], r[1], r[2] * ct, r[3]) for r in fresh])
+    except Exception as e:
+        log.warning("liquidazioni %s: %s", inst, e)
+    return await asyncio.to_thread(recorder.liquidations, inst, start)
+
+
+async def _oi_history(inst: str) -> list[list]:
+    try:
+        return await rest.open_interest_history(inst, "5m", 288)
+    except Exception as e:
+        log.warning("open interest %s: %s", inst, e)
+        return []
+
+
+@hub.command("info")
+async def cmd_info(inst: str):
+    f = market.funding.get(inst)
+    if not f:
+        try:
+            d = await rest.funding_rate(inst)
+            f = {"rate": float(d.get("fundingRate") or 0), "next": int(d.get("fundingTime") or 0)}
+        except Exception:
+            f = None
+    oi = market.oi.get(inst)
+    if not oi:
+        try:
+            d = await rest.open_interest(inst)
+            oi = {"oi": float(d.get("oiCcy") or 0), "ts": int(d.get("ts") or 0)}
+        except Exception:
+            oi = None
+    return {"funding": f, "oi": oi, "ticker": market.tickers.get(inst), "vol24h": market.vol24h.get(inst)}
+
+
+@hub.command("news")
+async def cmd_news(inst: str, force: bool = False):
+    items = await news.for_currency(inst.split("-")[0], force)
+    return {"items": items, "error": news.last_error if not items else None,
+            "provider": "cryptopanic" if config["cryptopanic_token"] else "google"}
+
+
+@hub.command("enter")
+async def cmd_enter(inst: str, side: str, entry_px: float, entry_ts: int | None = None, signal_id: int | None = None,
+                    paper_usd: float | None = None):
+    if paper_usd:
+        await fresh_ticker(inst)
+    t = await scanner.enter(inst, side, float(entry_px), int(entry_ts or now_ms()), signal_id, paper_pos=bool(paper_usd))
+    if paper_usd:
+        tk = market.tickers.get(inst) or {"last": entry_px}
+        qty = float(paper_usd) / tk["last"]
+        try:
+            paper.place("live", inst, "buy" if side == "long" else "sell", "market", qty, signal_id=signal_id)
+        except PaperError as e:
+            db.x("UPDATE tracked SET paper_pos=0 WHERE id=?", (t["id"],))
+            hub.push("tracked", scanner.tracked())
+            raise ValueError(f"Posizione seguita, ma ordine paper rifiutato: {e}")
+    return t
+
+
+@hub.command("exit_tracked")
+async def cmd_exit_tracked(id: int, px: float | None = None):
+    rows = db.q("SELECT * FROM tracked WHERE id=?", (id,))
+    if rows and rows[0]["paper_pos"] and rows[0]["inst"] in paper.accounts["live"].positions:
+        # collegata a una posizione paper: "Uscito" chiude il trade a mercato e il tracking si chiude da sé
+        inst = rows[0]["inst"]
+        tk = market.tickers.get(inst)
+        _paper_call(lambda: paper.accounts["live"].close_position(
+            inst, 1.0, tk["bid"] if tk else None, tk["ask"] if tk else None, "uscito"))
+        paper.push("live")
+        for _ in range(20):
+            await asyncio.sleep(0.05)
+            row = db.q("SELECT status, closed_px, entry_px, side FROM tracked WHERE id=?", (id,))[0]
+            if row["status"] == "closed":
+                break
+        px_ = row["closed_px"] or row["entry_px"]
+        return {"ok": True, "pnl_pct": (px_ / row["entry_px"] - 1) * (1 if row["side"] == "long" else -1), "paper": True}
+    return await scanner.exit(id, px)
+
+
+@hub.command("tracked_history")
+async def cmd_tracked_history():
+    return scanner.tracked(include_closed=True)
+
+
+def _paper_call(fn):
+    try:
+        return fn()
+    except PaperError as e:
+        raise ValueError(str(e))
+
+
+async def fresh_ticker(inst: str, max_age_ms: int = 5000):
+    """Prezzo aggiornato prima di un'esecuzione paper: se la coppia non è in diretta il ticker in memoria può essere vecchio."""
+    tk = market.tickers.get(inst)
+    if tk and now_ms() - int(tk.get("ts") or 0) <= max_age_ms:
+        return tk
+    try:
+        d = await rest.ticker(inst)
+        last = float(d["last"])
+        tk = {**(tk or {}), "last": last, "bid": float(d.get("bidPx") or last), "ask": float(d.get("askPx") or last),
+              "ts": int(d.get("ts") or now_ms()), "open24h": float(d.get("sodUtc0") or 0)}
+        market.tickers[inst] = tk
+        paper.accounts["live"].marks[inst] = last
+    except Exception as e:
+        log.warning("ticker aggiornato %s: %s", inst, e)
+    await market.need_ticker(inst, "paper", True)  # da qui in poi in diretta
+    return tk
+
+
+@hub.command("order")
+async def cmd_order(account: str, inst: str, side: str, type: str, qty: float, px: float | None = None,
+                    trigger: float | None = None, reduce_only: bool = False, sl: float | None = None,
+                    tp: float | None = None):
+    if account == "replay":
+        if replay.inst != inst:
+            raise ValueError("Nel replay si opera solo sullo strumento in riproduzione")
+        last = paper.accounts["replay"].marks.get(inst)
+        return _paper_call(lambda: paper.place(account, inst, side, type, qty, px, trigger, reduce_only, sl, tp,
+                                               bid=last, ask=last))
+    await fresh_ticker(inst)
+    return _paper_call(lambda: paper.place(account, inst, side, type, qty, px, trigger, reduce_only, sl, tp))
+
+
+@hub.command("cancel")
+async def cmd_cancel(account: str, order_id: int | None = None, inst: str | None = None):
+    n = paper.acc(account).cancel(order_id, inst)
+    paper._dirty = True
+    paper.push(account)
+    return {"cancelled": n}
+
+
+@hub.command("modify")
+async def cmd_modify(account: str, order_id: int, px: float | None = None, trigger: float | None = None):
+    _paper_call(lambda: paper.acc(account).modify(order_id, px, trigger))
+    paper._dirty = True
+    paper.push(account)
+    return {"ok": True}
+
+
+@hub.command("sltp")
+async def cmd_sltp(account: str, inst: str, sl: float | None = None, tp: float | None = None,
+                   clear_sl: bool = False, clear_tp: bool = False):
+    _paper_call(lambda: paper.acc(account).set_sltp(inst, sl, tp, clear_sl, clear_tp))
+    paper._dirty = True
+    paper.push(account)
+    return {"ok": True}
+
+
+@hub.command("position_action")
+async def cmd_position_action(account: str, inst: str, action: str):
+    acc = paper.acc(account)
+    tk = (await fresh_ticker(inst)) if account == "live" else None
+    bid = tk["bid"] if tk else acc.marks.get(inst)
+    ask = tk["ask"] if tk else acc.marks.get(inst)
+    if action == "breakeven":
+        _paper_call(lambda: acc.breakeven(inst))
+    elif action == "half":
+        _paper_call(lambda: acc.close_position(inst, 0.5, bid, ask, "chiusura metà"))
+    elif action == "close":
+        _paper_call(lambda: acc.close_position(inst, 1.0, bid, ask, "chiusura manuale"))
+    elif action == "cancel_orders":
+        acc.cancel(inst=inst)
+    else:
+        raise ValueError("Azione sconosciuta")
+    paper._dirty = True
+    paper.push(account)
+    return {"ok": True}
+
+
+@hub.command("paper_reset")
+async def cmd_paper_reset(account: str):
+    paper.reset(account)
+    return paper.accounts[account].snapshot()
+
+
+@hub.command("journal")
+async def cmd_journal(account: str = "live"):
+    if account == "tracked":
+        rows = db.q("SELECT * FROM journal WHERE account='tracked' ORDER BY close_ts DESC LIMIT 1000")
+        return {"trades": rows, "stats": None}
+    return paper.journal(account)
+
+
+@hub.command("settings")
+async def cmd_settings(patch: dict):
+    patch = dict(patch)
+    if "paper" in patch:
+        p = patch["paper"]
+        if "leverage" in p:
+            p["leverage"] = max(1, min(10, int(p["leverage"])))
+        if "margin_mode" in p and p["margin_mode"] not in ("isolated", "cross"):
+            raise ValueError("Modalità margine non valida")
+    config.update(patch)
+    for a in paper.accounts.values():
+        a.settings = config["paper"]
+    news.cache.clear() if "cryptopanic_token" in patch else None
+    hub.push("settings", config.public())
+    return config.public()
+
+
+@hub.command("replay_start")
+async def cmd_replay_start(inst: str, start_ts: int, speed: float = 1.0):
+    return await replay.start(inst, start_ts, speed)
+
+
+@hub.command("replay_control")
+async def cmd_replay_control(action: str, value: float | None = None):
+    return await replay.control(action, value)
+
+
+@hub.command("replay_stop")
+async def cmd_replay_stop():
+    return await replay.stop()
+
+
+@hub.command("focus")
+async def cmd_focus(inst: str | None = None):
+    await market.set_focus(inst)
+    return {"focus": market.focus}
+
+
+# ---------------------------------------------------------------- frontend
+if FRONTEND_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}")
+    async def spa(path: str):
+        f = FRONTEND_DIST / path
+        if path and f.is_file():
+            return FileResponse(f)
+        return FileResponse(FRONTEND_DIST / "index.html")
+
+
+def _port_in_use() -> bool:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", PORT))
+            return False
+        except OSError:
+            return True
+
+
+def main():
+    open_browser = "--no-browser" not in sys.argv
+    if _port_in_use():
+        # già acceso: non ne avvio un secondo, apro solo la dashboard
+        log.info("il programma è già acceso su http://localhost:%d", PORT)
+        if open_browser:
+            webbrowser.open(f"http://localhost:{PORT}")
+        sys.exit(0)
+    if open_browser:
+        import threading
+        threading.Timer(2.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()
+    log.info("avvio su http://localhost:%d (registro in %s)", PORT, LOG_DIR / "scanner.log")
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    sys.exit(3)  # uvicorn è uscito da solo: codice di errore, il lanciatore lo riavvia
+
+
+if __name__ == "__main__":
+    main()

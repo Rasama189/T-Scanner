@@ -1,0 +1,440 @@
+// Calcoli di order flow sul lato dashboard, a partire da trade e book registrati dal programma.
+import type { Candle, HeatCol, Trade } from './types'
+
+export const DAY = 86_400_000
+export const sessionOf = (ts: number) => ts - (ts % DAY)
+
+export type Levels = Map<number, [number, number]> // prezzo → [acquisti, vendite]
+
+export function bucketOf(p: number, step: number) {
+  return Math.round(Math.floor(p / step + 1e-9) * step * 1e10) / 1e10
+}
+
+/** Aggrega i livelli di una candela in fasce di prezzo. */
+export function aggregate(levels: Levels | undefined, step: number): Map<number, [number, number]> {
+  const out = new Map<number, [number, number]>()
+  if (!levels) return out
+  for (const [p, [b, s]] of levels) {
+    const k = bucketOf(p, step)
+    const v = out.get(k)
+    if (v) {
+      v[0] += b
+      v[1] += s
+    } else out.set(k, [b, s])
+  }
+  return out
+}
+
+export function levelsDelta(levels: Levels | undefined) {
+  if (!levels) return null
+  let d = 0
+  let v = 0
+  for (const [, [b, s]] of levels) {
+    d += b - s
+    v += b + s
+  }
+  return { delta: d, volume: v }
+}
+
+export interface ProfileLevel {
+  p: number
+  v: number
+  b: number
+  s: number
+}
+export interface Profile {
+  levels: ProfileLevel[]
+  poc: number | null
+  vah: number | null
+  val: number | null
+  max: number
+  maxDelta: number
+  estimated: boolean
+}
+
+/** Profilo di volume (e delta) su un intervallo: usa i trade registrati, altrimenti stima dalla candela. */
+export function profile(candles: Candle[], fp: Map<number, Levels>, from: number, to: number, step: number, barMs: number): Profile {
+  const acc = new Map<number, ProfileLevel>()
+  let estimated = false
+  const add = (p: number, v: number, b: number, s: number) => {
+    const k = bucketOf(p, step)
+    const x = acc.get(k)
+    if (x) {
+      x.v += v
+      x.b += b
+      x.s += s
+    } else acc.set(k, { p: k, v, b, s })
+  }
+  for (const c of candles) {
+    if (c.ts < from || c.ts > to) continue
+    const lv = fpFor(fp, c.ts, barMs)
+    if (lv && lv.size) {
+      for (const [p, [b, s]] of lv) add(p, b + s, b, s)
+    } else {
+      estimated = true
+      const vol = c.volCcy ?? c.vol
+      const lo = bucketOf(c.l, step)
+      const n = Math.max(1, Math.round((bucketOf(c.h, step) - lo) / step) + 1)
+      for (let i = 0; i < n; i++) add(lo + i * step, vol / n, 0, 0)
+    }
+  }
+  const levels = [...acc.values()].sort((a, b) => a.p - b.p)
+  let max = 0
+  let maxDelta = 0
+  let poc: number | null = null
+  let total = 0
+  for (const l of levels) {
+    total += l.v
+    if (l.v > max) {
+      max = l.v
+      poc = l.p
+    }
+    maxDelta = Math.max(maxDelta, Math.abs(l.b - l.s))
+  }
+  // Value Area 70%: si allarga dal POC verso il lato con più volume
+  let vah: number | null = null
+  let val: number | null = null
+  if (poc != null) {
+    let i = levels.findIndex((l) => l.p === poc)
+    let lo = i
+    let hi = i
+    let sum = levels[i].v
+    while (sum < total * 0.7 && (lo > 0 || hi < levels.length - 1)) {
+      const up = hi < levels.length - 1 ? levels[hi + 1].v : -1
+      const dn = lo > 0 ? levels[lo - 1].v : -1
+      if (up >= dn) sum += levels[++hi].v
+      else sum += levels[--lo].v
+    }
+    vah = levels[hi].p + step
+    val = levels[lo].p
+  }
+  return { levels, poc, vah, val, max, maxDelta, estimated }
+}
+
+/** Footprint per una candela del timeframe visualizzato (unisce le candele 3m registrate). */
+export function fpFor(fp: Map<number, Levels>, ts: number, barMs: number): Levels | undefined {
+  if (barMs === 180_000) return fp.get(ts)
+  let out: Levels | undefined
+  for (let t = ts; t < ts + barMs; t += 180_000) {
+    const lv = fp.get(t)
+    if (!lv) continue
+    if (!out) out = new Map()
+    for (const [p, [b, s]] of lv) {
+      const v = out.get(p)
+      if (v) {
+        v[0] += b
+        v[1] += s
+      } else out.set(p, [b, s])
+    }
+  }
+  return out
+}
+
+/** TPO: lettere per periodo da 30 minuti su ogni fascia di prezzo toccata. */
+export function tpo(candles: Candle[], session: number, step: number) {
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXabcdefghijklmnopqrstuvwx'
+  const rows = new Map<number, string[]>()
+  for (const c of candles) {
+    if (sessionOf(c.ts) !== session) continue
+    const period = Math.floor((c.ts - session) / 1_800_000)
+    const letter = LETTERS[period] ?? '?'
+    const lo = bucketOf(c.l, step)
+    const n = Math.round((bucketOf(c.h, step) - lo) / step) + 1
+    for (let i = 0; i < n; i++) {
+      const k = Math.round((lo + i * step) * 1e10) / 1e10
+      const r = rows.get(k) ?? []
+      if (r[r.length - 1] !== letter) r.push(letter)
+      rows.set(k, r)
+    }
+  }
+  const single = [...rows.entries()].filter(([, l]) => l.length === 1).map(([p]) => p)
+  return { rows, single }
+}
+
+export interface SessionStats {
+  session: number
+  ibHigh: number
+  ibLow: number
+  ibDone: boolean
+  high: number
+  low: number
+  upPct: number
+  extUp: number
+  extDown: number
+  open: number
+}
+
+/** Statistiche di sessione: initial balance (prima ora), range, % chiusure al rialzo, estensione. */
+export function sessionStats(candles: Candle[], session: number): SessionStats | null {
+  const cs = candles.filter((c) => sessionOf(c.ts) === session)
+  if (!cs.length) return null
+  const ibEnd = session + 3_600_000
+  const ib = cs.filter((c) => c.ts < ibEnd)
+  const ibHigh = Math.max(...ib.map((c) => c.h))
+  const ibLow = Math.min(...ib.map((c) => c.l))
+  const high = Math.max(...cs.map((c) => c.h))
+  const low = Math.min(...cs.map((c) => c.l))
+  const ibR = ibHigh - ibLow || 1e-12
+  return {
+    session,
+    ibHigh,
+    ibLow,
+    ibDone: cs[cs.length - 1].ts + 180_000 >= ibEnd,
+    high,
+    low,
+    upPct: cs.filter((c) => c.c > c.o).length / cs.length,
+    extUp: Math.max(0, high - ibHigh) / ibR,
+    extDown: Math.max(0, ibLow - low) / ibR,
+    open: cs[0].o,
+  }
+}
+
+/** Delta e CVD per candela (CVD azzerato a inizio sessione). Null dove non ci sono trade registrati. */
+export function deltaSeries(candles: Candle[], fp: Map<number, Levels>, barMs: number) {
+  const out: { ts: number; delta: number | null; cvd: number | null }[] = []
+  let sess = -1
+  let cvd = 0
+  for (const c of candles) {
+    const s = sessionOf(c.ts)
+    if (s !== sess) {
+      sess = s
+      cvd = 0
+    }
+    const d = levelsDelta(fpFor(fp, c.ts, barMs))
+    if (d) {
+      cvd += d.delta
+      out.push({ ts: c.ts, delta: d.delta, cvd })
+    } else out.push({ ts: c.ts, delta: null, cvd: null })
+  }
+  return out
+}
+
+export interface Divergence {
+  kind: 'ribassista' | 'rialzista'
+  a: { ts: number; p: number }
+  b: { ts: number; p: number }
+}
+
+/** Divergenze: massimi (minimi) del prezzo crescenti (decrescenti) con CVD in direzione opposta. */
+export function divergences(candles: Candle[], ds: { ts: number; cvd: number | null }[], k = 3): Divergence[] {
+  const out: Divergence[] = []
+  const highs: number[] = []
+  const lows: number[] = []
+  for (let i = k; i < candles.length - k; i++) {
+    let isH = true
+    let isL = true
+    for (let j = i - k; j <= i + k; j++) {
+      if (j === i) continue
+      if (candles[j].h >= candles[i].h) isH = false
+      if (candles[j].l <= candles[i].l) isL = false
+    }
+    if (isH && ds[i].cvd != null) highs.push(i)
+    if (isL && ds[i].cvd != null) lows.push(i)
+  }
+  const same = (a: number, b: number) => sessionOf(candles[a].ts) === sessionOf(candles[b].ts)
+  for (let n = 1; n < highs.length; n++) {
+    const a = highs[n - 1]
+    const b = highs[n]
+    if (same(a, b) && candles[b].h > candles[a].h && ds[b].cvd! < ds[a].cvd!)
+      out.push({ kind: 'ribassista', a: { ts: candles[a].ts, p: candles[a].h }, b: { ts: candles[b].ts, p: candles[b].h } })
+  }
+  for (let n = 1; n < lows.length; n++) {
+    const a = lows[n - 1]
+    const b = lows[n]
+    if (same(a, b) && candles[b].l < candles[a].l && ds[b].cvd! > ds[a].cvd!)
+      out.push({ kind: 'rialzista', a: { ts: candles[a].ts, p: candles[a].l }, b: { ts: candles[b].ts, p: candles[b].l } })
+  }
+  return out
+}
+
+/** Sforzo: volume alto con range stretto (assorbimento). */
+export function effort(candles: Candle[], n = 20): number[] {
+  const out: number[] = []
+  for (let i = n; i < candles.length; i++) {
+    let v = 0
+    let r = 0
+    for (let j = i - n; j < i; j++) {
+      v += candles[j].vol
+      r += candles[j].h - candles[j].l
+    }
+    const c = candles[i]
+    if (c.vol > (v / n) * 1.8 && c.h - c.l < (r / n) * 0.6) out.push(c.ts)
+  }
+  return out
+}
+
+/** Zone di liquidità: fasce con quantità in attesa persistentemente alta nella heatmap. */
+export function liquidityZones(cols: HeatCol[], lookback = 360) {
+  const recent = cols.slice(-lookback)
+  if (recent.length < 10) return []
+  const step = recent[recent.length - 1].step
+  const acc = new Map<number, { sum: number; side: number }>()
+  for (const c of recent) {
+    for (const [p, s] of c.b) {
+      const x = acc.get(p) ?? { sum: 0, side: 0 }
+      x.sum += s
+      x.side += s
+      acc.set(p, x)
+    }
+    for (const [p, s] of c.a) {
+      const x = acc.get(p) ?? { sum: 0, side: 0 }
+      x.sum += s
+      x.side -= s
+      acc.set(p, x)
+    }
+  }
+  const vals = [...acc.values()].map((x) => x.sum).sort((a, b) => a - b)
+  const med = vals[Math.floor(vals.length / 2)] || 0
+  const hot = [...acc.entries()].filter(([, x]) => x.sum > med * 3).sort((a, b) => a[0] - b[0])
+  const zones: { lo: number; hi: number; side: 'bid' | 'ask'; strength: number }[] = []
+  for (const [p, x] of hot) {
+    const last = zones[zones.length - 1]
+    const side = x.side >= 0 ? 'bid' : 'ask'
+    if (last && Math.abs(p - last.hi) <= step * 1.01 && last.side === side) {
+      last.hi = p + step
+      last.strength += x.sum
+    } else zones.push({ lo: p, hi: p + step, side, strength: x.sum })
+  }
+  return zones.sort((a, b) => b.strength - a.strength).slice(0, 6)
+}
+
+/** Muri: livelli del book molto sopra la media. */
+export function walls(levels: [number, number][], mult = 4) {
+  if (!levels.length) return []
+  const mean = levels.reduce((a, l) => a + l[1], 0) / levels.length
+  return levels.filter((l) => l[1] > mean * mult)
+}
+
+export interface BigTrade {
+  ts: number
+  px: number
+  sz: number
+  side: number
+  usd: number
+}
+
+/** Esecuzioni aggregate: trade con stesso millisecondo e lato = un unico ordine aggressore. */
+export function aggregateTrades(trades: Trade[]): BigTrade[] {
+  const out: BigTrade[] = []
+  for (const [ts, p, sz, side] of trades) {
+    const last = out[out.length - 1]
+    if (last && last.ts === ts && last.side === side) {
+      last.usd += p * sz
+      last.px = (last.px * last.sz + p * sz) / (last.sz + sz)
+      last.sz += sz
+    } else out.push({ ts, px: p, sz, side, usd: p * sz })
+  }
+  return out
+}
+
+/** Iceberg (stima): eseguito a un prezzo molto più della quantità mai visibile nel book a quel prezzo. */
+export class IcebergDetector {
+  private exec = new Map<number, { vol: number; first: number; side: number }>()
+  private shown = new Map<number, number>()
+  events: { ts: number; px: number; side: number; executed: number; shown: number }[] = []
+
+  onBook(bids: [number, number][], asks: [number, number][]) {
+    for (const [p, s] of [...bids, ...asks]) this.shown.set(p, Math.max(this.shown.get(p) ?? 0, s))
+  }
+
+  onTrades(trades: Trade[], now: number) {
+    for (const [ts, p, sz, side] of trades) {
+      const e = this.exec.get(p)
+      if (!e || ts - e.first > 15_000) this.exec.set(p, { vol: sz, first: ts, side })
+      else e.vol += sz
+      const cur = this.exec.get(p)!
+      const shown = this.shown.get(p) ?? 0
+      if (shown > 0 && cur.vol > shown * 2.5 && !this.events.some((x) => x.px === p && ts - x.ts < 30_000)) {
+        // l'aggressore compra → è l'offerta (ask) che si ricarica, e viceversa
+        this.events.push({ ts, px: p, side: -side, executed: cur.vol, shown })
+        this.events = this.events.slice(-200)
+      }
+    }
+    if (this.exec.size > 5000) {
+      for (const [p, e] of this.exec) if (now - e.first > 60_000) this.exec.delete(p)
+    }
+  }
+}
+
+export function niceStep(raw: number, tick: number) {
+  if (raw <= tick) return tick
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  let step = mag
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    step = m * mag
+    if (step >= raw) break
+  }
+  return Math.max(tick, Math.round(step / tick) * tick)
+}
+
+/** Bande del VWAP: deviazione standard ponderata per volume dei prezzi (ohlc4) dall'inizio della sessione. */
+export function vwapBands(candles: Candle[]): { vwap: number; sd: number }[] {
+  const out: { vwap: number; sd: number }[] = []
+  let sess = -1
+  let pv = 0
+  let vv = 0
+  let p2v = 0
+  for (const c of candles) {
+    const s = sessionOf(c.ts)
+    if (s !== sess) {
+      sess = s
+      pv = vv = p2v = 0
+    }
+    const src = (c.o + c.h + c.l + c.c) / 4
+    pv += src * c.vol
+    p2v += src * src * c.vol
+    vv += c.vol
+    const vw = vv > 0 ? pv / vv : src
+    const varc = vv > 0 ? Math.max(0, p2v / vv - vw * vw) : 0
+    out.push({ vwap: vw, sd: Math.sqrt(varc) })
+  }
+  return out
+}
+
+export interface PrevDay {
+  session: number
+  high: number
+  low: number
+  close: number
+  vwap: number
+  poc: number | null
+  vah: number | null
+  val: number | null
+}
+
+/** Livelli della sessione precedente: massimo, minimo, chiusura, VWAP finale e profilo (POC, VAH, VAL). */
+export function prevDayLevels(candles: Candle[], fp: Map<number, Levels>, barMs: number, step: number): PrevDay | null {
+  const last = candles[candles.length - 1]
+  if (!last) return null
+  const session = sessionOf(last.ts) - DAY
+  const cs = candles.filter((c) => sessionOf(c.ts) === session)
+  if (cs.length < 10) return null
+  let pv = 0
+  let vv = 0
+  for (const c of cs) {
+    const src = (c.o + c.h + c.l + c.c) / 4
+    pv += src * c.vol
+    vv += c.vol
+  }
+  const pr = profile(cs, fp, session, session + DAY - 1, step, barMs)
+  return {
+    session,
+    high: Math.max(...cs.map((c) => c.h)),
+    low: Math.min(...cs.map((c) => c.l)),
+    close: cs[cs.length - 1].c,
+    vwap: vv > 0 ? pv / vv : cs[cs.length - 1].c,
+    poc: pr.poc,
+    vah: pr.vah,
+    val: pr.val,
+  }
+}
+
+/** Lettura dell'open interest rispetto al prezzo su un intervallo. */
+export function oiReading(priceCh: number, oiCh: number): { text: string; tone: 'up' | 'down' | 'flat' } {
+  const flat = Math.abs(oiCh) < 0.002
+  if (flat) return { text: 'open interest stabile: il movimento non cambia le posizioni aperte', tone: 'flat' }
+  if (priceCh >= 0 && oiCh > 0) return { text: 'prezzo e OI salgono: entrano nuove posizioni long, rialzo con benzina', tone: 'up' }
+  if (priceCh >= 0 && oiCh < 0) return { text: 'prezzo su, OI giù: chiudono gli short, rialzo più fragile', tone: 'flat' }
+  if (priceCh < 0 && oiCh > 0) return { text: 'prezzo giù, OI su: entrano nuovi short, pressione in vendita', tone: 'down' }
+  return { text: 'prezzo e OI scendono: escono i long (anche liquidati), ribasso che si sfoga', tone: 'flat' }
+}

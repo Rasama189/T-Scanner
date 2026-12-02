@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import { BellRing, X } from 'lucide-react'
+import { link } from '../lib/ws'
+import { select, toast, useStore } from '../lib/store'
+import { tickerFor } from '../lib/chartData'
+import { duration, num, pct, px, qty, shortInst, signed } from '../lib/format'
+import type { Position, Tracked } from '../lib/types'
+import { Dir, Popover, Tick, useNow } from './ui'
+
+export function Positions({ account }: { account: 'live' | 'replay' }) {
+  const tracked = useStore((s) => s.tracked)
+  const acc = useStore((s) => s.paper[account])
+  const positions = acc?.positions ?? []
+  const orders = acc?.orders ?? []
+  return (
+    <div className="scroll grow-1">
+      {account === 'live' && (
+        <section className="pos-section">
+          <div className="pos-title"><span className="label">Posizioni seguite</span><span className="count">{tracked.length}</span></div>
+          {tracked.map((t) => <TrackedRow key={t.id} t={t} />)}
+          {!tracked.length && <div className="empty sm">Apri un trade paper (ticket, DOM o tasto destro sul grafico) o premi “Entrato” su un segnale: lo scanner segue la posizione e ti avvisa quando una candela chiude oltre l’EMA9.</div>}
+        </section>
+      )}
+      <section className="pos-section">
+        <div className="pos-title"><span className="label">Posizioni paper{account === 'replay' ? ' · replay' : ''}</span><span className="count">{positions.length}</span></div>
+        {positions.map((p) => <PaperRow key={p.inst} p={p} account={account} />)}
+        {!positions.length && <div className="empty sm">Nessuna posizione aperta. Usa il ticket, il DOM o il tasto destro sul grafico.</div>}
+      </section>
+      <section className="pos-section">
+        <div className="pos-title"><span className="label">Ordini in attesa</span><span className="count">{orders.length}</span></div>
+        {orders.map((o) => (
+          <div key={o.id} className="ord-row num">
+            <span className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? 'Acq.' : 'Vend.'}</span>
+            <span className="strong" onClick={() => select(o.inst)} style={{ cursor: 'pointer' }}>{shortInst(o.inst)}</span>
+            <span className="faint">{{ market: 'mercato', limit: 'limite', stop_market: 'stop', stop_limit: o.triggered ? 'stop lim. attivo' : 'stop lim.' }[o.type]}</span>
+            <span>{qty(o.qty)}</span>
+            <span>@ {px(o.type === 'stop_market' || (o.type === 'stop_limit' && !o.triggered) ? o.trigger : o.px)}</span>
+            <span className="grow" />
+            <button className="btn ghost sm icon" title="Cancella ordine" onClick={() => link.call('cancel', { account, order_id: o.id })}><X size={12} /></button>
+          </div>
+        ))}
+        {!orders.length && <div className="empty sm">Nessun ordine in attesa.</div>}
+      </section>
+    </div>
+  )
+}
+
+function TrackedRow({ t }: { t: Tracked }) {
+  const price = useStore((s) => s.prices[t.inst])
+  const now = useNow(5000)
+  const tk = tickerFor(t.inst) ?? price
+  const last = tk?.last
+  const pnl = last ? (last / t.entry_px - 1) * (t.side === 'long' ? 1 : -1) : null
+  const [exit, setExit] = useState<DOMRect | null>(null)
+  const exitSig = !!t.exit_signal_ts
+  return (
+    <div className={`trk-row ${exitSig ? 'exit' : ''}`} onClick={() => select(t.inst)}>
+      <Tick state={exitSig ? 'new' : 'active'} color={exitSig ? 'var(--sodium)' : t.side === 'long' ? 'var(--long)' : 'var(--short)'} />
+      <div className="trk-main">
+        <div className="sig-line">
+          <span className="strong">{shortInst(t.inst)}</span>
+          <Dir side={t.side} />
+          {t.paper_pos ? <span className="tag" title="Aperta anche in paper trading">paper</span> : null}
+          <span className="grow" />
+          <span className={`num strong ${pnl == null ? '' : pnl >= 0 ? 'up' : 'down'}`}>{pct(pnl)}</span>
+        </div>
+        <div className="sig-line sub num">
+          <span className="faint">da {px(t.entry_px)}</span>
+          <span>{px(last)}</span>
+          <span className="faint">{duration(now - t.entry_ts)}</span>
+          <span className="grow" />
+          <button className="btn sm" onClick={(e) => { e.stopPropagation(); setExit(e.currentTarget.getBoundingClientRect()) }}>Uscito</button>
+        </div>
+        {exitSig && (
+          <div className="exit-flag"><BellRing size={12} /> Segnale di uscita: chiusura a {px(t.exit_signal_px)} oltre l’EMA9</div>
+        )}
+      </div>
+      {exit && <ExitDialog anchor={exit} t={t} last={last ?? t.entry_px} onClose={() => setExit(null)} />}
+    </div>
+  )
+}
+
+function ExitDialog({ anchor, t, last, onClose }: { anchor: DOMRect; t: Tracked; last: number; onClose: () => void }) {
+  const [price, setPrice] = useState(String(last))
+  const [busy, setBusy] = useState(false)
+  const p = Number(price.replace(',', '.'))
+  const go = async () => {
+    setBusy(true)
+    try {
+      const r = await link.call('exit_tracked', { id: t.id, px: p })
+      toast({ kind: r.pnl_pct >= 0 ? 'fill' : 'error', title: `Uscito da ${shortInst(t.inst)}`, body: `Risultato ${pct(r.pnl_pct)} · salvato nel diario` }, 5000)
+      onClose()
+    } catch (e: any) {
+      toast({ kind: 'error', title: 'Errore', body: e.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Popover anchor={anchor} onClose={onClose} align="right" width={240}>
+      <div className="dlg" onClick={(e) => e.stopPropagation()}>
+        <div className="dlg-head"><span className="strong">Uscito da {shortInst(t.inst)}</span></div>
+        <div className="dlg-body">
+          {t.paper_pos ? (
+            <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>Chiude la posizione paper a mercato. Il tracking si chiude con il prezzo di uscita reale e tutto finisce nel diario.</p>
+          ) : (
+            <>
+              <label className="field"><span className="label">Prezzo di uscita</span>
+                <input className="input num" autoFocus value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" />
+              </label>
+              <p className="faint" style={{ margin: 0 }}>Chiude il tracking e salva l’operazione nel diario.</p>
+            </>
+          )}
+        </div>
+        <div className="dlg-foot">
+          <button className="btn ghost" onClick={onClose}>Annulla</button>
+          <button className={`btn primary ${busy ? 'loading' : ''}`} disabled={!t.paper_pos && !(p > 0)} onClick={go}>{t.paper_pos ? 'Chiudi a mercato' : 'Conferma uscita'}</button>
+        </div>
+      </div>
+    </Popover>
+  )
+}
+
+function PaperRow({ p, account }: { p: Position; account: string }) {
+  const tick = useStore((s) => s.instruments[p.inst]?.tickSz)
+  const [confirm, setConfirm] = useState(false)
+  const act = async (action: string) => {
+    try {
+      await link.call('position_action', { account, inst: p.inst, action })
+    } catch (e: any) {
+      toast({ kind: 'error', title: 'Azione non eseguita', body: e.message })
+    }
+  }
+  const roe = p.margin ? p.upnl / p.margin : 0
+  return (
+    <div className="pp-row">
+      <div className="sig-line">
+        <span className="strong" style={{ cursor: 'pointer' }} onClick={() => select(p.inst)}>{shortInst(p.inst)}</span>
+        <Dir side={p.side} />
+        <span className="faint num">{p.leverage}x {p.mode === 'cross' ? 'cross' : 'isol.'}</span>
+        <span className="grow" />
+        <span className={`num strong ${p.upnl >= 0 ? 'up' : 'down'}`}>{signed(p.upnl, 2)}</span>
+        <span className={`num faint`}>{pct(roe, 1)}</span>
+      </div>
+      <dl className="pp-grid num">
+        <dt>Dimensione</dt><dd>{qty(p.qty)}</dd>
+        <dt>Prezzo medio</dt><dd>{px(p.entry, tick)}</dd>
+        <dt>Attuale</dt><dd>{px(p.mark, tick)}</dd>
+        <dt>Margine</dt><dd>{num(p.margin, 2)}</dd>
+        <dt>Liquidazione</dt><dd className="down">{p.liq ? px(p.liq, tick) : '–'}</dd>
+        <dt>Realizzato</dt><dd>{signed(p.realized - p.fees - p.funding, 2)}</dd>
+        <dt>Stop</dt><dd>{p.sl ? px(p.sl, tick) : '–'}</dd>
+        <dt>Target</dt><dd>{p.tp ? px(p.tp, tick) : '–'}</dd>
+      </dl>
+      <div className="pp-actions">
+        <button className="btn sm" onClick={() => act('breakeven')} title="Sposta lo stop al prezzo di ingresso">Pareggio</button>
+        <button className="btn sm" onClick={() => act('half')}>Chiudi metà</button>
+        <button className="btn sm" onClick={() => act('cancel_orders')} title="Cancella gli ordini in attesa su questo strumento">Annulla ordini</button>
+        {confirm ? (
+          <button className="btn sm sell" onClick={() => { setConfirm(false); act('close') }} onBlur={() => setConfirm(false)} autoFocus>Conferma chiusura</button>
+        ) : (
+          <button className="btn sm danger" onClick={() => setConfirm(true)}>Chiudi tutto</button>
+        )}
+      </div>
+    </div>
+  )
+}

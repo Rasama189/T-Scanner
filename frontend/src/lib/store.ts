@@ -1,0 +1,87 @@
+import { useSyncExternalStore } from 'react'
+import type { FavState, Account, Instrument, Settings, Signal, Status, Tracked, Ticker, ReplayInfo } from './types'
+
+export interface State {
+  link: boolean
+  status: Status | null
+  settings: Settings | null
+  instruments: Record<string, Instrument>
+  active: Signal[]
+  history: Signal[]
+  tracked: Tracked[]
+  prices: Record<string, Ticker | null>
+  paper: Record<string, Account>
+  replay: ReplayInfo
+  selected: string | null
+  seen: Record<number, boolean>
+  toasts: Toast[]
+  settingsOpen: boolean
+  journalVersion: number
+  favorites: FavState[]
+  stopped: boolean
+}
+
+export interface Toast {
+  id: number
+  kind: 'signal' | 'exit' | 'fill' | 'error' | 'info'
+  title: string
+  body?: string
+  inst?: string
+}
+
+let state: State = {
+  link: false,
+  status: null,
+  settings: null,
+  instruments: {},
+  active: [],
+  history: [],
+  tracked: [],
+  prices: {},
+  paper: {},
+  replay: { active: false, inst: null, speed: 1, playing: false, cursor_ts: null, end_ts: null, remaining: 0 },
+  selected: localStorage.getItem('selected'),
+  seen: {},
+  toasts: [],
+  settingsOpen: false,
+  journalVersion: 0,
+  favorites: [],
+  stopped: false,
+}
+
+const subs = new Set<() => void>()
+
+export function getState() {
+  return state
+}
+
+export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === 'function' ? patch(state) : patch
+  state = { ...state, ...p }
+  subs.forEach((f) => f())
+}
+
+export function useStore<T>(sel: (s: State) => T): T {
+  return useSyncExternalStore(
+    (cb) => {
+      subs.add(cb)
+      return () => subs.delete(cb)
+    },
+    () => sel(state),
+  )
+}
+
+let toastSeq = 0
+export function toast(t: Omit<Toast, 'id'>, ms = 7000) {
+  const id = ++toastSeq
+  setState((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }))
+  setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), ms)
+}
+
+export function select(inst: string) {
+  localStorage.setItem('selected', inst)
+  setState({ selected: inst })
+}
+
+/** Array stabile: i selettori non devono restituire un [] nuovo a ogni lettura. */
+export const NO_FAVS: string[] = []

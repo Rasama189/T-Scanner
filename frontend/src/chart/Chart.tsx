@@ -1,0 +1,922 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Logical, type Time, type UTCTimestamp,
+} from 'lightweight-charts'
+import { chart as store, type ChartData } from '../lib/chartData'
+import { deltaSeries } from '../lib/orderflow'
+import { decimalsFor, pct as fmtPct, px as fmtPx, qty as fmtQty, signed } from '../lib/format'
+import { getState, toast, useStore } from '../lib/store'
+import { link } from '../lib/ws'
+import { ticket, useTicket } from '../lib/ticket'
+import {
+  drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
+  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, type Layers, type Mapper,
+} from './draw'
+import { Popover } from '../components/ui'
+
+export interface Indicators extends Omit<Layers, 'anchored'> {
+  ema: boolean
+  vwap: boolean
+  volume: boolean
+  markers: boolean
+  cvd: boolean
+  oi: boolean
+}
+
+const T = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp
+
+const romeTime = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' })
+const romeDay = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', timeZone: 'Europe/Rome' })
+const romeFull = new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' })
+
+interface DragLine {
+  line: IPriceLine
+  price: number
+  // sl/tp: della posizione · order: ordine in attesa · entry: si trascina per creare stop o target
+  // tsl/ttp: stop e target del prossimo ordine (dal ticket)
+  kind: 'sl' | 'tp' | 'order' | 'entry' | 'tsl' | 'ttp'
+  orderId?: number
+  field?: 'px' | 'trigger'
+}
+
+interface Tag {
+  el: HTMLElement
+  price: () => number // dove sta (segue la linea anche mentre la trascini)
+  dy?: number // spostamento verticale (etichette fantasma TP/SL sopra e sotto l'ingresso)
+  update?: () => void // testo che cambia in diretta (P&L)
+}
+
+const GRIP = '<svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true"><g fill="currentColor">' +
+  '<circle cx="2" cy="2" r="1"/><circle cx="6" cy="2" r="1"/><circle cx="2" cy="6" r="1"/><circle cx="6" cy="6" r="1"/>' +
+  '<circle cx="2" cy="10" r="1"/><circle cx="6" cy="10" r="1"/></g></svg>'
+
+function pnlAt(price: number, pos: { side: string; entry: number; qty: number }) {
+  return (price - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1)
+}
+
+/** Volatilità media (range medio delle ultime 14 candele): base per stop e target proposti. */
+function avgRange(n = 14) {
+  const cs = store.get().candles.slice(-n - 1, -1)
+  if (!cs.length) return 0
+  return cs.reduce((a, c) => a + (c.h - c.l), 0) / cs.length
+}
+
+export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchoredChange }: {
+  ind: Indicators
+  anchorTool: boolean
+  onAnchorDone: () => void
+  anchoredRange: [number, number] | null
+  onAnchoredChange: (r: [number, number] | null) => void
+}) {
+  const wrap = useRef<HTMLDivElement>(null)
+  const host = useRef<HTMLDivElement>(null)
+  const under = useRef<HTMLCanvasElement>(null)
+  const over = useRef<HTMLCanvasElement>(null)
+  const api = useRef<{
+    chart: IChartApi
+    candles: ISeriesApi<'Candlestick'>
+    volume: ISeriesApi<'Histogram'>
+    ema: ISeriesApi<'Line'>
+    vwap: ISeriesApi<'Line'>
+    delta: ISeriesApi<'Histogram'> | null
+    cvd: ISeriesApi<'Line'> | null
+    oi: ISeriesApi<'Line'> | null
+    markers: ISeriesMarkersPluginApi<Time>
+  } | null>(null)
+  const indRef = useRef(ind)
+  indRef.current = ind
+  const anchored = useRef<[number, number] | null>(null)
+  const anchorDrag = useRef<number | null>(null)
+  const lines = useRef<DragLine[]>([])
+  const chips = useRef<Tag[]>([])
+  const posRef = useRef<any>(null)
+  const createdRef = useRef<{ kind: 'sl' | 'tp'; price: number } | null>(null)
+  const startDragRef = useRef<(l: DragLine, forced?: 'sl' | 'tp', clientY?: number) => void>(() => {})
+  const ghostProposal = useRef<{ kind: 'sl' | 'tp'; price: number } | null>(null)
+  const chipBox = useRef<HTMLDivElement>(null)
+  const dragging = useRef(false)
+  const linesSig = useRef('')
+  const [linesVer, setLinesVer] = useState(0)
+  const tk = useTicket()
+  const staticLines = useRef<IPriceLine[]>([])
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number } | null>(null)
+  const [legend, setLegend] = useState<{ o: number; h: number; l: number; c: number; ema: number | null; vwap: number | null; t: number } | null>(null)
+  const dirty = useRef(true)
+  const fpShown = useRef(false)
+  const replay = useStore((s) => s.replay.active)
+  const acc = useStore((s) => s.paper[s.replay.active ? 'replay' : 'live'])
+  const tracked = useStore((s) => s.tracked)
+  const bigUsd = useStore((s) => s.settings?.orderflow.big_trade_usd ?? 50000)
+  const bigRef = useRef(bigUsd)
+  bigRef.current = bigUsd
+
+  // ------------------------------------------------------------- creazione
+  useEffect(() => {
+    const el = host.current!
+    const chart = createChart(el, {
+      autoSize: true,
+      layout: {
+        background: { color: 'transparent' },
+        textColor: '#8c8371',
+        fontFamily: 'Archivo, system-ui, sans-serif',
+        fontSize: 11,
+        attributionLogo: false,
+        panes: { separatorColor: 'rgba(237,228,209,0.12)', separatorHoverColor: 'rgba(240,180,60,0.25)', enableResize: true },
+      },
+      grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(237,228,209,0.055)', style: LineStyle.Dotted } },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: 'rgba(237,228,209,0.35)', style: LineStyle.Dashed, width: 1, labelBackgroundColor: '#2b2722' },
+        horzLine: { color: 'rgba(237,228,209,0.35)', style: LineStyle.Dashed, width: 1, labelBackgroundColor: '#2b2722' },
+      },
+      rightPriceScale: { borderColor: 'rgba(237,228,209,0.1)', scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: {
+        borderColor: 'rgba(237,228,209,0.1)', rightOffset: 14, barSpacing: 8, timeVisible: true, secondsVisible: false,
+        tickMarkFormatter: (t: Time, type: number) => {
+          const d = (t as number) * 1000
+          return type <= 2 ? romeDay.format(d) : romeTime.format(d)
+        },
+      },
+      localization: { locale: 'it-IT', timeFormatter: (t: Time) => romeFull.format((t as number) * 1000) },
+    })
+    const candles = chart.addSeries(CandlestickSeries, {
+      upColor: '#5cc98a', downColor: '#f05d46', borderUpColor: '#5cc98a', borderDownColor: '#f05d46',
+      wickUpColor: 'rgba(92,201,138,0.85)', wickDownColor: 'rgba(240,93,70,0.85)', priceLineColor: 'rgba(237,228,209,0.5)',
+      priceLineStyle: LineStyle.Dotted,
+    })
+    const volume = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
+    volume.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } })
+    const ema = chart.addSeries(LineSeries, { color: '#ede4d1', lineWidth: 1, priceLineVisible: false, lastValueVisible: true, title: 'EMA9', crosshairMarkerVisible: false })
+    const vwap = chart.addSeries(LineSeries, { color: '#8db9da', lineWidth: 2, lineStyle: LineStyle.Solid, priceLineVisible: false, lastValueVisible: true, title: 'VWAP', crosshairMarkerVisible: false })
+    const markers = createSeriesMarkers(candles, [])
+    api.current = { chart, candles, volume, ema, vwap, delta: null, cvd: null, oi: null, markers }
+
+    chart.subscribeCrosshairMove((p) => {
+      const d = store.get()
+      if (!p.time || !d.candles.length) return setLegend(null)
+      const ms = (p.time as number) * 1000
+      const i = d.candles.findIndex((c) => c.ts === ms)
+      if (i < 0) return
+      const c = d.candles[i]
+      setLegend({ o: c.o, h: c.h, l: c.l, c: c.c, ema: d.ema[i], vwap: d.vwap[i], t: ms })
+    })
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => (dirty.current = true))
+    return () => {
+      chart.remove()
+      api.current = null
+    }
+  }, [])
+
+  // ------------------------------------------------------------- dati
+  useEffect(() => {
+    let lastStruct = -1
+    let lastLen = 0
+    const apply = () => {
+      const a = api.current
+      if (!a) return
+      const d = store.get()
+      const ind = indRef.current
+      const tick = d.instrument?.tickSz ?? 0.01
+      if (d.structVersion !== lastStruct) {
+        lastStruct = d.structVersion
+        const prec = decimalsFor(tick)
+        a.candles.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: tick } })
+        a.ema.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: tick } })
+        a.vwap.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: tick } })
+        a.candles.setData(d.candles.map(toBar))
+        a.volume.setData(d.candles.map(toVol))
+        a.ema.setData(d.candles.map((c, i) => line(c.ts, d.ema[i])))
+        a.vwap.setData(d.candles.map((c, i) => line(c.ts, d.vwap[i])))
+        lastLen = d.candles.length
+        // nuova coppia o timeframe: scale dei prezzi di nuovo automatiche (una scala trascinata a mano
+        // resterebbe sui prezzi della coppia precedente e le candele finirebbero fuori vista)
+        a.candles.priceScale().applyOptions({ autoScale: true })
+        a.volume.priceScale().applyOptions({ autoScale: true })
+        a.delta?.priceScale().applyOptions({ autoScale: true })
+        a.cvd?.priceScale().applyOptions({ autoScale: true })
+        if (d.candles.length) a.chart.timeScale().scrollToRealTime()
+        if (anchored.current) onAnchoredChangeRef.current(null) // nuova coppia: il profilo ancorato non vale più
+        anchored.current = null
+        dirty.current = true
+      } else if (d.candles.length) {
+        const n = d.candles.length
+        const from = Math.max(0, Math.min(lastLen, n) - 1)
+        for (let i = from; i < n; i++) {
+          const c = d.candles[i]
+          a.candles.update(toBar(c))
+          a.volume.update(toVol(c))
+          a.ema.update(line(c.ts, d.ema[i]))
+          a.vwap.update(line(c.ts, d.vwap[i]))
+        }
+        lastLen = n
+      }
+      a.ema.applyOptions({ visible: ind.ema })
+      a.vwap.applyOptions({ visible: ind.vwap })
+      a.volume.applyOptions({ visible: ind.volume })
+      // footprint: candele ridotte a contorno per lasciare spazio alle celle
+      // marcatori dei segnali
+      a.markers.setMarkers(ind.markers ? d.markers
+        .filter((m) => d.candles.length && m.ts >= d.candles[0].ts)
+        .map((m) => ({
+          time: T(Math.floor(m.ts / d.barMs) * d.barMs),
+          position: m.kind === 'exit' ? (m.side === 'long' ? 'aboveBar' : 'belowBar') : m.side === 'long' ? 'belowBar' : 'aboveBar',
+          color: m.kind === 'exit' ? '#f0b43c' : m.kind === 'entry' ? '#ede4d1' : m.side === 'long' ? '#5cc98a' : '#f05d46',
+          shape: m.kind === 'exit' ? 'square' : m.kind === 'entry' ? 'circle' : m.side === 'long' ? 'arrowUp' : 'arrowDown',
+          text: m.kind === 'exit' ? 'Uscita' : m.kind === 'entry' ? 'Entrato' : m.side === 'long' ? 'L' : 'S',
+          size: m.kind === 'signal' ? 1.1 : 0.8,
+        } as const))
+        .sort((x, y) => (x.time as number) - (y.time as number)) : [])
+      // pannello delta / CVD
+      if (ind.cvd) {
+        if (!a.delta) {
+          a.delta = a.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: 'Delta', priceFormat: { type: 'volume' } }, 1)
+          a.cvd = a.chart.addSeries(LineSeries, { color: '#f0b43c', lineWidth: 1, priceLineVisible: false, title: 'CVD', priceScaleId: 'left', priceFormat: { type: 'volume' } }, 1)
+          a.chart.applyOptions({ leftPriceScale: { visible: false } })
+          const fit = () => {
+            const panes = a.chart.panes()
+            const total = host.current?.clientHeight ?? 600
+            if (panes[1]) panes[1].setHeight(Math.round(Math.min(140, total * 0.2)))
+          }
+          fit()
+          requestAnimationFrame(fit)
+        }
+        const ds = deltaSeries(d.candles, d.fp, d.barMs)
+        a.delta.setData(ds.map((x) => (x.delta == null ? { time: T(x.ts) } : { time: T(x.ts), value: x.delta, color: x.delta >= 0 ? 'rgba(92,201,138,0.7)' : 'rgba(240,93,70,0.7)' })))
+        a.cvd!.setData(ds.map((x) => (x.cvd == null ? { time: T(x.ts) } : { time: T(x.ts), value: x.cvd })))
+      } else if (a.delta) {
+        a.chart.removeSeries(a.delta)
+        a.chart.removeSeries(a.cvd!)
+        a.delta = a.cvd = null
+      }
+      // pannello open interest (valori allineati alle candele: niente tempi extra sull'asse)
+      if (ind.oi && d.oi.length) {
+        if (!a.oi) {
+          a.oi = a.chart.addSeries(LineSeries, {
+            color: '#ede4d1', lineWidth: 1, priceLineVisible: false, lastValueVisible: true, title: 'OI',
+            priceFormat: { type: 'custom', formatter: (v: number) => compactUsd(v), minMove: 1 },
+          }, a.delta ? 2 : 1)
+          const fit = () => {
+            const panes = a.chart.panes()
+            const total = host.current?.clientHeight ?? 600
+            const idx = panes.length - 1
+            if (panes[idx]) panes[idx].setHeight(Math.round(Math.min(110, total * 0.15)))
+          }
+          fit()
+          requestAnimationFrame(fit)
+        }
+        let j = 0
+        const pts = d.candles.map((c) => {
+          while (j + 1 < d.oi.length && d.oi[j + 1][0] <= c.ts + d.barMs) j++
+          const o = d.oi[j]
+          return o && o[0] <= c.ts + d.barMs && c.ts + d.barMs - o[0] < 3_600_000 ? { time: T(c.ts), value: o[2] } : { time: T(c.ts) }
+        })
+        a.oi.setData(pts)
+      } else if (a.oi) {
+        a.chart.removeSeries(a.oi)
+        a.oi = null
+      }
+      dirty.current = true
+    }
+    apply()
+    return store.subscribe(apply)
+  }, [ind])
+
+  // ------------------------------------------------------------- linee ordini / posizione / stop e target
+  useEffect(() => {
+    const a = api.current
+    const d = store.get()
+    posRef.current = acc?.positions.find((p) => p.inst === d.inst) ?? null // per P&L e zone in diretta
+    if (!a || dragging.current) return // mai ricostruire le linee mentre ne trascini una
+    {
+      // ricostruisce linee ed etichette solo se cambia qualcosa che si vede (il conto si aggiorna ogni secondo)
+      const p0 = posRef.current
+      const sig = JSON.stringify([d.inst, d.structVersion, replay, linesVer, tk.sl, tk.tp,
+        p0 && [p0.side, p0.qty, p0.entry, p0.sl, p0.tp, p0.liq && Math.round(p0.liq / (d.instrument?.tickSz ?? 0.01))],
+        acc?.orders.filter((o) => o.inst === d.inst).map((o) => [o.id, o.px, o.trigger, o.triggered, o.qty]),
+        tracked.filter((t) => t.inst === d.inst).map((t) => [t.id, t.entry_px])])
+      if (sig === linesSig.current) return
+      linesSig.current = sig
+    }
+    for (const l of lines.current) a.candles.removePriceLine(l.line)
+    for (const l of staticLines.current) a.candles.removePriceLine(l)
+    lines.current = []
+    staticLines.current = []
+    for (const c of chips.current) c.el.remove()
+    chips.current = []
+    const inst = d.inst
+    const account = replay ? 'replay' : 'live'
+    const pos = posRef.current
+    const tick = d.instrument?.tickSz ?? 0.01
+    const roundTick = (p: number) => Math.round(p / tick) * tick
+    const mk = (price: number, color: string, style: LineStyle, title = '', width: 1 | 2 = 1) =>
+      a.candles.createPriceLine({ price, color, title, lineStyle: style, lineWidth: width, axisLabelVisible: true, axisLabelColor: color, axisLabelTextColor: '#11100e' })
+    const send = async (args: Record<string, any>) => {
+      try {
+        await link.call('sltp', { account, inst, ...args })
+      } catch (err: any) {
+        toast({ kind: 'error', title: 'Non applicato', body: err.message })
+      }
+    }
+    const act = async (el: HTMLElement, fn: () => Promise<any> | void) => {
+      if (el.classList.contains('busy')) return
+      el.classList.add('busy')
+      try {
+        await fn()
+      } finally {
+        el.classList.remove('busy')
+      }
+    }
+    /** Etichetta d'ordine: [−] [lato] [⠿ quantità | testo]▶  — il corpo si trascina, il − toglie. */
+    const tag = (o: {
+      cls: string; line?: DragLine; price: () => number; qty: string; text: () => string; textCls?: () => string
+      remove?: { title: string; fn: () => Promise<any> | void; confirm?: string }; side?: { label: string; cls: string }; title?: string
+    }) => {
+      const el = document.createElement('div')
+      el.className = `otag ${o.cls}`
+      if (o.remove) {
+        const x = document.createElement('button')
+        x.className = 'otag-x'
+        x.title = o.remove.title
+        x.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+        let armed = 0
+        x.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (o.remove!.confirm && Date.now() - armed > 3000) {
+            // azione importante: secondo clic entro 3 secondi per confermare
+            armed = Date.now()
+            x.classList.add('armed')
+            x.dataset.tip = o.remove!.confirm
+            setTimeout(() => x.classList.remove('armed'), 3000)
+            return
+          }
+          act(x, o.remove!.fn)
+        })
+        el.appendChild(x)
+      }
+      if (o.side) {
+        const sd = document.createElement('span')
+        sd.className = `otag-side ${o.side.cls}`
+        sd.textContent = o.side.label
+        el.appendChild(sd)
+      }
+      const body = document.createElement('div')
+      body.className = 'otag-body'
+      if (o.title) body.title = o.title
+      body.innerHTML = `<div class="otag-in"><span class="otag-grip">${GRIP}</span><span class="otag-q num">${o.qty}</span><span class="otag-sep"></span><span class="otag-t num"></span></div>`
+      const t = body.querySelector('.otag-t') as HTMLElement
+      if (o.line) body.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        e.preventDefault()
+        startDragRef.current(o.line!, undefined, e.clientY)
+      })
+      el.appendChild(body)
+      chipBox.current?.appendChild(el)
+      let last = ''
+      chips.current.push({
+        el, price: o.price, update: () => {
+          const txt = o.text()
+          const cl = o.textCls?.() ?? ''
+          const key = txt + cl
+          if (key !== last) {
+            last = key
+            t.textContent = txt
+            t.className = `otag-t num ${cl}`
+          }
+        },
+      })
+    }
+    /** Etichetta fantasma TP / SL accanto all'ingresso: trascinala fuori, o cliccala per una proposta. */
+    const ghost = (kind: 'sl' | 'tp', entryLine: DragLine, proposal: number) => {
+      const el = document.createElement('div')
+      el.className = `otag ghost ${kind}`
+      el.title = kind === 'tp' ? 'Trascina per mettere il target (clic: a 2 volte il rischio)' : 'Trascina per mettere lo stop loss (clic: a 1,5 volte il range medio)'
+      el.innerHTML = `<div class="otag-body"><div class="otag-in"><span class="otag-grip">${GRIP}</span><span class="otag-q">${kind === 'tp' ? 'TP' : 'SL'}</span></div></div>`
+      el.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        e.preventDefault()
+        ghostProposal.current = { kind, price: proposal }
+        startDragRef.current(entryLine, kind, e.clientY)
+      })
+      chipBox.current?.appendChild(el)
+      chips.current.push({ el, price: () => entryLine.price, dy: kind === 'tp' ? -30 : 30 })
+    }
+
+    if (pos) {
+      const dir = pos.side === 'long' ? 1 : -1
+      const qtyTxt = fmtQty(pos.qty)
+      const entryLine: DragLine = { line: mk(pos.entry, '#ede4d1', LineStyle.Dotted, '', 1), price: pos.entry, kind: 'entry' }
+      staticLines.current.push(entryLine.line)
+      lines.current.push(entryLine)
+      if (pos.liq) staticLines.current.push(mk(pos.liq, '#b8412f', LineStyle.SparseDotted, 'Liq. stimata'))
+      tag({
+        cls: `entry ${pos.side}`, price: () => entryLine.price, qty: qtyTxt,
+        side: { label: pos.side === 'long' ? 'Long' : 'Short', cls: pos.side },
+        text: () => `${signed(posRef.current?.upnl ?? 0, 2)} USDT`,
+        textCls: () => ((posRef.current?.upnl ?? 0) >= 0 ? 'up' : 'down'),
+        remove: { title: 'Chiudi la posizione a mercato', confirm: 'Clicca di nuovo per chiudere', fn: () => link.call('position_action', { account, inst, action: 'close' }).catch((e) => toast({ kind: 'error', title: 'Chiusura non eseguita', body: e.message })) },
+        title: 'Trascina verso il guadagno per il target, verso la perdita per lo stop',
+      })
+      if (pos.sl) {
+        const l: DragLine = { line: mk(pos.sl, '#f05d46', LineStyle.Dotted), price: pos.sl, kind: 'sl' }
+        lines.current.push(l)
+        tag({ cls: 'sl', line: l, price: () => l.price, qty: qtyTxt, text: () => `${signed(pnlAt(l.price, posRef.current ?? pos), 2)} USDT`,
+          remove: { title: 'Togli lo stop loss', fn: () => send({ clear_sl: true }) }, title: 'Stop loss: trascina per spostarlo' })
+      }
+      if (pos.tp) {
+        const l: DragLine = { line: mk(pos.tp, '#5cc98a', LineStyle.Dotted), price: pos.tp, kind: 'tp' }
+        lines.current.push(l)
+        tag({ cls: 'tp', line: l, price: () => l.price, qty: qtyTxt, text: () => `${signed(pnlAt(l.price, posRef.current ?? pos), 2)} USDT`,
+          remove: { title: 'Togli il target', fn: () => send({ clear_tp: true }) }, title: 'Target: trascina per spostarlo' })
+      }
+      // proposte per il clic sulle etichette fantasma: stop a 1,5 volte il range medio, target a 2 volte il rischio
+      const mark = pos.mark || pos.entry
+      const r = avgRange() * 1.5 || pos.entry * 0.005
+      const slProp = roundTick(dir > 0 ? Math.min(pos.entry, mark) - r : Math.max(pos.entry, mark) + r)
+      const risk = Math.abs(pos.entry - slProp)
+      const tpProp = roundTick(dir > 0 ? Math.max(pos.entry, mark) + 2 * risk : Math.min(pos.entry, mark) - 2 * risk)
+      if (!pos.tp) ghost('tp', entryLine, tpProp)
+      if (!pos.sl) ghost('sl', entryLine, slProp)
+    } else if (!replay) {
+      // nessuna posizione: stop e target del prossimo ordine, presi dal ticket
+      const last = d.ticker?.last ?? d.candles[d.candles.length - 1]?.c
+      const tsl = Number(String(tk.sl).replace(',', '.'))
+      const ttp = Number(String(tk.tp).replace(',', '.'))
+      if (tsl > 0 && last) {
+        const l: DragLine = { line: mk(tsl, 'rgba(240,93,70,0.75)', LineStyle.Dotted), price: tsl, kind: 'tsl' }
+        lines.current.push(l)
+        tag({ cls: 'sl preview', line: l, price: () => l.price, qty: 'SL', text: () => `prossimo ordine ${fmtPct(l.price / last - 1, 2)}`,
+          remove: { title: 'Togli lo stop del prossimo ordine', fn: () => ticket.set({ sl: '' }) } })
+      }
+      if (ttp > 0 && last) {
+        const l: DragLine = { line: mk(ttp, 'rgba(92,201,138,0.75)', LineStyle.Dotted), price: ttp, kind: 'ttp' }
+        lines.current.push(l)
+        tag({ cls: 'tp preview', line: l, price: () => l.price, qty: 'TP', text: () => `prossimo ordine ${fmtPct(l.price / last - 1, 2)}`,
+          remove: { title: 'Togli il target del prossimo ordine', fn: () => ticket.set({ tp: '' }) } })
+      }
+    }
+    for (const o of acc?.orders.filter((o) => o.inst === inst) ?? []) {
+      const isStop = o.type === 'stop_market' || (o.type === 'stop_limit' && !o.triggered)
+      const price = isStop ? o.trigger! : o.px!
+      const name = { market: 'Mercato', limit: 'Limite', stop_market: 'Stop', stop_limit: 'Stop lim.' }[o.type]
+      const l: DragLine = { line: mk(price, '#f0b43c', LineStyle.Dashed), price, kind: 'order', orderId: o.id, field: isStop ? 'trigger' : 'px' }
+      lines.current.push(l)
+      tag({ cls: 'order', line: l, price: () => l.price, qty: fmtQty(o.qty), text: () => name,
+        side: { label: o.side === 'buy' ? 'Compra' : 'Vendi', cls: o.side === 'buy' ? 'long' : 'short' },
+        remove: { title: 'Annulla l’ordine', fn: () => link.call('cancel', { account, order_id: o.id }) }, title: 'Ordine in attesa: trascina per spostarlo' })
+    }
+    if (!replay) for (const t of tracked.filter((t) => t.inst === inst)) {
+      staticLines.current.push(mk(t.entry_px, 'rgba(179,169,145,0.9)', LineStyle.LargeDashed, `Seguita ${t.side === 'long' ? 'L' : 'S'}`))
+    }
+    dirty.current = true
+  }, [acc, tracked, replay, store.get().structVersion, tk.sl, tk.tp, linesVer])
+
+  // ------------------------------------------------------------- disegno dei livelli
+  useEffect(() => {
+    let raf = 0
+    let sig = ''
+    const frame = () => {
+      raf = requestAnimationFrame(frame)
+      const a = api.current
+      const d = store.get()
+      if (!a || !under.current || !over.current || !d.candles.length) return
+      // etichette d'ordine: allineate a destra vicino all'asse, seguono il prezzo anche mentre scorri o zoomi
+      if (chips.current.length) {
+        const right = a.chart.priceScale('right').width() + 10
+        for (const c of chips.current) {
+          const y = a.candles.priceToCoordinate(c.price())
+          if (y == null) {
+            c.el.style.display = 'none'
+            continue
+          }
+          c.el.style.display = ''
+          c.el.style.top = `${Math.round(y) - 12 + (c.dy ?? 0)}px`
+          c.el.style.right = `${right}px`
+          c.update?.()
+        }
+      }
+      const ts = a.chart.timeScale()
+      const lr = ts.getVisibleLogicalRange()
+      if (!lr) return
+      const width = ts.width()
+      const paneH = a.chart.panes()[0]?.getHeight() ?? host.current!.clientHeight
+      const y1 = a.candles.priceToCoordinate(d.candles[d.candles.length - 1].c)
+      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}`
+      if (s === sig && !dirty.current) return
+      sig = s
+      dirty.current = false
+      const first = d.candles[0].ts
+      const barMs = d.barMs
+      const pTop = a.candles.coordinateToPrice(0) as number
+      const pBot = a.candles.coordinateToPrice(paneH) as number
+      const spacing = ts.options().barSpacing
+      // logicalToCoordinate accetta solo indici interi: interpoliamo noi le posizioni frazionarie
+      const xl = (l: number) => {
+        const f = Math.floor(l)
+        const x0 = ts.logicalToCoordinate(f as Logical)
+        return x0 == null ? null : x0 + (l - f) * spacing
+      }
+      const m: Mapper = {
+        x: (t) => xl((t - first) / barMs),
+        xt: (t) => xl((t - first) / barMs - 0.5),
+        y: (p) => a.candles.priceToCoordinate(p),
+        spacing,
+        width,
+        height: paneH,
+        from: first + Math.floor(lr.from) * barMs,
+        to: first + Math.ceil(lr.to) * barMs,
+        pMin: Math.min(pTop, pBot),
+        pMax: Math.max(pTop, pBot),
+      }
+      const fpOn = indRef.current.footprint && spacing >= FP_MIN_SPACING && d.barMs <= 900_000
+      if (fpOn !== fpShown.current) {
+        fpShown.current = fpOn
+        const clear = 'rgba(0,0,0,0)'
+        a.candles.applyOptions(fpOn
+          ? { upColor: clear, downColor: clear, borderUpColor: clear, borderDownColor: clear, wickUpColor: clear, wickDownColor: clear }
+          : { upColor: '#5cc98a', downColor: '#f05d46', borderUpColor: '#5cc98a', borderDownColor: '#f05d46',
+              wickUpColor: 'rgba(92,201,138,0.85)', wickDownColor: 'rgba(240,93,70,0.85)' })
+      }
+      const L: Layers = { ...indRef.current, anchored: anchored.current }
+      for (const cv of [under.current, over.current]) {
+        const dpr = window.devicePixelRatio || 1
+        const w = width
+        const h = paneH
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+          cv.width = Math.round(w * dpr)
+          cv.height = Math.round(h * dpr)
+          cv.style.width = w + 'px'
+          cv.style.height = h + 'px'
+        }
+        const g = cv.getContext('2d')!
+        g.setTransform(dpr, 0, 0, dpr, 0, 0)
+        g.clearRect(0, 0, w, h)
+      }
+      const gu = under.current.getContext('2d')!
+      const go = over.current.getContext('2d')!
+      // zone della posizione: verde fino al target, rossa fino allo stop (anche mentre li trascini)
+      const pos = posRef.current
+      if (pos) {
+        const yE = m.y(pos.entry)
+        const tpL = lines.current.find((l) => l.kind === 'tp')?.price ?? (createdRef.current?.kind === 'tp' ? createdRef.current.price : null)
+        const slL = lines.current.find((l) => l.kind === 'sl')?.price ?? (createdRef.current?.kind === 'sl' ? createdRef.current.price : null)
+        const x0 = Math.max(0, m.xt(pos.open_ts) ?? 0)
+        for (const [p, col] of [[tpL, 'rgba(92,201,138,0.075)'], [slL, 'rgba(240,93,70,0.075)']] as const) {
+          if (p == null || yE == null) continue
+          const y2 = m.y(p)
+          if (y2 == null) continue
+          gu.fillStyle = col
+          gu.fillRect(x0, Math.min(yE, y2), width - x0, Math.abs(y2 - yE))
+        }
+      }
+      if (L.heatmap) {
+        // con il footprint visibile la heatmap resta sullo sfondo, per non coprire i numeri
+        gu.globalAlpha = fpOn ? 0.3 : 1
+        drawHeatmap(gu, d, m)
+        gu.globalAlpha = 1
+      }
+      if (L.zones || L.walls) drawZonesAndWalls(gu, d, m, L)
+      if (L.profile || L.deltaProfile || L.tpo || L.anchored) drawProfiles(gu, d, m, L)
+      if (L.sessionStats) drawSessionLines(gu, d, m)
+      if (L.footprint && d.barMs <= 900_000) drawFootprint(go, d, m, L.fpMode)
+      if (L.bigTrades) drawBigTrades(go, d, m, d.bigThreshold || bigRef.current)
+      if (L.icebergs) drawIcebergs(go, d, m)
+      if (L.divergences || L.effort) drawDivergencesAndEffort(go, d, m, L)
+      if (L.vwapBands) drawVwapBands(gu, d, m)
+      if (L.prevDay) drawPrevDay(gu, d, m)
+      if (L.liquidations) drawLiquidations(go, d, m)
+    }
+    frame()
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  // ------------------------------------------------------------- interazione: trascinamento linee, ancoraggio, menu
+  useEffect(() => {
+    const el = wrap.current!
+    let drag: DragLine | null = null
+    let orig = 0
+    let created: IPriceLine | null = null // linea nuova trascinata fuori dall'ingresso
+    let createdKind: 'sl' | 'tp' | null = null
+    const near = (y: number) => {
+      const a = api.current
+      if (!a) return null
+      // prima stop, target e ordini; l'ingresso solo se non c'è altro sotto il mouse
+      const sorted = [...lines.current].sort((p, q) => (p.kind === 'entry' ? 1 : 0) - (q.kind === 'entry' ? 1 : 0))
+      for (const l of sorted) {
+        const ly = a.candles.priceToCoordinate(l.price)
+        if (ly != null && Math.abs(ly - y) < 6) return l
+      }
+      return null
+    }
+    const priceAt = (y: number) => {
+      const a = api.current!
+      const tick = store.get().instrument?.tickSz ?? 0.01
+      const p = a.candles.coordinateToPrice(y) as number
+      return Math.round(p / tick) * tick
+    }
+    const tsAt = (x: number) => {
+      const a = api.current!
+      const d = store.get()
+      const lg = a.chart.timeScale().coordinateToLogical(x)
+      if (lg == null || !d.candles.length) return null
+      return d.candles[0].ts + Math.round(lg as number) * d.barMs
+    }
+    const rel = (e: MouseEvent) => {
+      const r = host.current!.getBoundingClientRect()
+      return { x: e.clientX - r.left, y: e.clientY - r.top }
+    }
+    const position = () => {
+      const s = getState()
+      const account = s.replay.active ? 'replay' : 'live'
+      return { account, inst: store.get().inst, pos: s.paper[account]?.positions.find((p) => p.inst === store.get().inst) }
+    }
+    let forced: 'sl' | 'tp' | null = null
+    let moved = false
+    let startY = 0
+    startDragRef.current = (l: DragLine, f?: 'sl' | 'tp', clientY?: number) => {
+      startY = clientY ?? -1e9
+      drag = l
+      orig = l.price
+      forced = f ?? null
+      moved = false
+      dragging.current = true
+      api.current!.chart.applyOptions({ handleScroll: false, handleScale: false })
+    }
+    const endDrag = () => {
+      drag = null
+      forced = null
+      createdRef.current = null
+      dragging.current = false
+      api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
+    }
+    const down = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      if ((e.target as HTMLElement).closest?.('.otag')) return // le etichette gestiscono da sole clic e trascinamento
+      const { x, y } = rel(e)
+      if (anchorToolRef.current) {
+        const t = tsAt(x)
+        if (t != null) {
+          anchorDrag.current = t
+          anchored.current = [t, t]
+          api.current!.chart.applyOptions({ handleScroll: false, handleScale: false })
+          e.preventDefault()
+          e.stopPropagation()
+        }
+        return
+      }
+      const l = near(y)
+      if (l) {
+        drag = l
+        startY = e.clientY
+        moved = false
+        orig = l.price
+        dragging.current = true
+        api.current!.chart.applyOptions({ handleScroll: false, handleScale: false })
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    const move = (e: MouseEvent) => {
+      const { x, y } = rel(e)
+      if (anchorDrag.current != null) {
+        const t = tsAt(x)
+        if (t != null) anchored.current = [anchorDrag.current, t]
+        dirty.current = true
+        return
+      }
+      if (drag) {
+        // sotto i 4 pixel è ancora un clic, non un trascinamento
+        if (!moved && Math.abs(e.clientY - startY) < 4) return
+        const p = priceAt(y)
+        moved = true
+        const a = api.current!
+        const { pos } = position()
+        if (drag.kind === 'entry') {
+          // trascinando fuori dall'ingresso nasce uno stop (lato perdita) o un target (lato guadagno)
+          if (!pos || Math.abs(p - drag.price) < 1e-12) return
+          const gain = pos.side === 'long' ? p > pos.entry : p < pos.entry
+          const kind = gain ? 'tp' : 'sl'
+          if (createdKind !== kind && created) {
+            a.candles.removePriceLine(created)
+            created = null
+          }
+          if (!created) {
+            createdKind = kind
+            created = a.candles.createPriceLine({
+              price: p, color: kind === 'sl' ? '#f05d46' : '#5cc98a', lineStyle: LineStyle.Dashed, lineWidth: 2,
+              axisLabelVisible: true, axisLabelColor: kind === 'sl' ? '#f05d46' : '#5cc98a', axisLabelTextColor: '#11100e', title: '',
+            })
+          }
+          created.applyOptions({ price: p, title: sltpTitle(kind, p, pos) })
+          createdRef.current = { kind, price: p }
+          dirty.current = true
+          return
+        }
+        drag.price = p
+        drag.line.applyOptions({ price: p })
+        dirty.current = true
+        return
+      }
+      if ((e.target as HTMLElement).closest?.('.otag')) {
+        el.style.cursor = ''
+        return
+      }
+      const hit = near(y)
+      el.style.cursor = anchorToolRef.current ? 'crosshair' : hit ? (hit.kind === 'entry' ? 'row-resize' : 'ns-resize') : ''
+    }
+    const up = async () => {
+      if (anchorDrag.current != null) {
+        anchorDrag.current = null
+        api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
+        onAnchoredChangeRef.current(anchored.current)
+        onAnchorDoneRef.current()
+        return
+      }
+      if (!drag) return
+      const l = drag
+      const { account, inst } = position()
+      if (l.kind === 'entry') {
+        let kind = createdKind
+        let p = created ? (created.options().price as number) : null
+        // clic su un'etichetta fantasma senza trascinare: usa la proposta
+        if (!moved && forced && ghostProposal.current?.kind === forced) {
+          kind = forced
+          p = ghostProposal.current.price
+        }
+        if (created) api.current?.candles.removePriceLine(created)
+        created = null
+        createdKind = null
+        endDrag()
+        if (kind && p != null) {
+          try {
+            await link.call('sltp', { account, inst, [kind]: p })
+          } catch (err: any) {
+            toast({ kind: 'error', title: kind === 'sl' ? 'Stop non applicato' : 'Target non applicato', body: err.message })
+          }
+        }
+        setLinesVer((v) => v + 1)
+        return
+      }
+      endDrag()
+      try {
+        if (l.kind === 'order') await link.call('modify', { account, order_id: l.orderId, [l.field!]: l.price })
+        else if (l.kind === 'tsl') ticket.set({ sl: fixP(l.price) })
+        else if (l.kind === 'ttp') ticket.set({ tp: fixP(l.price) })
+        else await link.call('sltp', { account, inst, [l.kind]: l.price })
+      } catch (err: any) {
+        toast({ kind: 'error', title: 'Modifica non applicata', body: err.message })
+        l.price = orig
+        l.line.applyOptions({ price: orig })
+      }
+      setLinesVer((v) => v + 1)
+    }
+    const ctx = (e: MouseEvent) => {
+      e.preventDefault()
+      const { y } = rel(e)
+      setMenu({ x: e.clientX, y: e.clientY, price: priceAt(y) })
+    }
+    el.addEventListener('mousedown', down, true)
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    el.addEventListener('contextmenu', ctx)
+    return () => {
+      el.removeEventListener('mousedown', down, true)
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      el.removeEventListener('contextmenu', ctx)
+    }
+  }, [])
+
+  const anchorToolRef = useRef(anchorTool)
+  anchorToolRef.current = anchorTool
+  const onAnchorDoneRef = useRef(onAnchorDone)
+  onAnchorDoneRef.current = onAnchorDone
+  const onAnchoredChangeRef = useRef(onAnchoredChange)
+  onAnchoredChangeRef.current = onAnchoredChange
+  useEffect(() => {
+    // il pannello è la fonte: casella del menu, pulsante "Rimuovi", cambio coppia
+    if (anchorDrag.current != null) return
+    anchored.current = anchoredRange
+    dirty.current = true
+  }, [anchoredRange])
+
+  const d = store.get()
+  const tick = d.instrument?.tickSz
+
+  return (
+    <div className="chart-wrap" ref={wrap}>
+      <canvas ref={under} className="chart-layer under" aria-hidden="true" />
+      <div ref={host} className="chart-host" />
+      <canvas ref={over} className="chart-layer over" aria-hidden="true" />
+      <div ref={chipBox} className="trade-chips" />
+      {legend && (
+        <div className="chart-legend num">
+          <span>A <b>{fmtPx(legend.o, tick)}</b></span>
+          <span>Max <b>{fmtPx(legend.h, tick)}</b></span>
+          <span>Min <b>{fmtPx(legend.l, tick)}</b></span>
+          <span>C <b className={legend.c >= legend.o ? 'up' : 'down'}>{fmtPx(legend.c, tick)}</b></span>
+          {ind.ema && <span>EMA9 <b>{fmtPx(legend.ema, tick)}</b></span>}
+          {ind.vwap && <span style={{ color: 'var(--vwap)' }}>VWAP <b>{fmtPx(legend.vwap, tick)}</b></span>}
+        </div>
+      )}
+      {menu && <ChartMenu {...menu} onClose={() => setMenu(null)} />}
+    </div>
+  )
+}
+
+function compactUsd(v: number) {
+  const a = Math.abs(v)
+  if (a >= 1e9) return (v / 1e9).toFixed(2).replace('.', ',') + ' Mld'
+  if (a >= 1e6) return (v / 1e6).toFixed(1).replace('.', ',') + ' M'
+  if (a >= 1e3) return (v / 1e3).toFixed(0) + ' k'
+  return v.toFixed(0)
+}
+
+/** Prezzo come testo per il ticket, con i decimali dello strumento. */
+function fixP(p: number) {
+  return p.toFixed(decimalsFor(store.get().instrument?.tickSz ?? 0.01))
+}
+
+/** Titolo di stop e target: guadagno o perdita in USDT e in % se il prezzo arriva lì. */
+function sltpTitle(kind: 'sl' | 'tp', price: number, pos: { side: string; entry: number; qty: number; margin: number }) {
+  const pnl = (price - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1)
+  const roe = pos.margin ? pnl / pos.margin : 0
+  return `${kind === 'sl' ? 'Stop' : 'Target'} ${signed(pnl, 2)} USDT (${fmtPct(roe, 1)})`
+}
+
+function toBar(c: { ts: number; o: number; h: number; l: number; c: number }) {
+  return { time: T(c.ts), open: c.o, high: c.h, low: c.l, close: c.c }
+}
+function toVol(c: { ts: number; o: number; c: number; vol: number }) {
+  return { time: T(c.ts), value: c.vol, color: c.c >= c.o ? 'rgba(92,201,138,0.28)' : 'rgba(240,93,70,0.28)' }
+}
+function line(ts: number, v: number | null | undefined) {
+  return v == null || !isFinite(v) ? { time: T(ts) } : { time: T(ts), value: v }
+}
+
+/** Menu del tasto destro: ordini paper al prezzo indicato. */
+function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: number; onClose: () => void }) {
+  const s = getState()
+  const account = s.replay.active ? 'replay' : 'live'
+  const d: ChartData = store.get()
+  const inst = d.inst
+  const last = d.ticker?.last ?? d.candles[d.candles.length - 1]?.c ?? price
+  const pos = s.paper[account]?.positions.find((p) => p.inst === inst)
+  const usd = ticket.get().usd
+  const q = usd / price
+  const tick = d.instrument?.tickSz
+  const above = price > last
+  const send = async (args: Record<string, any>) => {
+    onClose()
+    try {
+      await link.call('order', { account, inst, qty: q, ...args })
+    } catch (e: any) {
+      toast({ kind: 'error', title: 'Ordine rifiutato', body: e.message })
+    }
+  }
+  const sltp = async (k: 'sl' | 'tp') => {
+    onClose()
+    try {
+      await link.call('sltp', { account, inst, [k]: price })
+    } catch (e: any) {
+      toast({ kind: 'error', title: 'Non applicato', body: e.message })
+    }
+  }
+  return (
+    <Popover anchor={{ x, y }} onClose={onClose}>
+      <div className="menu" role="menu">
+        <div className="menu-group label">{fmtPx(price, tick)} · {fmtQty(q)} ({usd.toLocaleString('it-IT')} USDT)</div>
+        {above ? (
+          <>
+            <button className="menu-item" onClick={() => send({ side: 'sell', type: 'limit', px: price })}><span className="down">Vendi limite</span><span className="hint">sopra il prezzo</span></button>
+            <button className="menu-item" onClick={() => send({ side: 'buy', type: 'stop_market', trigger: price })}><span className="up">Compra stop</span><span className="hint">rottura</span></button>
+          </>
+        ) : (
+          <>
+            <button className="menu-item" onClick={() => send({ side: 'buy', type: 'limit', px: price })}><span className="up">Compra limite</span><span className="hint">sotto il prezzo</span></button>
+            <button className="menu-item" onClick={() => send({ side: 'sell', type: 'stop_market', trigger: price })}><span className="down">Vendi stop</span><span className="hint">rottura</span></button>
+          </>
+        )}
+        {pos ? (
+          <>
+            <div className="menu-sep" />
+            {((pos.side === 'long' && !above) || (pos.side === 'short' && above)) && (
+              <button className="menu-item" onClick={() => sltp('sl')}><span className="down">{pos.sl ? 'Sposta lo stop loss qui' : 'Stop loss qui'}</span><span className="hint">{signed((price - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1), 2)} USDT</span></button>
+            )}
+            {((pos.side === 'long' && above) || (pos.side === 'short' && !above)) && (
+              <button className="menu-item" onClick={() => sltp('tp')}><span className="up">{pos.tp ? 'Sposta il target qui' : 'Target qui'}</span><span className="hint">{signed((price - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1), 2)} USDT</span></button>
+            )}
+          </>
+        ) : !s.replay.active && (
+          <>
+            <div className="menu-sep" />
+            <button className="menu-item" onClick={() => { ticket.set({ sl: fixP(price) }); onClose() }}><span className="down">Stop loss del prossimo ordine qui</span><span className="hint">{fmtPct(price / last - 1, 2)}</span></button>
+            <button className="menu-item" onClick={() => { ticket.set({ tp: fixP(price) }); onClose() }}><span className="up">Target del prossimo ordine qui</span><span className="hint">{fmtPct(price / last - 1, 2)}</span></button>
+          </>
+        )}
+      </div>
+    </Popover>
+  )
+}

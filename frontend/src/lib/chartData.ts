@@ -1,0 +1,353 @@
+// Dati del grafico per lo strumento aperto: candele, EMA9, VWAP, footprint, book, nastro. Aggiornati in tempo reale.
+import { link } from './ws'
+import { IcebergDetector, aggregateTrades, sessionOf, type BigTrade, type Levels } from './orderflow'
+import type { Candle, FootprintCandle, HeatCol, Instrument, Ticker, Trade } from './types'
+import { getState } from './store'
+
+export const BAR_MS: Record<string, number> = { '3m': 180_000, '15m': 900_000, '1H': 3_600_000, '4H': 14_400_000 }
+const ALPHA = 2 / 10
+
+export interface Marker {
+  ts: number
+  side: 'long' | 'short'
+  price: number
+  kind: 'signal' | 'entry' | 'exit'
+}
+
+export interface ChartData {
+  inst: string
+  bar: string
+  barMs: number
+  mode: 'live' | 'replay'
+  loading: boolean
+  error: string | null
+  instrument: Instrument | null
+  candles: Candle[]
+  ema: (number | null)[]
+  vwap: (number | null)[]
+  markers: Marker[]
+  fp: Map<number, Levels>
+  trades: Trade[]
+  big: BigTrade[]
+  bigHist: BigTrade[] // grandi esecuzioni da tutto il registrato (per le bolle)
+  bigThreshold: number // soglia big trade di questa coppia (automatica o fissa)
+  bigAuto: boolean
+  liqs: [number, number, number, string][] // ts, prezzo, quantità (base), lato della posizione liquidata
+  oi: [number, number, number][] // ts, OI in valuta base, OI in USD
+  heat: HeatCol[]
+  book: { bids: [number, number][]; asks: [number, number][]; step: number; ts: number }
+  ticker: Ticker | null
+  coverage: { from: number | null; to: number | null; trades: number }
+  icebergs: IcebergDetector
+  version: number // cambia a ogni aggiornamento
+  structVersion: number // cambia quando cambiano strumento/storico
+}
+
+let verSeq = 0
+let structSeq = 0
+
+function empty(inst: string, bar: string): ChartData {
+  return {
+    inst, bar, barMs: BAR_MS[bar], mode: 'live', loading: true, error: null, instrument: null, candles: [], ema: [], vwap: [],
+    markers: [], fp: new Map(), trades: [], big: [], bigHist: [], bigThreshold: 0, bigAuto: true, liqs: [], oi: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
+    coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq,
+  }
+}
+
+let data: ChartData = empty('', '3m')
+const subs = new Set<() => void>()
+let raf = 0
+let reqSeq = 0
+
+// accumulatori per ricalcolare EMA/VWAP della candela in formazione
+let acc = { ema: NaN, sess: -1, pv: 0, vv: 0 }
+
+// contatori globali: non ripartono mai da zero, così un cambio di coppia non può mai sembrare "nessun cambiamento"
+function notify(struct = false) {
+  data.version = ++verSeq
+  if (struct) data.structVersion = ++structSeq
+  if (raf) return
+  // di norma al prossimo fotogramma; se il browser non ne disegna (scheda in background) un timer fa da riserva
+  const flush = () => {
+    if (!raf) return
+    cancelAnimationFrame(raf)
+    clearTimeout(fallback)
+    raf = 0
+    subs.forEach((f) => f())
+  }
+  raf = requestAnimationFrame(flush)
+  fallback = setTimeout(flush, 120)
+}
+let fallback: ReturnType<typeof setTimeout> | undefined
+
+export const chart = {
+  get: () => data,
+  subscribe(fn: () => void) {
+    subs.add(fn)
+    return () => {
+      subs.delete(fn)
+    }
+  },
+}
+
+function rebuildAcc() {
+  // accumulatori calcolati fino all'ultima candela chiusa
+  const cs = data.candles
+  const lastClosed = cs.length && !cs[cs.length - 1].confirm ? cs.length - 2 : cs.length - 1
+  acc = { ema: NaN, sess: -1, pv: 0, vv: 0 }
+  if (lastClosed < 0) return
+  acc.ema = data.ema[lastClosed] ?? NaN
+  const sess = sessionOf(cs[lastClosed].ts)
+  acc.sess = sess
+  for (let i = 0; i <= lastClosed; i++) {
+    const c = cs[i]
+    if (sessionOf(c.ts) !== sess) continue
+    const src = (c.o + c.h + c.l + c.c) / 4
+    acc.pv += src * c.vol
+    acc.vv += c.vol
+  }
+}
+
+function formingValues(c: Candle) {
+  const ema = isNaN(acc.ema) ? null : ALPHA * c.c + (1 - ALPHA) * acc.ema
+  const s = sessionOf(c.ts)
+  const src = (c.o + c.h + c.l + c.c) / 4
+  const pv = (s === acc.sess ? acc.pv : 0) + src * c.vol
+  const vv = (s === acc.sess ? acc.vv : 0) + c.vol
+  return { ema, vwap: vv > 0 ? pv / vv : src }
+}
+
+function closeLast() {
+  const i = data.candles.length - 1
+  const c = data.candles[i]
+  c.confirm = true
+  const v = formingValues(c)
+  data.ema[i] = v.ema
+  data.vwap[i] = v.vwap
+  if (v.ema != null) acc.ema = v.ema
+  const s = sessionOf(c.ts)
+  if (s !== acc.sess) {
+    acc.sess = s
+    acc.pv = 0
+    acc.vv = 0
+  }
+  const src = (c.o + c.h + c.l + c.c) / 4
+  acc.pv += src * c.vol
+  acc.vv += c.vol
+}
+
+function upsertCandle(c: Candle) {
+  const cs = data.candles
+  const last = cs[cs.length - 1]
+  if (!last) return
+  const ts = Math.floor(c.ts / data.barMs) * data.barMs
+  if (ts < last.ts) return
+  if (ts > last.ts) {
+    if (!last.confirm) closeLast()
+    const n: Candle = data.barMs === 180_000 ? { ...c } : { ...c, ts, confirm: false }
+    cs.push(n)
+    const v = formingValues(n)
+    data.ema.push(v.ema)
+    data.vwap.push(v.vwap)
+  } else {
+    const i = cs.length - 1
+    if (data.barMs === 180_000) cs[i] = { ...c }
+    else cs[i] = { ...last, h: Math.max(last.h, c.h), l: Math.min(last.l, c.l), c: c.c }
+    if (!cs[i].confirm) {
+      const v = formingValues(cs[i])
+      data.ema[i] = v.ema
+      data.vwap[i] = v.vwap
+    }
+  }
+}
+
+function addFootprint(f: FootprintCandle) {
+  const m: Levels = new Map()
+  for (const [p, b, s] of f.levels) m.set(p, [b, s])
+  data.fp.set(f.t, m)
+}
+
+export async function loadChart(inst: string, bar = '3m') {
+  const id = ++reqSeq
+  const prevInst = data.inst
+  data = empty(inst, bar)
+  notify(true)
+  try {
+    const r: any = await Promise.race([
+      link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : 600 }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('il programma non ha risposto in tempo')), 20_000)),
+    ])
+    if (id !== reqSeq) return
+    data.instrument = r.instrument
+    data.candles = r.candles
+    data.ema = r.ema
+    data.vwap = r.vwap
+    // ema/vwap sono calcolati solo sulle candele chiuse: allinea la candela in formazione
+    while (data.ema.length < data.candles.length) {
+      data.ema.push(null)
+      data.vwap.push(null)
+    }
+    data.markers = r.markers.map((m: any) => ({ ts: m.ts, side: m.side, price: m.price, kind: 'signal' }))
+    for (const t of r.tracked ?? []) {
+      data.markers.push({ ts: Math.floor(t.entry_ts / 180_000) * 180_000, side: t.side, price: t.entry_px, kind: 'entry' })
+      if (t.exit_signal_ts) data.markers.push({ ts: t.exit_signal_ts, side: t.side, price: t.exit_signal_px, kind: 'exit' })
+    }
+    data.bigHist = r.big ?? []
+    data.bigThreshold = r.big_threshold ?? 0
+    data.bigAuto = r.big_auto ?? true
+    data.liqs = r.liquidations ?? []
+    data.oi = r.oi_history ?? []
+    for (const f of r.footprint) addFootprint(f)
+    data.heat = r.heatmap
+    data.trades = r.trades
+    data.big = aggregateTrades(r.trades)
+    data.ticker = r.ticker
+    data.coverage = r.coverage
+    data.loading = false
+    rebuildAcc()
+    const lastIdx = data.candles.length - 1
+    if (lastIdx >= 0 && !data.candles[lastIdx].confirm) {
+      const v = formingValues(data.candles[lastIdx])
+      data.ema[lastIdx] = v.ema
+      data.vwap[lastIdx] = v.vwap
+    }
+    notify(true)
+  } catch (e: any) {
+    if (id !== reqSeq) return
+    data.loading = false
+    data.error = e.message
+    notify(true)
+  }
+  void prevInst
+}
+
+export function loadReplayHistory(h: { inst: string; candles: Candle[]; ema: number[]; vwap: number[] }, instrument: Instrument | null) {
+  ++reqSeq
+  data = empty(h.inst, '3m')
+  data.mode = 'replay'
+  data.instrument = instrument
+  data.candles = h.candles.map((c) => ({ ...c }))
+  data.ema = h.ema
+  data.vwap = h.vwap
+  data.loading = false
+  rebuildAcc()
+  notify(true)
+}
+
+// ---------------------------------------------------------------- eventi live
+link.on('candle', ({ inst, candle }) => {
+  if (data.mode !== 'live' || inst !== data.inst || data.loading) return
+  upsertCandle(candle)
+  notify()
+})
+
+let lastHeat = 0
+link.on('of_book', (b) => {
+  if (data.mode !== 'live' || b.inst !== data.inst) return
+  data.book = { bids: b.bids, asks: b.asks, step: b.step, ts: b.ts }
+  data.icebergs.onBook(b.bids, b.asks)
+  if (b.bids.length && b.asks.length) {
+    const bid = b.bids[0][0]
+    const ask = b.asks[0][0]
+    data.ticker = { ...(data.ticker ?? { last: (bid + ask) / 2, ts: b.ts }), bid, ask }
+  }
+  if (b.ts - lastHeat >= 1000) {
+    lastHeat = b.ts
+    data.heat.push({ ts: b.ts, step: b.step, b: b.heat.b, a: b.heat.a })
+    if (data.heat.length > 6000) data.heat.splice(0, data.heat.length - 6000)
+  }
+  notify()
+})
+
+link.on('of_trades', ({ inst, trades }: { inst: string; trades: Trade[] }) => {
+  if (data.mode !== 'live' || inst !== data.inst) return
+  for (const [ts, p, sz, side] of trades) {
+    const ct = ts - (ts % 180_000)
+    let lv = data.fp.get(ct)
+    if (!lv) {
+      lv = new Map()
+      data.fp.set(ct, lv)
+    }
+    const v = lv.get(p)
+    if (v) v[side > 0 ? 0 : 1] += sz
+    else lv.set(p, side > 0 ? [sz, 0] : [0, sz])
+  }
+  data.trades.push(...trades)
+  if (data.trades.length > 4000) data.trades.splice(0, data.trades.length - 4000)
+  const agg = aggregateTrades(trades)
+  const last = data.big[data.big.length - 1]
+  if (last && agg.length && agg[0].ts === last.ts && agg[0].side === last.side) {
+    last.usd += agg[0].usd
+    last.sz += agg[0].sz
+    agg.shift()
+  }
+  data.big.push(...agg)
+  if (data.big.length > 6000) data.big.splice(0, data.big.length - 6000)
+  data.icebergs.onTrades(trades, Date.now())
+  data.coverage.trades += trades.length
+  if (!data.coverage.from) data.coverage.from = trades[0]?.[0] ?? null
+  const lastT = trades[trades.length - 1]
+  if (lastT) data.ticker = { ...(data.ticker ?? { bid: lastT[1], ask: lastT[1], ts: 0 }), last: lastT[1], ts: lastT[0] }
+  notify()
+})
+
+link.on('scan', ({ signals }) => {
+  if (data.mode !== 'live') return
+  for (const s of signals) if (s.inst === data.inst) data.markers.push({ ts: s.ts, side: s.side, price: s.price, kind: 'signal' })
+  notify()
+})
+
+link.on('tracked', (tr: any[]) => {
+  if (data.mode !== 'live') return
+  // le posizioni ancora aperte vengono ridisegnate; quelle chiuse restano con i loro segni
+  const openEntries = new Set(tr.filter((t) => t.inst === data.inst).map((t) => Math.floor(t.entry_ts / 180_000) * 180_000))
+  data.markers = data.markers.filter((m) => m.kind === 'signal' || !openEntries.has(m.ts) || m.kind === 'exit')
+  data.markers = data.markers.filter((m, i, arr) => arr.findIndex((x) => x.kind === m.kind && x.ts === m.ts && x.side === m.side) === i)
+  for (const t of tr) {
+    if (t.inst !== data.inst) continue
+    data.markers.push({ ts: Math.floor(t.entry_ts / 180_000) * 180_000, side: t.side, price: t.entry_px, kind: 'entry' })
+    if (t.exit_signal_ts) data.markers.push({ ts: t.exit_signal_ts, side: t.side, price: t.exit_signal_px, kind: 'exit' })
+  }
+  notify()
+})
+
+link.on('replay_bar', (e) => {
+  if (data.mode !== 'replay' || e.inst !== data.inst) return
+  const c = e.candle as Candle
+  upsertCandle(c)
+  if (e.closed) {
+    const i = data.candles.length - 1
+    data.candles[i].confirm = true
+    data.ema[i] = e.ema
+    data.vwap[i] = e.vwap
+    rebuildAcc()
+    if (e.signal?.confirmed) data.markers.push({ ts: c.ts, side: e.signal.side, price: c.c, kind: 'signal' })
+    if (e.footprint) addFootprint(e.footprint)
+  }
+  data.ticker = { last: c.c, bid: c.c, ask: c.c, ts: c.ts }
+  notify()
+})
+
+export function tickerFor(inst: string): Ticker | null {
+  if (data.inst === inst && data.ticker) return data.ticker
+  return getState().prices[inst] ?? null
+}
+
+link.on('liquidations', ({ inst, rows }) => {
+  if (data.mode !== 'live' || inst !== data.inst) return
+  data.liqs.push(...rows)
+  if (data.liqs.length > 5000) data.liqs.splice(0, data.liqs.length - 5000)
+  notify()
+})
+
+link.on('oi', (o) => {
+  if (data.mode !== 'live' || o.inst !== data.inst || !o.oiUsd) return
+  // un punto ogni 5 minuti, come lo storico: l'ultimo si aggiorna in diretta
+  const k = o.ts - (o.ts % 300_000)
+  const last = data.oi[data.oi.length - 1]
+  if (last && last[0] === k) {
+    last[1] = o.oi
+    last[2] = o.oiUsd
+  } else if (!last || k > last[0]) data.oi.push([k, o.oi, o.oiUsd])
+  notify()
+})

@@ -1,0 +1,182 @@
+"""Client REST pubblico OKX v5 con rispetto dei rate limit."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+import httpx
+
+from backend.config import OKX_REST
+
+log = logging.getLogger("okx.rest")
+
+BAR_MS = {"1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
+          "1H": 3_600_000, "4H": 14_400_000, "1D": 86_400_000}
+
+
+class RateLimiter:
+    """Finestra scorrevole: al massimo `n` richieste ogni `per` secondi."""
+
+    def __init__(self, n: int, per: float):
+        self.n, self.per = n, per
+        self.stamps: list[float] = []
+        self.lock = asyncio.Lock()
+
+    async def wait(self):
+        async with self.lock:
+            while True:
+                now = time.monotonic()
+                self.stamps = [t for t in self.stamps if now - t < self.per]
+                if len(self.stamps) < self.n:
+                    self.stamps.append(now)
+                    return
+                await asyncio.sleep(self.per - (now - self.stamps[0]) + 0.01)
+
+
+class OkxRest:
+    def __init__(self):
+        self.client = httpx.AsyncClient(base_url=OKX_REST, timeout=15.0,
+                                        headers={"User-Agent": "scanner-okx-local/1.0"})
+        # limiti documentati: candles 40/2s, history-candles 20/2s, instruments 20/2s. Teniamo margine.
+        self.rl_candles = RateLimiter(30, 2.0)
+        self.rl_history = RateLimiter(15, 2.0)
+        self.rl_misc = RateLimiter(10, 2.0)
+
+    async def _get(self, path: str, params: dict, rl: RateLimiter, retries: int = 4) -> list:
+        last_err = None
+        for attempt in range(retries):
+            await rl.wait()
+            try:
+                r = await self.client.get(path, params=params)
+                if r.status_code == 429:
+                    await asyncio.sleep(1 + attempt)
+                    continue
+                r.raise_for_status()
+                js = r.json()
+                if js.get("code") not in ("0", 0):
+                    if js.get("code") == "50011":  # rate limit
+                        await asyncio.sleep(1 + attempt)
+                        continue
+                    raise RuntimeError(f"OKX {path}: {js.get('code')} {js.get('msg')}")
+                return js.get("data", [])
+            except (httpx.HTTPError, ValueError) as e:
+                last_err = e
+                await asyncio.sleep(0.5 * (attempt + 1))
+        raise RuntimeError(f"OKX {path} fallito: {last_err}")
+
+    async def instruments(self, quote_ccys: list[str]) -> list[dict]:
+        data = await self._get("/api/v5/public/instruments", {"instType": "SWAP"}, self.rl_misc)
+        out = []
+        for d in data:
+            if d.get("state") != "live" or d.get("ctType") != "linear":
+                continue
+            if d.get("settleCcy") not in quote_ccys:
+                continue
+            out.append({
+                "instId": d["instId"],
+                "base": d["instId"].split("-")[0],
+                "quote": d["settleCcy"],
+                "tickSz": float(d["tickSz"]),
+                "lotSz": float(d["lotSz"]),
+                "minSz": float(d["minSz"]),
+                "ctVal": float(d["ctVal"]),
+                "lever": float(d.get("lever") or 0),
+            })
+        out.sort(key=lambda x: x["instId"])
+        return out
+
+    @staticmethod
+    def _parse_candles(data: list) -> list[dict]:
+        # [ts,o,h,l,c,vol(contratti),volCcy(base),volCcyQuote,confirm]
+        return [{
+            "ts": int(r[0]), "o": float(r[1]), "h": float(r[2]), "l": float(r[3]), "c": float(r[4]),
+            "vol": float(r[5]), "volCcy": float(r[6]), "confirm": r[8] == "1",
+        } for r in data]
+
+    async def candles(self, inst: str, bar: str = "3m", limit: int = 300, after: int | None = None,
+                      history: bool = False) -> list[dict]:
+        """Candele in ordine crescente. `after`: restituisce quelle più vecchie di questo ts."""
+        params = {"instId": inst, "bar": bar, "limit": str(min(limit, 300 if not history else 100))}
+        if after:
+            params["after"] = str(after)
+        path = "/api/v5/market/history-candles" if history else "/api/v5/market/candles"
+        data = await self._get(path, params, self.rl_history if history else self.rl_candles)
+        return sorted(self._parse_candles(data), key=lambda c: c["ts"])
+
+    async def candles_range(self, inst: str, bar: str, count: int, end: int | None = None) -> list[dict]:
+        """Scarica almeno `count` candele fino a `end` (escluso), paginando all'indietro."""
+        out: dict[int, dict] = {}
+        after = end
+        use_history = False
+        guard = 0
+        while len(out) < count and guard < 200:
+            guard += 1
+            try:
+                batch = await self.candles(inst, bar, 300 if not use_history else 100, after, history=use_history)
+            except RuntimeError:
+                if not use_history:
+                    use_history = True
+                    continue
+                raise
+            if not batch:
+                if not use_history:
+                    use_history = True  # market/candles copre solo le ultime 1440: passa allo storico
+                    continue
+                break
+            for c in batch:
+                out[c["ts"]] = c
+            after = batch[0]["ts"]
+        return sorted(out.values(), key=lambda c: c["ts"])[-count:] if count else sorted(out.values(), key=lambda c: c["ts"])
+
+    async def candles_between(self, inst: str, bar: str, start: int, end: int) -> list[dict]:
+        bar_ms = BAR_MS[bar]
+        end = min(end, int(time.time() * 1000))
+        n = max(1, (end - start) // bar_ms + 1)
+        cs = await self.candles_range(inst, bar, n + 2, end=end + bar_ms)
+        return [c for c in cs if start <= c["ts"] <= end]
+
+    async def liquidations(self, inst: str) -> list[list]:
+        """Ultime liquidazioni eseguite della coppia: [ts, prezzo, quantità in contratti, lato della posizione]."""
+        fam = inst.replace("-SWAP", "")
+        d = await self._get("/api/v5/public/liquidation-orders",
+                            {"instType": "SWAP", "instFamily": fam, "state": "filled", "limit": "100"}, self.rl_misc)
+        out = []
+        for g in d:
+            if g.get("instId") != inst:
+                continue
+            for x in g.get("details", []):
+                out.append([int(x["ts"]), float(x["bkPx"]), float(x["sz"]),
+                            x.get("posSide") or ("long" if x.get("side") == "sell" else "short")])
+        return out
+
+    async def open_interest_history(self, inst: str, period: str = "5m", limit: int = 288) -> list[list]:
+        """Open interest storico: [ts, in valuta base, in USD], dal più vecchio."""
+        d = await self._get("/api/v5/rubik/stat/contracts/open-interest-history",
+                            {"instId": inst, "period": period, "limit": str(limit)}, self.rl_misc)
+        return sorted([[int(r[0]), float(r[2]), float(r[3])] for r in d], key=lambda r: r[0])
+
+    async def ticker(self, inst: str) -> dict:
+        d = await self._get("/api/v5/market/ticker", {"instId": inst}, self.rl_misc)
+        return d[0] if d else {}
+
+    async def tickers(self) -> list[dict]:
+        return await self._get("/api/v5/market/tickers", {"instType": "SWAP"}, self.rl_misc)
+
+    async def funding_rate(self, inst: str) -> dict:
+        d = await self._get("/api/v5/public/funding-rate", {"instId": inst}, self.rl_misc)
+        return d[0] if d else {}
+
+    async def open_interest(self, inst: str) -> dict:
+        d = await self._get("/api/v5/public/open-interest", {"instType": "SWAP", "instId": inst}, self.rl_misc)
+        return d[0] if d else {}
+
+    async def books(self, inst: str, sz: int = 400) -> dict:
+        d = await self._get("/api/v5/market/books", {"instId": inst, "sz": str(sz)}, self.rl_misc)
+        return d[0] if d else {}
+
+    async def close(self):
+        await self.client.aclose()
+
+
+rest = OkxRest()

@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from 'react'
+import { Download } from 'lucide-react'
+import { link } from '../lib/ws'
+import { useStore } from '../lib/store'
+import { ddhhmm, duration, num, pct, px, shortInst, signed } from '../lib/format'
+import { Seg } from './ui'
+
+type Acc = 'live' | 'replay' | 'tracked'
+
+export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' }) {
+  const [account, setAccount] = useState<Acc>(defaultAccount)
+  const [data, setData] = useState<{ trades: any[]; stats: any } | null>(null)
+  const ver = useStore((s) => s.journalVersion)
+  const tracked = useStore((s) => s.tracked.length)
+  useEffect(() => {
+    link.call('journal', { account }).then(setData).catch(() => {})
+  }, [account, ver, tracked])
+  const st = data?.stats
+  return (
+    <div className="scroll grow-1 journal">
+      <div className="journal-head">
+        <Seg value={account} onChange={setAccount} options={[{ v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }, { v: 'tracked', label: 'Seguite' }]} />
+        <span className="grow" />
+        {account !== 'tracked' && <a className="btn sm ghost" href={`/api/journal.csv?account=${account}`} download><Download size={12} /> CSV</a>}
+      </div>
+      {st && (
+        <>
+          <div className="stats num">
+            <Stat label="Operazioni" v={String(st.count)} />
+            <Stat label="Win rate" v={st.win_rate == null ? '–' : pct(st.win_rate, 0, false)} />
+            <Stat label="Profit factor" v={st.profit_factor == null ? '–' : st.profit_factor === Infinity || st.profit_factor > 1e9 ? '∞' : num(st.profit_factor, 2)} />
+            <Stat label="Netto" v={signed(st.net, 2)} cls={st.net >= 0 ? 'up' : 'down'} />
+            <Stat label="Media vinte" v={st.avg_win == null ? '–' : signed(st.avg_win, 2)} cls="up" />
+            <Stat label="Media perse" v={st.avg_loss == null ? '–' : signed(st.avg_loss, 2)} cls="down" />
+            <Stat label="Drawdown max" v={pct(st.max_drawdown, 1, false)} />
+            <Stat label="Commissioni" v={num(st.fees, 2)} />
+          </div>
+          <Equity curve={st.curve} />
+        </>
+      )}
+      <div className="jr-list">
+        {data?.trades.map((t) => {
+          const isTracked = account === 'tracked'
+          return (
+            <div key={t.id} className="jr-row num">
+              <div className="sig-line">
+                <span className="strong">{shortInst(t.inst)}</span>
+                <span className={`tag ${t.side}`}>{t.side === 'long' ? 'L' : 'S'}</span>
+                <span className="faint">{ddhhmm(t.close_ts)}</span>
+                <span className="grow" />
+                <span className={`strong ${t.pnl >= 0 ? 'up' : 'down'}`}>{isTracked ? pct(t.pnl / 100) : signed(t.pnl, 2)}</span>
+              </div>
+              <div className="sig-line sub faint">
+                <span>{px(t.entry_px)} → {px(t.exit_px)}</span>
+                <span>{duration(t.close_ts - t.open_ts)}</span>
+                <span className="grow" />
+                <span>{t.reason}{t.signal_id ? ' · da segnale' : ''}</span>
+              </div>
+            </div>
+          )
+        })}
+        {data && !data.trades.length && (
+          <div className="empty"><strong>Il diario è vuoto.</strong>Ogni operazione chiusa viene salvata qui con ingresso, uscita, durata, commissioni e P&amp;L.</div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Stat({ label, v, cls }: { label: string; v: string; cls?: string }) {
+  return <div className="stat"><span className="label">{label}</span><span className={`stat-v ${cls ?? ''}`}>{v}</span></div>
+}
+
+/** Curva del capitale: incisa come una traccia sulla carta. */
+function Equity({ curve }: { curve: { ts: number; equity: number }[] }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const cv = ref.current
+    if (!cv) return
+    const dpr = window.devicePixelRatio || 1
+    const w = cv.clientWidth
+    const h = cv.clientHeight
+    cv.width = w * dpr
+    cv.height = h * dpr
+    const g = cv.getContext('2d')!
+    g.setTransform(dpr, 0, 0, dpr, 0, 0)
+    g.clearRect(0, 0, w, h)
+    if (curve.length < 2) {
+      g.fillStyle = 'rgba(140,131,113,0.9)'
+      g.font = '500 11px Archivo'
+      g.fillText('La curva compare dalla prima operazione chiusa', 8, h / 2)
+      return
+    }
+    const vals = curve.map((c) => c.equity)
+    const lo = Math.min(...vals)
+    const hi = Math.max(...vals)
+    const pad = (hi - lo || 1) * 0.12
+    const y = (v: number) => h - 6 - ((v - lo + pad) / (hi - lo + pad * 2)) * (h - 12)
+    const x = (i: number) => 4 + (i / (curve.length - 1)) * (w - 8)
+    g.strokeStyle = 'rgba(237,228,209,0.1)'
+    g.setLineDash([1, 3])
+    g.beginPath()
+    g.moveTo(0, y(curve[0].equity))
+    g.lineTo(w, y(curve[0].equity))
+    g.stroke()
+    g.setLineDash([])
+    g.strokeStyle = vals[vals.length - 1] >= vals[0] ? '#5cc98a' : '#f05d46'
+    g.lineWidth = 1.5
+    g.beginPath()
+    curve.forEach((c, i) => (i ? g.lineTo(x(i), y(c.equity)) : g.moveTo(x(i), y(c.equity))))
+    g.stroke()
+  }, [curve])
+  return (
+    <div className="equity">
+      <span className="label">Curva del capitale</span>
+      <canvas ref={ref} />
+    </div>
+  )
+}
