@@ -14,7 +14,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import FRONTEND_DIST, config
+from backend.config import FRONTEND_DIST, clean_chart, config
 from backend.hub import hub
 from backend.indicators.core import ema_series, evaluate_series, vwap_series
 from backend.news.service import news
@@ -475,6 +475,8 @@ async def cmd_settings(patch: dict):
             p["leverage"] = max(1, min(10, int(p["leverage"])))
         if "margin_mode" in p and p["margin_mode"] not in ("isolated", "cross"):
             raise ValueError("Modalità margine non valida")
+    if "chart" in patch:
+        patch["chart"] = clean_chart(patch["chart"])
     config.update(patch)
     for a in paper.accounts.values():
         a.settings = config["paper"]

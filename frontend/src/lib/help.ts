@@ -98,6 +98,23 @@ export const HELP: Record<string, Help> = {
     ],
     limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3 e 15 minuti.',
   },
+  volFootprint: {
+    title: 'Volume footprint',
+    kind: 'registrato',
+    what: 'Accanto a ogni candela, un istogramma orizzontale del volume scambiato a ogni livello di prezzo dentro quella candela. Mostra dove si è concentrata l’attività, non solo quanto. Si costruisce dai singoli trade di OKX registrati dal programma, come il footprint bid/ask.',
+    read: [
+      'La candela diventa stretta e le barre partono dal suo lato destro: più lunga la barra, più volume a quel prezzo (lunghezza relativa alla barra più lunga della stessa candela).',
+      'Colore della prevalenza: barra del colore rialzista dove gli acquisti a mercato superano le vendite, del colore ribassista dove prevalgono le vendite. Segue i colori delle candele scelti nelle Impostazioni.',
+      'La barra più accesa è il POC della candela, il prezzo con più volume. Ingrandendo molto compare anche il volume delle barre principali.',
+      'Le barre compaiono appena le candele hanno un minimo di spazio (meno zoom del footprint bid/ask). Si alterna con il footprint bid/ask: accendere uno spegne l’altro.',
+    ],
+    use: [
+      'POC nella parte bassa di una candela di segnale long, con barre del colore rialzista: i compratori hanno lavorato vicino al minimo, conferma per il long (al contrario per lo short).',
+      'Molto volume al massimo di una candela long, con barre del colore ribassista: qualcuno vende in forza lì; spesso quel prezzo fa da resistenza nelle candele successive.',
+      'Candela lunga con barre corte e uniformi: movimento fatto con poco scambio, più facile che il prezzo ci torni.',
+    ],
+    limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3 e 15 minuti.',
+  },
   cvd: {
     title: 'Delta per candela e CVD',
     kind: 'registrato',

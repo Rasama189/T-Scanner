@@ -11,7 +11,7 @@ import { NewsPanel } from './NewsPanel'
 import { HelpButton, HelpView } from './HelpView'
 
 const DEFAULT_IND: Indicators = {
-  ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', profile: true,
+  ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
   liquidations: true, vwapBands: false, prevDay: true, oi: true,
@@ -49,7 +49,13 @@ export function ChartPanel() {
     loadChart(selected, bar)
   }, [selected, bar, linkOk, replay.active, Object.keys(instruments).length > 0, bigKey])
 
-  const set = <K extends keyof Indicators>(k: K, v: Indicators[K]) => setInd((x) => ({ ...x, [k]: v }))
+  const set = <K extends keyof Indicators>(k: K, v: Indicators[K]) => setInd((x) => {
+    const next = { ...x, [k]: v }
+    // i due footprint occupano lo stesso spazio accanto alle candele: uno alla volta
+    if (k === 'footprint' && v) next.volFootprint = false
+    if (k === 'volFootprint' && v) next.footprint = false
+    return next
+  })
 
   return (
     <main className="col col-center" aria-label="Grafico">
@@ -237,6 +243,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
                 ]} />
               </div>
             )}
+            <C k="volFootprint" label="Volume footprint" hint="istogramma" />
             <C k="cvd" label="Delta e CVD" />
             <C k="divergences" label="Divergenze di delta" />
             <C k="bigTrades" label="Big trades" />

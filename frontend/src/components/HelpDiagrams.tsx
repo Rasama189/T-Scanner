@@ -262,6 +262,51 @@ function Footprint() {
   )
 }
 
+function VolFootprint() {
+  // tre candele strette con l'istogramma del volume per livello: [prezzo, vendite, acquisti]
+  const bars: { k: K; rows: [number, number, number][] }[] = [
+    { k: { o: 101.2, c: 104.6, h: 105.3, l: 100.4 }, rows: [[105, 3, 2], [104, 6, 9], [103, 5, 12], [102, 8, 22], [101, 7, 31], [100, 2, 4]] },
+    { k: { o: 104.6, c: 106.8, h: 107.6, l: 103.9 }, rows: [[107, 9, 4], [106, 14, 10], [105, 7, 12], [104, 4, 6], [103, 1, 1]] },
+    { k: { o: 106.8, c: 104.1, h: 107.4, l: 103.4 }, rows: [[107, 26, 9], [106, 18, 8], [105, 11, 7], [104, 6, 5], [103, 2, 2]] },
+  ]
+  const y = scale(98, 109, 16, 176)
+  const rh = y(100) - y(101)
+  const step = 120
+  const x0 = 44
+  const bodyW = 7
+  const maxLen = 78
+  return (
+    <Frame caption="Volume footprint: accanto a ogni candela stretta, il volume per livello di prezzo; colore della parte che domina, POC più acceso.">
+      {bars.map(({ k, rows }, i) => {
+        const cx = x0 + i * step
+        const up = k.c >= k.o
+        const col = up ? LONG : SHORT
+        const maxV = Math.max(...rows.map((r) => r[1] + r[2]))
+        return (
+          <g key={i}>
+            <line x1={cx} x2={cx} y1={y(k.h)} y2={y(k.l)} stroke={col} strokeWidth="1" />
+            <rect x={cx - bodyW / 2} y={y(Math.max(k.o, k.c))} width={bodyW} height={Math.abs(y(k.o) - y(k.c))} fill={col} />
+            {rows.map(([p, s, b]) => {
+              const v = s + b
+              const t = v / maxV
+              const len = t * maxLen
+              const c = b >= s ? 'rgba(92,201,138,' : 'rgba(240,93,70,'
+              const poc = v === maxV
+              return (
+                <rect key={p} x={cx + bodyW / 2 + 2} y={y(p + 1) + 1} width={len} height={rh - 2}
+                  fill={c + (poc ? 0.62 : 0.1 + t * 0.26) + ')'} stroke={c + (poc ? 1 : 0.45 + t * 0.4) + ')'} strokeWidth={poc ? 1.3 : 1} />
+              )
+            })}
+          </g>
+        )
+      })}
+      <Note x={x0 + 8 + 70} y={y(101.5)} tx={14} ty={192} text="POC in basso, acquisti: compratori al minimo" />
+      <Note x={x0 + step + 8 + 70} y={y(106.5)} tx={150} ty={22} text={['Sopra 105 prevalgono le vendite:', 'il rialzo trova chi vende']} />
+      <Note x={x0 + 2 * step + 8 + 74} y={y(107.5)} tx={392} ty={181} text={['POC sul massimo, vendite:', 'resistenza']} align="end" />
+    </Frame>
+  )
+}
+
 function Cvd() {
   const cl = [50, 51, 52.5, 53, 54.4, 55, 56.2, 56.8, 57.6, 58.4, 59, 59.6]
   const ks = mk(cl, 0.6)
@@ -726,6 +771,7 @@ export const DIAGRAMS: Record<string, () => ReactNode> = {
   volume: Volume,
   markers: Markers,
   footprint: Footprint,
+  volFootprint: VolFootprint,
   cvd: Cvd,
   divergences: Divergences,
   bigTrades: BigTrades,

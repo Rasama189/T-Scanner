@@ -5,6 +5,8 @@ import {
   sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile,
 } from '../lib/orderflow'
 import { compact, hhmm } from '../lib/format'
+import { rgbaPrefix } from '../lib/candleColors'
+import type { CandleColors } from '../lib/types'
 
 const DAY_MS = 86_400_000
 
@@ -25,6 +27,7 @@ export interface Layers {
   heatmap: boolean
   footprint: boolean
   fpMode: 'bidask' | 'volume' | 'delta'
+  volFootprint: boolean
   profile: boolean
   deltaProfile: boolean
   tpo: boolean
@@ -166,7 +169,7 @@ function label(g: CanvasRenderingContext2D, text: string, x: number, y: number, 
  */
 export const FP_MIN_SPACING = 22
 
-export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, mode: Layers['fpMode']) {
+export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, mode: Layers['fpMode'], cc: CandleColors) {
   if (m.spacing < FP_MIN_SPACING) return
   const tick = d.instrument?.tickSz ?? 0.0001
   const pxPerPrice = m.height / Math.max(1e-12, m.pMax - m.pMin)
@@ -185,25 +188,9 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
     const has = !!lv && lv.size > 0
     // con i trade registrati la candela sta sul bordo sinistro della colonna e si ingrossa con lo zoom;
     // senza trade registrati si disegna una candela normale, larga come nel grafico
-    const up = c.c >= c.o
-    const col = up ? C.long : C.short
     const bodyW = has ? Math.max(4, Math.min(14, m.spacing * 0.12)) : Math.max(4, Math.min(28, m.spacing * 0.42))
     const cx = has ? left + bodyW / 2 + 1 : x
-    const yh = m.y(c.h)
-    const yl = m.y(c.l)
-    const yo = m.y(c.o)
-    const yc = m.y(c.c)
-    if (yh != null && yl != null && yo != null && yc != null) {
-      g.strokeStyle = col + '0.9)'
-      g.lineWidth = bodyW >= 10 ? 1.5 : 1
-      g.beginPath()
-      g.moveTo(Math.round(cx) + 0.5, yh)
-      g.lineTo(Math.round(cx) + 0.5, yl)
-      g.stroke()
-      g.lineWidth = 1
-      g.fillStyle = col + (has ? '0.95)' : '0.85)')
-      g.fillRect(Math.round(cx - bodyW / 2) + 0.5, Math.min(yo, yc), bodyW, Math.max(1, Math.abs(yo - yc)))
-    }
+    drawCandle(g, m, c, cx, bodyW, cc)
     if (!has) continue
     const x0 = left + bodyW + 5 // inizio delle celle
     const mid = (x0 + right) / 2
@@ -287,6 +274,104 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
       g.textAlign = 'left'
       g.fillStyle = C.long + '0.95)'
       g.fillText('ACQ.', mid + gap / 2 + 4, topY - 4)
+    }
+  }
+}
+
+/** Candela disegnata a mano (footprint attivi: quelle di Lightweight Charts sono nascoste), con i colori scelti. */
+function drawCandle(g: CanvasRenderingContext2D, m: Mapper, c: { o: number; h: number; l: number; c: number }, cx: number, bodyW: number, cc: CandleColors) {
+  const yh = m.y(c.h)
+  const yl = m.y(c.l)
+  const yo = m.y(c.o)
+  const yc = m.y(c.c)
+  if (yh == null || yl == null || yo == null || yc == null) return
+  const up = c.c >= c.o
+  const xw = Math.round(cx) + 0.5
+  g.strokeStyle = rgbaPrefix(up ? cc.up_wick : cc.down_wick) + '0.9)'
+  g.lineWidth = 1
+  g.beginPath()
+  g.moveTo(xw, yh)
+  g.lineTo(xw, yl)
+  g.stroke()
+  const bx = Math.round(cx - bodyW / 2)
+  const by = Math.min(yo, yc)
+  const bh = Math.max(1, Math.abs(yo - yc))
+  g.fillStyle = up ? cc.up_body : cc.down_body
+  g.fillRect(bx, by, bodyW, bh)
+  if (bodyW >= 3 && bh >= 3) {
+    g.strokeStyle = up ? cc.up_border : cc.down_border
+    g.strokeRect(bx + 0.5, by + 0.5, bodyW - 1, bh - 1)
+  }
+}
+
+/**
+ * Volume footprint: accanto a ogni candela (stretta, a sinistra della colonna) un istogramma orizzontale
+ * del volume per livello di prezzo. Barra più lunga = più volume a quel prezzo. Colore della prevalenza:
+ * acquisti a mercato → colore rialzista, vendite → colore ribassista. Il POC della candela è più acceso.
+ */
+export const VFP_MIN_SPACING = 12
+
+export function drawVolumeFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, cc: CandleColors) {
+  if (m.spacing < VFP_MIN_SPACING) return
+  const tick = d.instrument?.tickSz ?? 0.0001
+  const pxPerPrice = m.height / Math.max(1e-12, m.pMax - m.pMin)
+  // righe fitte (≈9 px), più sottili delle celle del footprint bid/ask
+  const step = niceStep(9 / pxPerPrice, tick)
+  const colW = m.spacing * 0.92
+  const upC = rgbaPrefix(cc.up_body)
+  const dnC = rgbaPrefix(cc.down_body)
+  const showText = m.spacing >= 90
+  for (const c of d.candles) {
+    if (c.ts < m.from - d.barMs || c.ts > m.to) continue
+    const x = m.x(c.ts)
+    if (x == null) continue
+    const left = x - colW / 2
+    const right = x + colW / 2
+    const lv = fpFor(d.fp, c.ts, d.barMs)
+    const has = !!lv && lv.size > 0
+    const bodyW = has ? Math.max(3, Math.min(9, m.spacing * 0.1)) : Math.max(3, Math.min(28, m.spacing * 0.42))
+    const cx = has ? left + bodyW / 2 + 1 : x
+    drawCandle(g, m, c, cx, bodyW, cc)
+    if (!has) continue
+    const x0 = Math.round(cx + bodyW / 2) + 1.5 // le barre partono dal lato destro del corpo
+    const maxLen = right - x0
+    if (maxLen < 4) continue
+    const agg = aggregate(lv, step)
+    let maxV = 0
+    let pocP = NaN
+    for (const [p, [b, s]] of agg) {
+      if (b + s > maxV) {
+        maxV = b + s
+        pocP = p
+      }
+    }
+    if (!maxV) continue
+    g.font = '560 9px Archivo'
+    g.textBaseline = 'middle'
+    g.textAlign = 'left'
+    for (const [p, [b, s]] of agg) {
+      const y0 = m.y(p + step)
+      const y1 = m.y(p)
+      if (y0 == null || y1 == null || y1 < 0 || y0 > m.height) continue
+      const v = b + s
+      if (v <= 0) continue
+      const h = Math.max(1, y1 - y0 - 1)
+      const len = Math.max(1.5, (v / maxV) * maxLen)
+      const col = b >= s ? upC : dnC
+      const poc = p === pocP
+      const t = v / maxV
+      g.fillStyle = col + (poc ? 0.62 : 0.1 + t * 0.26).toFixed(3) + ')'
+      g.fillRect(x0, y0 + 0.5, len, h)
+      if (h >= 3 && len >= 3) {
+        g.strokeStyle = col + (poc ? '1)' : (0.45 + t * 0.4).toFixed(3) + ')')
+        g.lineWidth = poc ? 1.3 : 1
+        g.strokeRect(x0 + 0.5, y0 + 1, len - 1, h - 1)
+        g.lineWidth = 1
+      }
+      if (showText && h >= 8 && (poc || t >= 0.5) && len + 34 < maxLen) {
+        g.fillStyle = C.bone + (poc ? '0.95)' : '0.7)')
+        g.fillText(compact(v), x0 + len + 4, y0 + 0.5 + h / 2)
+      }
     }
   }
 }

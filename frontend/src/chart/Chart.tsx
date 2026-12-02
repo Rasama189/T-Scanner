@@ -11,8 +11,10 @@ import { link } from '../lib/ws'
 import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
-  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, type Layers, type Mapper,
+  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawVolumeFootprint, VFP_MIN_SPACING,
+  type Layers, type Mapper,
 } from './draw'
+import { candleColors, seriesColors } from '../lib/candleColors'
 import { Popover } from '../components/ui'
 
 export interface Indicators extends Omit<Layers, 'anchored'> {
@@ -103,13 +105,16 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   const [menu, setMenu] = useState<{ x: number; y: number; price: number } | null>(null)
   const [legend, setLegend] = useState<{ o: number; h: number; l: number; c: number; ema: number | null; vwap: number | null; t: number } | null>(null)
   const dirty = useRef(true)
-  const fpShown = useRef(false)
   const replay = useStore((s) => s.replay.active)
   const acc = useStore((s) => s.paper[s.replay.active ? 'replay' : 'live'])
   const tracked = useStore((s) => s.tracked)
   const bigUsd = useStore((s) => s.settings?.orderflow.big_trade_usd ?? 50000)
   const bigRef = useRef(bigUsd)
   bigRef.current = bigUsd
+  const chartColors = useStore((s) => s.settings?.chart)
+  const colorsRef = useRef(candleColors(chartColors))
+  colorsRef.current = candleColors(chartColors)
+  const candleSig = useRef('')
 
   // ------------------------------------------------------------- creazione
   useEffect(() => {
@@ -141,8 +146,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       localization: { locale: 'it-IT', timeFormatter: (t: Time) => romeFull.format((t as number) * 1000) },
     })
     const candles = chart.addSeries(CandlestickSeries, {
-      upColor: '#5cc98a', downColor: '#f05d46', borderUpColor: '#5cc98a', borderDownColor: '#f05d46',
-      wickUpColor: 'rgba(92,201,138,0.85)', wickDownColor: 'rgba(240,93,70,0.85)', priceLineColor: 'rgba(237,228,209,0.5)',
+      ...seriesColors(colorsRef.current), priceLineColor: 'rgba(237,228,209,0.5)',
       priceLineStyle: LineStyle.Dotted,
     })
     const volume = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
@@ -503,7 +507,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const width = ts.width()
       const paneH = a.chart.panes()[0]?.getHeight() ?? host.current!.clientHeight
       const y1 = a.candles.priceToCoordinate(d.candles[d.candles.length - 1].c)
-      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}`
+      const cc = colorsRef.current
+      const ccSig = JSON.stringify(cc)
+      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}|${ccSig}`
       if (s === sig && !dirty.current) return
       sig = s
       dirty.current = false
@@ -530,14 +536,16 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         pMin: Math.min(pTop, pBot),
         pMax: Math.max(pTop, pBot),
       }
+      // footprint visibili: le candele di Lightweight Charts si nascondono e le ridisegna il canvas, strette a sinistra
       const fpOn = indRef.current.footprint && spacing >= FP_MIN_SPACING && d.barMs <= 900_000
-      if (fpOn !== fpShown.current) {
-        fpShown.current = fpOn
+      const vfpOn = !fpOn && indRef.current.volFootprint && spacing >= VFP_MIN_SPACING && d.barMs <= 900_000
+      const hide = fpOn || vfpOn
+      if (`${hide}|${ccSig}` !== candleSig.current) {
+        candleSig.current = `${hide}|${ccSig}`
         const clear = 'rgba(0,0,0,0)'
-        a.candles.applyOptions(fpOn
+        a.candles.applyOptions(hide
           ? { upColor: clear, downColor: clear, borderUpColor: clear, borderDownColor: clear, wickUpColor: clear, wickDownColor: clear }
-          : { upColor: '#5cc98a', downColor: '#f05d46', borderUpColor: '#5cc98a', borderDownColor: '#f05d46',
-              wickUpColor: 'rgba(92,201,138,0.85)', wickDownColor: 'rgba(240,93,70,0.85)' })
+          : seriesColors(cc))
       }
       const L: Layers = { ...indRef.current, anchored: anchored.current }
       for (const cv of [under.current, over.current]) {
@@ -573,14 +581,15 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       }
       if (L.heatmap) {
         // con il footprint visibile la heatmap resta sullo sfondo, per non coprire i numeri
-        gu.globalAlpha = fpOn ? 0.3 : 1
+        gu.globalAlpha = fpOn ? 0.3 : vfpOn ? 0.55 : 1
         drawHeatmap(gu, d, m)
         gu.globalAlpha = 1
       }
       if (L.zones || L.walls) drawZonesAndWalls(gu, d, m, L)
       if (L.profile || L.deltaProfile || L.tpo || L.anchored) drawProfiles(gu, d, m, L)
       if (L.sessionStats) drawSessionLines(gu, d, m)
-      if (L.footprint && d.barMs <= 900_000) drawFootprint(go, d, m, L.fpMode)
+      if (L.footprint && d.barMs <= 900_000) drawFootprint(go, d, m, L.fpMode, cc)
+      else if (L.volFootprint && d.barMs <= 900_000) drawVolumeFootprint(go, d, m, cc)
       if (L.bigTrades) drawBigTrades(go, d, m, d.bigThreshold || bigRef.current)
       if (L.icebergs) drawIcebergs(go, d, m)
       if (L.divergences || L.effort) drawDivergencesAndEffort(go, d, m, L)

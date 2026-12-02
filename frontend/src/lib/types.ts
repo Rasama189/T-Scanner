@@ -145,6 +145,17 @@ export interface Settings {
   }
   notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; sound: boolean }
   orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
+  chart?: CandleColors
+}
+
+/** Colori delle candele scelti nelle Impostazioni (#rrggbb). */
+export interface CandleColors {
+  up_body: string
+  down_body: string
+  up_wick: string
+  down_wick: string
+  up_border: string
+  down_border: string
 }
 
 export interface ReplayInfo {

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -45,8 +46,31 @@ DEFAULTS: dict = {
         "big_trade_auto": True,  # soglia calcolata per ogni coppia dai suoi trade
         "tape_speed_seconds": 10,
     },
+    "chart": {
+        # colori delle candele (esadecimali #rrggbb), scelti nelle Impostazioni
+        "up_body": "#5cc98a",
+        "down_body": "#f05d46",
+        "up_wick": "#5cc98a",
+        "down_wick": "#f05d46",
+        "up_border": "#5cc98a",
+        "down_border": "#f05d46",
+    },
     "filters": {},  # riservato per la v2
 }
+
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def clean_chart(patch: dict) -> dict:
+    """Tiene solo i colori noti e validi (#rrggbb, minuscoli); un valore non valido è un errore."""
+    out = {}
+    for k, v in (patch or {}).items():
+        if k not in DEFAULTS["chart"]:
+            continue
+        if not isinstance(v, str) or not _HEX.match(v):
+            raise ValueError(f"Colore non valido: {v!r}")
+        out[k] = v.lower()
+    return out
 
 
 def _merge(base: dict, over: dict) -> dict:

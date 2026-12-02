@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { link } from '../lib/ws'
 import { setState, toast, useStore } from '../lib/store'
 import { askPermission, beep } from '../lib/alerts'
-import type { Settings } from '../lib/types'
+import type { CandleColors, Settings } from '../lib/types'
+import { candleColors, DEFAULT_CANDLES } from '../lib/candleColors'
 import { Seg } from './ui'
 
 export function SettingsDrawer() {
@@ -122,6 +123,8 @@ export function SettingsDrawer() {
             </Row>
           </section>
 
+          <ChartSection save={save} />
+
           <ProgramSection />
 
           <section className="set-group">
@@ -132,6 +135,96 @@ export function SettingsDrawer() {
         </div>
       </aside>
     </>
+  )
+}
+
+const COLOR_ROWS: [keyof CandleColors, keyof CandleColors, string][] = [
+  ['up_body', 'down_body', 'Corpo'],
+  ['up_wick', 'down_wick', 'Wick'],
+  ['up_border', 'down_border', 'Bordo'],
+]
+
+/** Colori delle candele: si applicano subito al grafico, il salvataggio in config.json parte dopo una breve pausa. */
+function ChartSection({ save }: { save: (patch: any) => Promise<void> }) {
+  const stored = useStore((st) => st.settings?.chart)
+  const cc = candleColors(stored)
+  const pending = useRef<Partial<CandleColors>>({})
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const change = (patch: Partial<CandleColors>) => {
+    // aggiornamento immediato in locale (grafico e anteprima), poi un solo salvataggio
+    setState((st) => (st.settings ? { settings: { ...st.settings, chart: { ...candleColors(st.settings.chart), ...patch } } } : {}))
+    pending.current = { ...pending.current, ...patch }
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      const p = pending.current
+      pending.current = {}
+      save({ chart: p })
+    }, 300)
+  }
+  const isDefault = (Object.keys(DEFAULT_CANDLES) as (keyof CandleColors)[]).every((k) => cc[k] === DEFAULT_CANDLES[k])
+  return (
+    <section className="set-group">
+      <h3 className="label">Grafico</h3>
+      <p className="faint set-p">Colori delle candele. Valgono subito, anche per le candele strette dei footprint e per le barre del volume footprint.</p>
+      <div style={{ display: 'flex', gap: 14, alignItems: 'stretch' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="set-row" style={{ gridTemplateColumns: '1fr auto', paddingTop: 0, paddingBottom: 0 }}>
+            <span />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <span className="faint" style={{ width: 52, textAlign: 'center', fontSize: 11 }}>Rialzo</span>
+              <span className="faint" style={{ width: 52, textAlign: 'center', fontSize: 11 }}>Ribasso</span>
+            </div>
+          </div>
+          {COLOR_ROWS.map(([up, dn, label]) => (
+            <div className="set-row" key={label} style={{ gridTemplateColumns: '1fr auto' }}>
+              <div>{label}</div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <ColorInput value={cc[up]} label={`${label} rialzista`} onChange={(v) => change({ [up]: v })} />
+                <ColorInput value={cc[dn]} label={`${label} ribassista`} onChange={(v) => change({ [dn]: v })} />
+              </div>
+            </div>
+          ))}
+        </div>
+        <CandlePreview cc={cc} />
+      </div>
+      <div className="row-actions" style={{ paddingTop: 8 }}>
+        <button className="btn sm" disabled={isDefault} onClick={() => change({ ...DEFAULT_CANDLES })}>Ripristina predefiniti</button>
+        <button className="btn sm ghost" onClick={() => change({ up_wick: cc.up_body, down_wick: cc.down_body, up_border: cc.up_body, down_border: cc.down_body })}
+          title="Wick e bordi dello stesso colore del corpo">Wick e bordi come il corpo</button>
+      </div>
+    </section>
+  )
+}
+
+function ColorInput({ value, label, onChange }: { value: string; label: string; onChange: (v: string) => void }) {
+  return (
+    <label title={`${label}: ${value}`} style={{ position: 'relative', width: 52, height: 26, borderRadius: 6, border: '1px solid var(--seam-2)', background: value, cursor: 'pointer', display: 'block', boxShadow: 'inset 0 0 0 2px var(--soot-1)' }}>
+      <input type="color" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+        style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer', border: 0, padding: 0 }} />
+    </label>
+  )
+}
+
+/** Anteprima: qualche candela con i colori scelti, sullo sfondo del grafico. */
+function CandlePreview({ cc }: { cc: CandleColors }) {
+  const ks = [[30, 52, 22, 58], [52, 44, 38, 60], [44, 70, 40, 76], [70, 62, 56, 78], [62, 84, 58, 90], [84, 72, 66, 92]]
+  const y = (v: number) => 104 - v
+  return (
+    <svg width={104} height={112} viewBox="0 0 104 112" role="img" aria-label="Anteprima delle candele"
+      style={{ flex: 'none', background: 'var(--soot-0)', border: '1px solid var(--seam)', borderRadius: 6 }}>
+      {ks.map(([o, c, l, h], i) => {
+        const up = c >= o
+        const x = 12 + i * 16
+        return (
+          <g key={i}>
+            <line x1={x} x2={x} y1={y(h)} y2={y(l)} stroke={up ? cc.up_wick : cc.down_wick} strokeOpacity={0.85} />
+            <rect x={x - 4.5} y={y(Math.max(o, c)) + 0.5} width={9} height={Math.abs(o - c) - 1}
+              fill={up ? cc.up_body : cc.down_body} stroke={up ? cc.up_border : cc.down_border} />
+          </g>
+        )
+      })}
+    </svg>
   )
 }
 
