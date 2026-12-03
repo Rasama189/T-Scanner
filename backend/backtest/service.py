@@ -126,7 +126,22 @@ class Backtester:
                 if src != p.bar:
                     cs = aggregate(cs, bar_ms)
                     cs = [c for c in cs if c[0] + bar_ms <= end]  # solo candele aggregate complete
-                results.append(await asyncio.to_thread(run_instrument, inst, cs, p, start))
+                run_from = start
+                if p.entry in lib.STRATEGIES and (lib.STRATEGIES[p.entry].get("orderflow") or p.sp.get("delta_confirm")):
+                    # order flow: solo dove lo scanner ha registrato i trade della coppia
+                    from backend.scanner.profiles import with_orderflow
+                    from backend.storage.orderflow import big_usd_for, recorder
+                    cov = recorder.coverage(inst)["from"]
+                    if not cov or cov >= end:
+                        results.append({"inst": inst, "trades": [], "funnel": {"signals": 0, "in_position": 0,
+                                        "taken": 0, "blocked": {}}, "error": "nessun order flow registrato"})
+                        continue
+                    run_from = max(start, (cov // bar_ms + 1) * bar_ms)
+                    flow = await asyncio.to_thread(recorder.bar_flow, inst, run_from, end, bar_ms,
+                                                   big_usd_for(market.vol24h.get(inst)))
+                    ct = float((market.instruments.get(inst) or {}).get("ctVal") or 1.0)
+                    cs = with_orderflow(cs, flow, ct)
+                results.append(await asyncio.to_thread(run_instrument, inst, cs, p, run_from))
             hub.push("backtest_progress", {"done": len(names), "total": len(names), "inst": None, "phase": "calcolo"})
             out = await asyncio.to_thread(summarize, results, p)
             out.update({"insts": names, "days": days, "start": start, "end": end,

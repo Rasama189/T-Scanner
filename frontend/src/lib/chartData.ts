@@ -8,7 +8,9 @@ export const BAR_MS: Record<string, number> = {
   '3m': 180_000, '5m': 300_000, '15m': 900_000, '30m': 1_800_000, '1H': 3_600_000, '4H': 14_400_000,
   '1D': 86_400_000, '1W': 604_800_000,
 }
-const ALPHA = 2 / 10
+// lunghezza dell'EMA disegnata (il programma manda l'EMA9; con un altro valore si ricalcola qui)
+let emaLen = 9
+const alpha = () => 2 / (emaLen + 1)
 
 export interface Marker {
   ts: number
@@ -112,7 +114,7 @@ function rebuildAcc() {
 }
 
 function formingValues(c: Candle) {
-  const ema = isNaN(acc.ema) ? null : ALPHA * c.c + (1 - ALPHA) * acc.ema
+  const ema = isNaN(acc.ema) ? null : alpha() * c.c + (1 - alpha()) * acc.ema
   const s = sessionOf(c.ts)
   const src = (c.o + c.h + c.l + c.c) / 4
   const pv = (s === acc.sess ? acc.pv : 0) + src * c.vol
@@ -185,6 +187,7 @@ export async function loadChart(inst: string, bar = '3m') {
     data.candles = r.candles
     data.ema = r.ema
     data.vwap = r.vwap
+    if (emaLen !== 9) data.ema = emaOf(data.candles, emaLen)
     // ema/vwap sono calcolati solo sulle candele chiuse: allinea la candela in formazione
     while (data.ema.length < data.candles.length) {
       data.ema.push(null)
@@ -230,7 +233,7 @@ export function loadReplayHistory(h: { inst: string; candles: Candle[]; ema: num
   data.mode = 'replay'
   data.instrument = instrument
   data.candles = h.candles.map((c) => ({ ...c }))
-  data.ema = h.ema
+  data.ema = emaLen === 9 ? h.ema : emaOf(data.candles, emaLen)
   data.vwap = h.vwap
   data.loading = false
   rebuildAcc()
@@ -321,7 +324,7 @@ link.on('replay_bar', (e) => {
   if (e.closed) {
     const i = data.candles.length - 1
     data.candles[i].confirm = true
-    data.ema[i] = e.ema
+    data.ema[i] = emaLen === 9 ? e.ema : formingValues(data.candles[i]).ema
     data.vwap[i] = e.vwap
     rebuildAcc()
     if (e.signal?.confirmed) data.markers.push({ ts: c.ts, side: e.signal.side, price: c.c, kind: 'signal' })
@@ -354,3 +357,31 @@ link.on('oi', (o) => {
   } else if (!last || k > last[0]) data.oi.push([k, o.oi, o.oiUsd])
   notify()
 })
+
+/** EMA alla TradingView (media semplice delle prime n chiusure, poi esponenziale) sulle candele chiuse. */
+function emaOf(cs: Candle[], n: number): (number | null)[] {
+  const out: (number | null)[] = []
+  const a = 2 / (n + 1)
+  let prev = NaN
+  for (let i = 0; i < cs.length; i++) {
+    if (!cs[i].confirm || i < n - 1) {
+      out.push(null)
+      continue
+    }
+    prev = isNaN(prev) ? cs.slice(i - n + 1, i + 1).reduce((x, c) => x + c.c, 0) / n : a * cs[i].c + (1 - a) * prev
+    out.push(prev)
+  }
+  return out
+}
+
+/** Cambia la lunghezza dell'EMA del grafico e ricalcola la linea. */
+export function setEmaLen(n: number) {
+  if (n === emaLen) return
+  emaLen = n
+  if (!data.candles.length) return
+  data.ema = emaOf(data.candles, n)
+  rebuildAcc()
+  const last = data.candles.length - 1
+  if (last >= 0 && !data.candles[last].confirm) data.ema[last] = formingValues(data.candles[last]).ema
+  notify(true)
+}

@@ -57,7 +57,7 @@ DEFAULTS: dict = {
     },
     # profili segnale: ognuno si accende e si spegne dalla dashboard (vedi backend/scanner/profiles.py)
     "profiles": {
-        "ema_vwap_3m": {"enabled": True},
+        "ema_vwap_3m": {"enabled": False},  # tolto dalla dashboard: nessun vantaggio dopo le commissioni
         "trend_1h": {"enabled": True, "ema_len": 9, "sides": "both", "exit": "trail", "trail_atr": 2.0,
                      "atr_stop": 1.5, "atr_target": 3.0, "trend_len": 200, "vwap_slope": True},
         "soldiers_15m": {"enabled": True, "sides": "both", "body_atr": 0.6, "wick_max": 0.5, "context": "none",
@@ -65,9 +65,6 @@ DEFAULTS: dict = {
         # libreria di strategie (backend/scanner/profiles.py, LIB_PROFILES): accese solo quelle che hanno retto
         "orb_ny_15m": {"enabled": True, "sides": "both"},
         "revert_1h": {"enabled": True, "sides": "both"},
-        "ribbon_1h": {"enabled": False, "sides": "both"},
-        "breakout_1h": {"enabled": False, "sides": "both"},
-        "pullback_1h": {"enabled": False, "sides": "both"},
         # Triple RSI giornaliero, solo long (backend/scanner/triple_rsi.py)
         "trsi_crypto": {"enabled": True},
         "trsi_stock": {"enabled": True},

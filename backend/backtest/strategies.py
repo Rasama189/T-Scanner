@@ -51,7 +51,36 @@ STRATEGIES: dict[str, dict] = {
         "defaults": {"session": "us", "or_bars": 2, "window_h": 3.0, "stop_mode": "range", "r_target": 1.5,
                      "vwap_filter": True},
     },
+    # --- strategie sull'order flow e sui profili (servono le colonne di order flow per A, B, C e per la conferma
+    # del delta in E: candele [ts,o,h,l,c,vol, acquisti, vendite, big buy, big sell] in valuta base)
+    "cvd_divergence": {
+        "name": "Divergenza di CVD",
+        "defaults": {"k": 3, "band_sd": 1.0, "stop_atr": 0.3, "min_rr": 1.0},
+        "orderflow": True,
+    },
+    "absorption": {
+        "name": "Assorbimento",
+        "defaults": {"vol_mult": 1.8, "range_mult": 0.8, "delta_frac": 0.15, "level": "none", "level_atr": 0.5,
+                     "stop_atr": 0.2, "r_target": 2.0},
+        "orderflow": True,
+    },
+    "big_trades": {
+        "name": "Big trades",
+        "defaults": {"net_mult": 0.3, "close_pos": 0.6, "vwap_filter": True, "stop_atr": 1.5, "r_target": 2.0},
+        "orderflow": True,
+    },
+    "va_reentry": {
+        "name": "Rientro nella value area",
+        "defaults": {"va_pct": 70, "hold_bars": 2, "window_h": 8.0, "stop_atr": 0.3, "min_rr": 1.0},
+    },
+    "ib_breakout": {
+        "name": "Rottura dell'initial balance",
+        "defaults": {"session": "us", "ib_min": 60, "window_h": 3.0, "delta_confirm": False, "vwap_filter": True,
+                     "stop_mode": "mid", "r_target": 1.5},
+    },
 }
+ORDERFLOW_COLS = 10  # candela con order flow: 6 colonne OHLCV + acquisti, vendite, big buy, big sell
+LEVELS = ("none", "prevday")
 SESSIONS = ("us", "london", "utc")
 STOP_MODES = ("range", "mid")
 
@@ -61,6 +90,9 @@ LIMITS = {
     "r_target": (0.2, 20.0, False), "lookback": (2, 500, True), "squeeze": (0.0, 50.0, False),
     "band_atr": (0.1, 20.0, False), "min_rr": (0.0, 20.0, False), "fast": (2, 200, True), "mid": (3, 400, True),
     "slow": (4, 1000, True), "or_bars": (1, 48, True), "window_h": (0.25, 24.0, False),
+    "k": (1, 20, True), "band_sd": (0.0, 5.0, False), "vol_mult": (1.0, 10.0, False), "range_mult": (0.1, 3.0, False),
+    "delta_frac": (0.0, 1.0, False), "level_atr": (0.0, 5.0, False), "net_mult": (0.0, 5.0, False),
+    "close_pos": (0.0, 1.0, False), "va_pct": (50, 95, True), "hold_bars": (1, 12, True), "ib_min": (15, 240, True),
 }
 
 
@@ -80,8 +112,12 @@ def clean(sid: str, sp: dict | None) -> dict:
             if v not in STOP_MODES:
                 raise ValueError("Stop non valido")
             out[k] = v
-        elif k == "vwap_filter":
+        elif k in ("vwap_filter", "delta_confirm"):
             out[k] = bool(v)
+        elif k == "level":
+            if v not in LEVELS:
+                raise ValueError("Livello non valido")
+            out[k] = v
         else:
             lo, hi, is_int = LIMITS[k]
             x = max(lo, min(hi, float(v)))
@@ -93,7 +129,8 @@ def clean(sid: str, sp: dict | None) -> dict:
 
 def warm_bars(sid: str, sp: dict) -> int:
     """Candele di storia che servono prima del primo segnale valido."""
-    return max(int(sp.get("trend_len") or 0), int(sp.get("slow") or 0), int(sp.get("lookback") or 0), 30) + 20
+    return max(int(sp.get("trend_len") or 0), int(sp.get("slow") or 0), int(sp.get("lookback") or 0), 30) + 20 + (
+        200 if sid in ("va_reentry", "absorption") else 0)  # la sessione di ieri intera
 
 
 # ------------------------------------------------------------------ orari di apertura delle sessioni
@@ -125,7 +162,7 @@ def session_open(day_ms: int, session: str) -> int:
 def atr_series(candles: list[list[float]], n: int = 14) -> list[float]:
     """ta.atr di TradingView (RMA del true range); copia locale per non importare il motore (import circolare)."""
     out, tr, a = [], [], math.nan
-    for i, (_, _, h, l, _, _) in enumerate(candles):
+    for i, (_, _, h, l, _, _) in enumerate(c[:6] for c in candles):
         t = h - l if i == 0 else max(h - l, abs(h - candles[i - 1][4]), abs(l - candles[i - 1][4]))
         tr.append(t)
         if i < n - 1:
@@ -157,7 +194,109 @@ def prepare(sid: str, candles: list[list[float]], sp: dict, bar_ms: int) -> dict
         ctx["hh"], ctx["ll"] = hh, ll
     elif sid == "orb":
         ctx["orb"] = _orb_levels(candles, sp, bar_ms)
+    elif sid == "ib_breakout":
+        ctx["orb"] = _orb_levels(candles, {"session": sp["session"], "or_bars": max(1, sp["ib_min"] * 60_000 // bar_ms),
+                                            "window_h": sp["window_h"]}, bar_ms)
+    if STRATEGIES[sid].get("orderflow") or (sid == "ib_breakout" and sp.get("delta_confirm")):
+        ctx["of"] = has_orderflow(candles)
+        if ctx["of"]:
+            ctx["delta"] = [c[6] - c[7] for c in candles]
+    if sid == "cvd_divergence" and ctx.get("of"):
+        ctx["cvd"] = _session_cumsum(candles, ctx["delta"])
+        ctx["sd"] = vwap_sd(candles, ctx["vw"])
+    if sid in ("absorption", "big_trades"):
+        ctx["avg_vol"] = _rolling_mean([c[5] for c in candles], 20)
+        ctx["avg_rng"] = _rolling_mean([c[2] - c[3] for c in candles], 20)
+    if sid in ("va_reentry",) or (sid == "absorption" and sp["level"] == "prevday"):
+        ctx["prev"] = prev_day_profiles(candles, sp.get("va_pct", 70))
     return ctx
+
+
+def has_orderflow(candles: list[list[float]]) -> bool:
+    return bool(candles) and len(candles[-1]) >= ORDERFLOW_COLS
+
+
+def _rolling_mean(xs: list[float], n: int) -> list[float]:
+    """Media delle n candele PRIMA di i (la candela i non entra nella sua media)."""
+    out, s = [], 0.0
+    for i, x in enumerate(xs):
+        out.append(s / n if i >= n else math.nan)
+        s += x
+        if i >= n:
+            s -= xs[i - n]
+    return out
+
+
+def _session_cumsum(candles, xs):
+    out, run, day = [], 0.0, None
+    for c, x in zip(candles, xs):
+        d = session_start(int(c[0]))
+        if d != day:
+            day, run = d, 0.0
+        run += x
+        out.append(run)
+    return out
+
+
+def vwap_sd(candles: list[list[float]], vw: list[float]) -> list[float]:
+    """Deviazione standard ponderata per volume di ohlc4 dall'inizio della sessione (come le Bande del VWAP)."""
+    out, day, p2v, vv = [], None, 0.0, 0.0
+    for c, w in zip(candles, vw):
+        d = session_start(int(c[0]))
+        if d != day:
+            day, p2v, vv = d, 0.0, 0.0
+        src = (c[1] + c[2] + c[3] + c[4]) / 4
+        p2v += src * src * c[5]
+        vv += c[5]
+        out.append(math.sqrt(max(0.0, p2v / vv - w * w)) if vv > 0 else 0.0)
+    return out
+
+
+def session_profile(cs: list[list[float]], va_pct: float, rows: int = 80) -> tuple[float, float, float] | None:
+    """Profilo di volume stimato dalle candele (volume di ogni candela distribuito sul suo range), come il grafico
+    quando non c'è order flow registrato: ritorna (POC, VAH, VAL) con la value area al va_pct%."""
+    if not cs:
+        return None
+    lo, hi = min(c[3] for c in cs), max(c[2] for c in cs)
+    if hi <= lo:
+        return None
+    step = (hi - lo) / rows
+    vol = [0.0] * rows
+    for c in cs:
+        a = min(rows - 1, int((c[3] - lo) / step))
+        b = min(rows - 1, int((c[2] - lo) / step))
+        share = c[5] / (b - a + 1)
+        for k in range(a, b + 1):
+            vol[k] += share
+    total = sum(vol)
+    if total <= 0:
+        return None
+    poc = max(range(rows), key=lambda k: vol[k])
+    i = j = poc
+    acc = vol[poc]
+    while acc < total * va_pct / 100 and (i > 0 or j < rows - 1):
+        up = vol[j + 1] if j < rows - 1 else -1
+        dn = vol[i - 1] if i > 0 else -1
+        if up >= dn:
+            j += 1
+            acc += vol[j]
+        else:
+            i -= 1
+            acc += vol[i]
+    return lo + (poc + 0.5) * step, lo + (j + 1) * step, lo + i * step
+
+
+def prev_day_profiles(candles: list[list[float]], va_pct: float) -> list:
+    """Per ogni candela: (POC, VAH, VAL, massimo, minimo) della sessione UTC precedente, None se manca."""
+    by_day: dict[int, list] = {}
+    for c in candles:
+        by_day.setdefault(session_start(int(c[0])), []).append(c)
+    prof = {}
+    for d, cs in by_day.items():
+        pr = session_profile(cs, va_pct)
+        if pr and len(cs) >= 4:
+            prof[d] = (*pr, max(c[2] for c in cs), min(c[3] for c in cs))
+    return [prof.get(session_start(int(c[0])) - DAY_MS) for c in candles]
 
 
 def _orb_levels(candles: list[list[float]], sp: dict, bar_ms: int) -> list:
@@ -201,7 +340,7 @@ def signal_at(ctx: dict, i: int) -> tuple[int, float, float | None] | None:
     a = atr[i]
     if math.isnan(a) or a <= 0:
         return None
-    ts, o, h, l, c, _ = cs[i]
+    ts, o, h, l, c, _ = cs[i][:6]
     if sid == "vwap_pullback":
         tr, e9 = ctx["trend"], ctx["ema9"][i]
         if i < 10 or ts - session_start(int(ts)) < MIN_SESSION_MS or math.isnan(e9):
@@ -256,6 +395,126 @@ def signal_at(ctx: dict, i: int) -> tuple[int, float, float | None] | None:
             return None
         stop = c - side * sp["stop_atr"] * a
         return side, stop, c + side * sp["r_target"] * sp["stop_atr"] * a
+    if sid == "cvd_divergence":
+        if not ctx.get("of"):
+            return None
+        k = sp["k"]
+        j = i - k  # massimo/minimo confermato solo dopo k candele: niente sguardi al futuro
+        if j < k + 1:
+            return None
+        cvd, sd = ctx["cvd"], ctx["sd"]
+        for side in (-1, 1):  # -1: massimo più alto con CVD più basso (short); +1: minimo più basso con CVD più alto
+            ext = (lambda x: x[2]) if side == -1 else (lambda x: x[3])
+            better = (lambda a_, b_: a_ > b_) if side == -1 else (lambda a_, b_: a_ < b_)
+            if not all(better(ext(cs[j]), ext(cs[t])) for t in range(j - k, j + k + 1) if t != j):
+                continue
+            # pivot precedente nella stessa sessione
+            day = session_start(int(cs[j][0]))
+            prev = None
+            for t in range(j - 1, k - 1, -1):
+                if session_start(int(cs[t][0])) != day:
+                    break
+                if all(better(ext(cs[t]), ext(cs[u])) for u in range(t - k, t + k + 1) if u != t and u >= 0):
+                    prev = t
+                    break
+            if prev is None or not better(ext(cs[j]), ext(cs[prev])):
+                continue
+            if side * (cvd[j] - cvd[prev]) <= 0:  # short: CVD più basso al nuovo massimo; long: più alto al nuovo minimo
+                continue
+            if sp["band_sd"] > 0 and -side * (ext(cs[j]) - (vw[j] - side * sp["band_sd"] * sd[j])) < 0:
+                continue  # il nuovo estremo deve stare oltre la banda del VWAP
+            stop = ext(cs[j]) - side * sp["stop_atr"] * a
+            risk, reward = side * (c - stop), side * (vw[i] - c)
+            if risk <= 0 or reward < sp["min_rr"] * risk:
+                return None
+            return side, stop, vw[i]
+        return None
+    if sid == "absorption":
+        if not ctx.get("of"):
+            return None
+        av, ar = ctx["avg_vol"][i], ctx["avg_rng"][i]
+        v, rng = cs[i][5], h - l
+        if math.isnan(av) or av <= 0 or v < sp["vol_mult"] * av or rng > sp["range_mult"] * ar or rng <= 0:
+            return None
+        dl = ctx["delta"][i]
+        pos = (c - l) / rng
+        # tanta vendita aggressiva ma la candela chiude nella metà alta: i venditori sono stati assorbiti (long)
+        side = 1 if dl < -sp["delta_frac"] * v and pos >= 0.5 else -1 if dl > sp["delta_frac"] * v and pos <= 0.5 else 0
+        if not side:
+            return None
+        if sp["level"] == "prevday":
+            pv = ctx["prev"][i]
+            if pv is None:
+                return None
+            ext = l if side == 1 else h
+            if not any(abs(ext - lv_) <= sp["level_atr"] * a for lv_ in pv):
+                return None
+        stop = (l if side == 1 else h) - side * sp["stop_atr"] * a
+        risk = side * (c - stop)
+        if risk <= 0:
+            return None
+        return side, stop, c + side * sp["r_target"] * risk
+    if sid == "big_trades":
+        if not ctx.get("of"):
+            return None
+        av = ctx["avg_vol"][i]
+        if math.isnan(av) or av <= 0 or h <= l:
+            return None
+        net = cs[i][8] - cs[i][9]
+        pos = (c - l) / (h - l)
+        side = 1 if net >= sp["net_mult"] * av and pos >= sp["close_pos"] else \
+            -1 if net <= -sp["net_mult"] * av and pos <= 1 - sp["close_pos"] else 0
+        if not side or (sp["vwap_filter"] and side * (c - vw[i]) <= 0):
+            return None
+        stop = c - side * sp["stop_atr"] * a
+        return side, stop, c + side * sp["r_target"] * sp["stop_atr"] * a
+    if sid == "va_reentry":
+        pv = ctx["prev"][i]
+        if pv is None:
+            return None
+        poc, vah, val = pv[0], pv[1], pv[2]
+        day = session_start(int(ts))
+        if ts - day > sp["window_h"] * H1:
+            return None
+        k0 = i
+        while k0 > 0 and session_start(int(cs[k0 - 1][0])) == day:
+            k0 -= 1
+        o0 = cs[k0][1]  # apertura della sessione
+        side = 1 if o0 < val else -1 if o0 > vah else 0
+        if not side:
+            return None
+        hb = sp["hold_bars"]
+        if i - hb + 1 < k0:
+            return None
+        inside = lambda t: val <= cs[t][4] <= vah  # noqa: E731
+        if not all(inside(t) for t in range(i - hb + 1, i + 1)):
+            return None
+        # primo segnale della sessione: prima di queste hb candele non c'era già stata una serie dentro
+        for t in range(k0 + hb - 1, i):
+            if all(inside(u) for u in range(t - hb + 1, t + 1)):
+                return None
+        ext = min(cs[t][3] for t in range(i - hb + 1, i + 1)) if side == 1 else max(cs[t][2] for t in range(i - hb + 1, i + 1))
+        stop = ext - side * sp["stop_atr"] * a
+        target = vah if side == 1 else val
+        risk, reward = side * (c - stop), side * (target - c)
+        if risk <= 0 or reward < sp["min_rr"] * risk:
+            return None
+        return side, stop, target
+    if sid == "ib_breakout":
+        lv = ctx["orb"][i]
+        if lv is None:
+            return None
+        hi, lo = lv
+        side = 1 if c > hi else -1 if c < lo else 0
+        if not side or (sp["vwap_filter"] and side * (c - vw[i]) <= 0):
+            return None
+        if sp["delta_confirm"] and (not ctx.get("of") or side * ctx["delta"][i] <= 0):
+            return None
+        stop = (lo if side == 1 else hi) if sp["stop_mode"] == "range" else (hi + lo) / 2
+        risk = side * (c - stop)
+        if risk <= 0:
+            return None
+        return side, stop, c + side * sp["r_target"] * risk
     if sid == "orb":
         lv = ctx["orb"][i]
         if lv is None:

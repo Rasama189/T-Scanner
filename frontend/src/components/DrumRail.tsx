@@ -3,12 +3,13 @@ import { useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { hhmm } from '../lib/format'
 
-const BAR = 180_000
-const SPAN = 30 * 60_000 // finestra mostrata: 30 minuti
+const SCAN = 180_000 // lo scanner aggiorna le candele ogni 3 minuti
+const BAR = 900_000 // i profili attivi chiudono ogni 15 minuti (e ogni ora, ogni giorno)
+const SPAN = 90 * 60_000 // finestra mostrata: 90 minuti
 
 /**
  * Il tamburo: una striscia di tacche al minuto come la carta del sismografo.
- * Le chiusure 3m sono tacche lunghe; lo stilo (sodio) avanza verso la prossima chiusura.
+ * Le chiusure da 15 minuti sono tacche lunghe, le ore più alte; lo stilo (sodio) avanza verso la prossima chiusura.
  * Sotto ogni chiusura passata resta inciso quanti segnali ha prodotto.
  */
 export function DrumRail({ nextClose, serverTime }: { nextClose: number | null; serverTime: number | null }) {
@@ -30,7 +31,7 @@ export function DrumRail({ nextClose, serverTime }: { nextClose: number | null; 
   useEffect(
     () =>
       link.on('scan', ({ closed_ts, signals }) =>
-        setEvents((e) => ({ ...e, [closed_ts + BAR]: signals.length }))),
+        setEvents((e) => ({ ...e, [closed_ts + SCAN]: (e[closed_ts + SCAN] ?? 0) + signals.length }))),
     [],
   )
 
@@ -73,7 +74,7 @@ export function DrumRail({ nextClose, serverTime }: { nextClose: number | null; 
         g.lineTo(x, base - (isHour ? 16 : isClose ? 11 : 5))
         g.stroke()
         g.setLineDash([])
-        if (isClose && (t % 900_000 === 0 || t === nxt)) {
+        if (isClose && (isHour || t === nxt)) {
           g.fillStyle = t === nxt ? 'rgba(255,213,122,0.95)' : 'rgba(179,169,145,0.75)'
           g.font = '600 9.5px Archivo'
           g.textAlign = 'center'
@@ -129,17 +130,18 @@ export function DrumRail({ nextClose, serverTime }: { nextClose: number | null; 
   }, [events, hist])
 
   const now = Date.now() + offset.current
-  const nxt = nextClose && nextClose > now ? nextClose : Math.ceil(now / BAR) * BAR
+  void nextClose
+  const nxt = Math.ceil((now + 1) / BAR) * BAR
   const left = Math.max(0, nxt - now)
   const mm = Math.floor(left / 60000)
   const ss = Math.floor((left % 60000) / 1000)
   const urgent = left < 15_000
 
   return (
-    <div className="drum" title="Prossima chiusura della candela a 3 minuti">
+    <div className="drum" title={`Prossima chiusura da 15 minuti (3 soldati/corvi, ORB NY)${nxt % 3_600_000 === 0 ? ", anche dell’ora (Trend 1h, Ritorno VWAP)" : ""}${nxt % 86_400_000 === 0 ? " e del giorno (Triple RSI)" : ""}. Tacca doppia gialla = chiusura con segnali.`}>
       <canvas ref={ref} className="drum-canvas" aria-hidden="true" />
       <div className={`drum-count ${urgent ? 'urgent' : ''}`}>
-        <span className="label">Chiusura {hhmm(nxt)}</span>
+        <span className="label">Chiusura {nxt % 86_400_000 === 0 ? '1D' : nxt % 3_600_000 === 0 ? '1h' : '15m'} {hhmm(nxt)}</span>
         <span className="drum-time num">{mm}:{String(ss).padStart(2, '0')}</span>
       </div>
     </div>

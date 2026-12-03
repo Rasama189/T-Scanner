@@ -38,7 +38,7 @@ def vwap_series(candles: list[list[float]]) -> list[float]:
     cur_sess = None
     pv = 0.0
     vv = 0.0
-    for ts, o, h, l, c, vol in candles:
+    for ts, o, h, l, c, vol in (x[:6] for x in candles):
         s = session_start(int(ts))
         if s != cur_sess:
             cur_sess, pv, vv = s, 0.0, 0.0

@@ -23,21 +23,6 @@ export const LIB_PROFILES: { id: string; name: string; short: string; pill: stri
     desc: 'Ritorno alla media solo a favore del trend: con il prezzo dal lato giusto dell’EMA200, una candela 1h si spinge oltre 2 ATR dal VWAP e chiude girando verso il VWAP. Target al VWAP, stop 0,5 ATR oltre l’estremo; scartato se il guadagno atteso è meno del rischio.',
     stats: { robust: true, is: 'PF 1,19 su 236 trade', oos: 'PF 1,16 su 147 trade, win 44%, 7 su 10, Monte Carlo 77% (campione piccolo)' },
   },
-  {
-    id: 'ribbon_1h', name: 'Ventaglio EMA 1h', short: 'Ventaglio 1h', pill: 'Ventaglio',
-    desc: 'L’EMA12 incrocia l’EMA26 con entrambe dal lato giusto dell’EMA100, il 4h allineato (chiusura ed EMA9 oltre il VWAP) e volume ≥ 1,2×. Stop a 2 ATR, target a 2 volte il rischio.',
-    stats: { robust: true, is: 'PF 1,07 su 178 trade', oos: 'PF 1,13 su 105 trade, 6 su 10, Monte Carlo 71%: margine sottile, spento di default' },
-  },
-  {
-    id: 'breakout_1h', name: 'Breakout 1h', short: 'Breakout 1h', pill: 'Breakout',
-    desc: 'Chiusura oltre il massimo o il minimo delle ultime 20 candele 1h dopo una compressione (range ≤ 6 ATR), volume ≥ 1,5×. Stop a 2 ATR, target a 3 volte il rischio.',
-    stats: { robust: false, is: 'PF 1,13 su 1112 trade', oos: 'PF 0,87 su 666 trade, 3 su 10 in utile' },
-  },
-  {
-    id: 'pullback_1h', name: 'Pullback al VWAP 1h', short: 'Pullback 1h', pill: 'Pullback',
-    desc: 'Nel trend (EMA200, VWAP inclinato, EMA9 oltre il VWAP) il prezzo torna a toccare il VWAP e la candela chiude di nuovo dal lato del trend. Stop 0,5 ATR oltre l’estremo, target a 3 volte il rischio.',
-    stats: { robust: false, is: 'PF 0,95 su 1276 trade (nessuna delle 144 combinazioni in utile)', oos: 'PF 0,88 su 700 trade' },
-  },
 ]
 
 /** Triple RSI sul giornaliero, solo long (stesse regole di backend/scanner/triple_rsi.py). */
@@ -54,8 +39,14 @@ export const TRSI_PROFILES: { id: string; name: string; short: string; pill: str
   },
 ]
 
+/** Profili tolti dalla dashboard: i nomi servono ancora per segnali e posizioni vecchie. */
+const RETIRED: Record<string, string> = {
+  ema_vwap_3m: 'EMA9/VWAP 3m', ribbon_1h: 'Ventaglio EMA 1h', breakout_1h: 'Breakout 1h', pullback_1h: 'Pullback al VWAP 1h',
+  ib_ny_15m: 'Initial balance NY 15m', bigtrades_1h: 'Big trades 1h', cvd_div_15m: 'Divergenza CVD 15m',
+  absorption_15m: 'Assorbimento 15m', va_reentry_15m: 'Rientro value area 15m',
+}
+
 export const PROFILES: { id: ProfileId; name: string; short: string; desc: string; pill?: string; stats?: LibStats }[] = [
-  { id: 'ema_vwap_3m', name: 'EMA9/VWAP 3m', short: '3m', desc: 'Incrocio EMA9/VWAP sul 3m confermato in chiusura. Uscita quando una candela chiude oltre l’EMA9.' },
   { id: 'trend_1h', name: 'Trend 1h', short: '1h', desc: 'Incrocio EMA/VWAP sull’1h confermato in chiusura, solo a favore del trend (EMA lunga) e con il VWAP inclinato nello stesso verso. Uscita con stop mobile: parte a N×ATR(14) dall’ingresso e a ogni chiusura dell’ora segue il prezzo a N×ATR dal massimo (long) o dal minimo (short) raggiunto, mai all’indietro (N = 2 di default).' },
   { id: 'soldiers_15m', name: '3 soldati/corvi 15m', short: '15m', desc: 'Three White Soldiers (long) o Three Black Crows (short) sulle candele da 15 minuti: tre candele forti dello stesso colore, corpo ≥ 0,6 ATR, ombra contraria ≤ 50%, volume ≥ 1,5× la media. Stop oltre l’estremo delle tre candele, target a 2 volte il rischio.' },
   ...LIB_PROFILES,
@@ -67,7 +58,7 @@ export const LEVEL_PROFILES = ['trend_1h', 'soldiers_15m', ...LIB_PROFILES.map((
 export const isTrsi = (id?: string) => !!id && id.startsWith('trsi_')
 export const profileShort = (id?: string) => PROFILES.find((p) => p.id === id)?.short
 
-export const profileName = (id?: string) => PROFILES.find((p) => p.id === id)?.name ?? 'EMA9/VWAP 3m'
+export const profileName = (id?: string) => PROFILES.find((p) => p.id === id)?.name ?? RETIRED[id ?? 'ema_vwap_3m'] ?? 'EMA9/VWAP 3m'
 
 /** Descrizione del segnale di uscita di una posizione seguita. */
 export function exitText(t: Tracked): string {

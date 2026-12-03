@@ -1,6 +1,6 @@
 // Libreria di strategie del Backtest (le regole vere sono in backend/backtest/strategies.py).
 
-export type StrategyId = 'vwap_pullback' | 'breakout' | 'vwap_revert' | 'ema_ribbon' | 'orb'
+export type StrategyId = 'vwap_pullback' | 'breakout' | 'vwap_revert' | 'ema_ribbon' | 'orb' | 'cvd_divergence' | 'absorption' | 'big_trades' | 'va_reentry' | 'ib_breakout'
 
 export interface StratField {
   key: string
@@ -18,6 +18,7 @@ export interface StrategyMeta {
   desc: string
   defaults: Record<string, number | string | boolean>
   fields: StratField[]
+  orderflow?: boolean
 }
 
 export const STRATEGIES: StrategyMeta[] = [
@@ -78,16 +79,84 @@ export const STRATEGIES: StrategyMeta[] = [
       { key: 'vwap_filter', label: 'Solo dal lato giusto del VWAP', kind: 'bool' },
     ],
   },
+  {
+    id: 'cvd_divergence', name: 'Divergenza di CVD', orderflow: true,
+    desc: 'Nuovo massimo (minimo) della sessione più alto (basso) del precedente con il CVD di sessione più basso (alto): i compratori (venditori) aggressivi si stanno esaurendo. Massimo/minimo confermato dopo N candele, opzionalmente oltre la banda del VWAP. Target al VWAP, stop oltre l’estremo.',
+    defaults: { k: 3, band_sd: 1, stop_atr: 0.3, min_rr: 1 },
+    fields: [
+      { key: 'k', label: 'Candele per lato', hint: 'Per confermare massimo/minimo' },
+      { key: 'band_sd', label: 'Oltre la banda', hint: 'Deviazioni dal VWAP, 0 = spento', step: 0.5, suffix: 'σ' },
+      { key: 'stop_atr', label: 'Margine dello stop', hint: 'In ATR', step: 0.1, suffix: '×' },
+      { key: 'min_rr', label: 'Rapporto min.', hint: 'Guadagno atteso / rischio', step: 0.25 },
+    ],
+  },
+  {
+    id: 'absorption', name: 'Assorbimento', orderflow: true,
+    desc: 'Sforzo senza risultato: volume molto sopra la media, range stretto e delta contro la chiusura (tanta vendita aggressiva ma la candela chiude nella metà alta → long, e viceversa). Opzionale: solo vicino ai livelli di ieri (POC, VAH, VAL, massimo, minimo). Stop oltre l’estremo, target in R.',
+    defaults: { vol_mult: 1.8, range_mult: 0.8, delta_frac: 0.15, level: 'none', level_atr: 0.5, stop_atr: 0.2, r_target: 2 },
+    fields: [
+      { key: 'vol_mult', label: 'Volume almeno', hint: 'Volte la media di 20', step: 0.1, suffix: '×' },
+      { key: 'range_mult', label: 'Range al massimo', hint: 'Volte il range medio', step: 0.1, suffix: '×' },
+      { key: 'delta_frac', label: 'Delta contrario', hint: 'Quota del volume', step: 0.05 },
+      { key: 'level', label: 'Livelli', kind: 'choice', choices: [{ v: 'none', label: 'Ovunque' }, { v: 'prevday', label: 'Livelli di ieri' }] },
+      { key: 'level_atr', label: 'Vicino al livello', hint: 'Entro ATR', step: 0.1, suffix: '×' },
+      { key: 'stop_atr', label: 'Margine dello stop', step: 0.1, suffix: '×' },
+      { key: 'r_target', label: 'Target × rischio', step: 0.5 },
+    ],
+  },
+  {
+    id: 'big_trades', name: 'Big trades', orderflow: true,
+    desc: 'Candela con acquisti (vendite) aggressivi di ordini grandi netti oltre una quota del volume medio e chiusura nella parte giusta della candela: entrano i grossi, si segue. Ordini grandi = nozionale ≥ volume 24 h × 10⁻⁵ (BTC circa 100k USDT).',
+    defaults: { net_mult: 0.3, close_pos: 0.6, vwap_filter: true, stop_atr: 1.5, r_target: 2 },
+    fields: [
+      { key: 'net_mult', label: 'Big netti almeno', hint: 'Volte il volume medio', step: 0.1, suffix: '×' },
+      { key: 'close_pos', label: 'Chiusura nella candela', hint: 'Posizione minima (long)', step: 0.1 },
+      { key: 'stop_atr', label: 'Stop × ATR', step: 0.1 },
+      { key: 'r_target', label: 'Target × rischio', step: 0.5 },
+      { key: 'vwap_filter', label: 'Solo dal lato giusto del VWAP', kind: 'bool' },
+    ],
+  },
+  {
+    id: 'va_reentry', name: 'Rientro nella value area',
+    desc: 'Regola dell’80%: la sessione apre fuori dalla value area di ieri, poi chiude dentro per N candele di fila (2 × 15m = due periodi TPO da 30 minuti). Target al lato opposto della value area, stop oltre l’estremo delle candele di rientro. Profilo stimato dalle candele.',
+    defaults: { va_pct: 70, hold_bars: 2, window_h: 8, stop_atr: 0.3, min_rr: 1 },
+    fields: [
+      { key: 'va_pct', label: 'Value area', step: 5, suffix: '%' },
+      { key: 'hold_bars', label: 'Candele dentro', hint: 'Di fila' },
+      { key: 'window_h', label: 'Finestra', hint: 'Ore dalla mezzanotte UTC', step: 1, suffix: 'h' },
+      { key: 'stop_atr', label: 'Margine dello stop', step: 0.1, suffix: '×' },
+      { key: 'min_rr', label: 'Rapporto min.', step: 0.25 },
+    ],
+  },
+  {
+    id: 'ib_breakout', name: 'Rottura dell’initial balance',
+    desc: 'Initial balance = massimo e minimo della prima ora (o mezz’ora) dall’apertura della sessione. Segnale alla prima chiusura oltre l’IB entro la finestra, dal lato del VWAP, con conferma facoltativa del delta della candela. Stop al lato opposto (o a metà), target in R.',
+    defaults: { session: 'us', ib_min: 60, window_h: 3, delta_confirm: false, vwap_filter: true, stop_mode: 'mid', r_target: 1.5 },
+    fields: [
+      { key: 'session', label: 'Sessione', kind: 'choice', choices: [{ v: 'us', label: 'New York' }, { v: 'london', label: 'Londra' }, { v: 'utc', label: 'UTC' }] },
+      { key: 'ib_min', label: 'Initial balance', hint: 'Minuti', step: 15, suffix: 'min' },
+      { key: 'window_h', label: 'Finestra breakout', hint: 'Ore dopo l’IB', step: 0.5, suffix: 'h' },
+      { key: 'stop_mode', label: 'Stop', kind: 'choice', choices: [{ v: 'range', label: 'Lato opposto' }, { v: 'mid', label: 'Metà IB' }] },
+      { key: 'r_target', label: 'Target × rischio', step: 0.5 },
+      { key: 'vwap_filter', label: 'Solo dal lato giusto del VWAP', kind: 'bool' },
+      { key: 'delta_confirm', label: 'Delta della candela a favore (order flow)', kind: 'bool' },
+    ],
+  },
 ]
 
 export const strategyName = (id?: string) => STRATEGIES.find((s) => s.id === id)?.name
 export const isStrategy = (id?: string): id is StrategyId => !!STRATEGIES.find((s) => s.id === id)
 
 /** Parametri dei profili segnale della libreria, da caricare nel Backtest (stessi di backend/scanner/profiles.py). */
-export const PROFILE_PRESETS: Record<StrategyId, { profile: string; bar: string; filters: { rvol_min?: number; trend_len?: number; mtf?: 'off' | '4H' }; sp: Record<string, number | string | boolean> }> = {
+export const PROFILE_PRESETS: Record<StrategyId, { profile: string; bar: string; exit?: 'levels' | 'trail'; trail_atr?: number; filters: { rvol_min?: number; trend_len?: number; mtf?: 'off' | '4H' }; sp: Record<string, number | string | boolean> }> = {
   orb: { profile: 'ORB New York 15m', bar: '15m', filters: { rvol_min: 1.5 }, sp: { session: 'us', or_bars: 2, window_h: 2, stop_mode: 'range', r_target: 2, vwap_filter: true } },
   vwap_revert: { profile: 'Ritorno al VWAP 1h', bar: '1H', filters: { trend_len: 200 }, sp: { band_atr: 2, stop_atr: 0.5, min_rr: 1 } },
   ema_ribbon: { profile: 'Ventaglio EMA 1h', bar: '1H', filters: { rvol_min: 1.2, mtf: '4H' }, sp: { fast: 12, mid: 26, slow: 100, stop_atr: 2, r_target: 2 } },
   breakout: { profile: 'Breakout 1h', bar: '1H', filters: { rvol_min: 1.5 }, sp: { lookback: 20, squeeze: 6, stop_atr: 2, r_target: 3 } },
+  ib_breakout: { profile: 'Initial balance NY 15m', bar: '15m', filters: {}, sp: { session: 'us', ib_min: 60, window_h: 2, delta_confirm: false, vwap_filter: true, stop_mode: 'range', r_target: 1 } },
+  big_trades: { profile: 'Big trades 1h', bar: '1H', exit: 'trail', trail_atr: 3, filters: {}, sp: { net_mult: 0.2, close_pos: 0.5, vwap_filter: false } },
+  cvd_divergence: { profile: 'Divergenza CVD 15m', bar: '15m', filters: {}, sp: { k: 5, band_sd: 0, stop_atr: 0.2, min_rr: 0.5 } },
+  absorption: { profile: 'Assorbimento 15m', bar: '15m', filters: {}, sp: { vol_mult: 1.5, range_mult: 1, delta_frac: 0.15, level: 'none', r_target: 3 } },
+  va_reentry: { profile: 'Rientro value area 15m', bar: '15m', filters: {}, sp: { va_pct: 60, hold_bars: 4, window_h: 8, stop_atr: 1, min_rr: 1.5 } },
   vwap_pullback: { profile: 'Pullback al VWAP 1h', bar: '1H', filters: {}, sp: { trend_len: 200, touch_atr: 0.2, stop_atr: 0.5, r_target: 3 } },
 }

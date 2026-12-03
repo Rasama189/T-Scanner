@@ -32,7 +32,6 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
         </svg>
         <div>
           <div className="brand-name">Scanner OKX</div>
-          <div className="brand-sub">EMA9 × VWAP · 3 min</div>
         </div>
       </div>
 

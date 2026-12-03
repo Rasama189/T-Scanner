@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, FastForward, History, Layers, Pause, Play, Ruler, Search, SkipForward, X } from 'lucide-react'
 import { Chart, type Indicators } from '../chart/Chart'
-import { chart as store, loadChart, loadReplayHistory } from '../lib/chartData'
+import { chart as store, loadChart, loadReplayHistory, setEmaLen } from '../lib/chartData'
+import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
@@ -14,7 +15,7 @@ const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
-  liquidations: true, vwapBands: false, prevDay: true, oi: true,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true, params: DEFAULT_PARAMS,
 }
 
 function useChart() {
@@ -28,7 +29,13 @@ export function ChartPanel() {
   const linkOk = useStore((s) => s.link)
   const bigKey = useStore((s) => `${s.settings?.orderflow.big_trade_auto}|${s.settings?.orderflow.big_trade_usd}`)
   const [bar, setBar] = useState('3m')
-  const [ind, setInd] = useState<Indicators>(() => ({ ...DEFAULT_IND, ...JSON.parse(localStorage.getItem('indicators') || '{}') }))
+  const [ind, setInd] = useState<Indicators>(() => {
+    const saved = JSON.parse(localStorage.getItem('indicators') || '{}')
+    return { ...DEFAULT_IND, ...saved, params: { ...DEFAULT_PARAMS, ...(saved.params ?? {}) } }
+  })
+  // i calcoli degli indicatori leggono i parametri correnti; l'EMA del grafico si ricalcola se cambia la lunghezza
+  setParams(ind.params)
+  useEffect(() => setEmaLen(ind.params.emaLen), [ind.params.emaLen])
   const [anchorTool, setAnchorTool] = useState(false)
   const [anchoredRange, setAnchoredRange] = useState<[number, number] | null>(null)
   useEffect(() => {
@@ -213,23 +220,29 @@ function Coverage() {
 
 function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: { anchor: DOMRect; ind: Indicators; set: <K extends keyof Indicators>(k: K, v: Indicators[K]) => void; onClose: () => void; anchoredOn: boolean; onAnchored: (on: boolean) => void }) {
   const [help, setHelp] = useState<string | null>(null)
+  const [edit, setEdit] = useState<string | null>(null)
   const C = ({ k, label, hint }: { k: keyof Indicators; label: string; hint?: string }) => (
     <div className="ind-row">
       <label className="check"><input type="checkbox" checked={!!ind[k]} onChange={(e) => set(k, e.target.checked as any)} />{label}</label>
       {hint && <span className="faint ind-hint">{hint}</span>}
+      {PARAM_SPECS[k] ? <button className="ind-edit" onClick={() => setEdit(k)} title={`Modifica i parametri: ${label}`}>Modifica</button> : <span />}
       <HelpButton onClick={() => setHelp(k)} label={label} />
     </div>
   )
+  const pp = ind.params
+  const nb = (v: number) => String(v).replace('.', ',')
   return (
-    <Popover anchor={anchor} onClose={onClose} align="right" width={help ? 460 : 340}>
-      {help ? (
+    <Popover anchor={anchor} onClose={onClose} align="right" width={help ? 460 : 360}>
+      {edit ? (
+        <ParamEditor id={edit} params={pp} onChange={(p) => set('params', p)} onBack={() => setEdit(null)} />
+      ) : help ? (
         <HelpView id={help} on={help in ind ? !!ind[help as keyof Indicators] : null}
           onToggle={(v) => set(help as keyof Indicators, v as any)} onBack={() => setHelp(null)} />
       ) : (
         <div className="ind-menu">
           <div className="ind-group">
             <div className="label">Prezzo</div>
-            <C k="ema" label="EMA 9" />
+            <C k="ema" label={`EMA ${pp.emaLen}`} />
             <C k="vwap" label="VWAP di sessione" />
             <C k="volume" label="Volume" />
             <C k="markers" label="Segnali, ingressi e uscite" />
@@ -246,36 +259,81 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             )}
             <C k="volFootprint" label="Volume footprint" hint="istogramma" />
             <C k="cvd" label="Delta e CVD" />
-            <C k="divergences" label="Divergenze di delta" />
+            <C k="divergences" label="Divergenze di delta" hint={`${pp.divK} candele`} />
             <C k="bigTrades" label="Big trades" />
-            <C k="icebergs" label="Iceberg" hint="stima" />
-            <C k="effort" label="Sforzo sul volume" hint="stima" />
+            <C k="icebergs" label="Iceberg" hint={`stima · ${nb(pp.iceMult)}×`} />
+            <C k="effort" label="Sforzo sul volume" hint={`stima · ${nb(pp.effortVol)}×`} />
             <C k="liquidations" label="Liquidazioni" hint="dati OKX" />
             <C k="oi" label="Open interest" hint="pannello" />
           </div>
           <div className="ind-group">
             <div className="label">Profili e sessione</div>
-            <C k="profile" label="Volume profile" hint="POC · VA 70%" />
+            <C k="profile" label="Volume profile" hint={`POC · VA ${pp.vaPct}%`} />
             <C k="deltaProfile" label="Delta profile" />
-            <C k="tpo" label="TPO" hint="30 min" />
-            <C k="sessionStats" label="Statistiche di sessione" />
-            <C k="vwapBands" label="Bande del VWAP" hint="±1σ ±2σ" />
+            <C k="tpo" label="TPO" hint={`${pp.tpoMin} min`} />
+            <C k="sessionStats" label="Statistiche di sessione" hint={`IB ${pp.ibMin} min`} />
+            <C k="vwapBands" label="Bande del VWAP" hint={`±${nb(pp.bandK1)}σ ±${nb(pp.bandK2)}σ`} />
             <C k="prevDay" label="Livelli di ieri" hint="max, min, POC" />
             <div className="ind-row">
               <label className="check"><input type="checkbox" checked={anchoredOn} onChange={(e) => onAnchored(e.target.checked)} />Profilo ancorato</label>
               <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}</span>
+              <span />
               <HelpButton onClick={() => setHelp('anchored')} label="Profilo ancorato" />
             </div>
           </div>
           <div className="ind-group">
             <div className="label">Liquidità</div>
             <C k="heatmap" label="Heatmap della liquidità" />
-            <C k="walls" label="Muri di liquidità" />
-            <C k="zones" label="Zone di liquidità" hint="stima" />
+            <C k="walls" label="Muri di liquidità" hint={`${nb(pp.wallsMult)}×`} />
+            <C k="zones" label="Zone di liquidità" hint={`stima · ${pp.zonesMin} min`} />
           </div>
         </div>
       )}
     </Popover>
+  )
+}
+
+/** Parametri di un indicatore: campi numerici con limiti, ripristino dei predefiniti. */
+function ParamEditor({ id, params, onChange, onBack }: { id: string; params: IndParams; onChange: (p: IndParams) => void; onBack: () => void }) {
+  const spec = PARAM_SPECS[id]
+  const isDefault = spec.fields.every((f) => params[f.key] === DEFAULT_PARAMS[f.key])
+  return (
+    <div className="ind-param">
+      <div className="ind-param-head">
+        <button className="btn ghost sm" onClick={onBack}>‹ Indicatori</button>
+        <span className="strong">{spec.title}</span>
+      </div>
+      {spec.fields.map((f) => (
+        <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={params[f.key]}
+          onCommit={(v) => onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
+      ))}
+      {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
+      <div className="ind-param-foot">
+        <span className="faint">Predefiniti: {spec.fields.map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
+        <button className="btn sm ghost" disabled={isDefault}
+          onClick={() => onChange({ ...params, ...Object.fromEntries(spec.fields.map((f) => [f.key, DEFAULT_PARAMS[f.key]])) })}>Ripristina</button>
+      </div>
+    </div>
+  )
+}
+
+function ParamInput({ label, hint, suffix, value, range, onCommit }: { label: string; hint?: string; suffix?: string; value: number; range: string; onCommit: (v: number) => void }) {
+  const [v, setV] = useState(String(value).replace('.', ','))
+  useEffect(() => setV(String(value).replace('.', ',')), [value])
+  const commit = () => {
+    const n = Number(v.replace(',', '.'))
+    if (isFinite(n) && v.trim() !== '') onCommit(n)
+    else setV(String(value).replace('.', ','))
+  }
+  return (
+    <label className="ind-param-row">
+      <span><span>{label}</span><span className="faint">{hint ? `${hint} · ` : ''}{range}</span></span>
+      <div className="input-wrap">
+        <input className="input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} autoFocus={false} />
+        {suffix && <span className="suffix">{suffix}</span>}
+      </div>
+    </label>
   )
 }
 

@@ -1,3 +1,4 @@
+import { P, type IndParams } from '../lib/indParams'
 import { useEffect, useRef, useState } from 'react'
 import { profileShort } from '../lib/profiles'
 import {
@@ -25,6 +26,7 @@ export interface Indicators extends Omit<Layers, 'anchored'> {
   markers: boolean
   cvd: boolean
   oi: boolean
+  params: IndParams
 }
 
 const T = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp
@@ -217,7 +219,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         }
         lastLen = n
       }
-      a.ema.applyOptions({ visible: ind.ema })
+      a.ema.applyOptions({ visible: ind.ema, title: `EMA${P().emaLen}` })
       // VWAP di sessione giornaliera: su 1D e 1W coinciderebbe con la candela, quindi non si mostra
       a.vwap.applyOptions({ visible: ind.vwap && d.barMs < 86_400_000 })
       a.volume.applyOptions({ visible: ind.volume })
@@ -854,7 +856,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
           <span>Max <b>{fmtPx(legend.h, tick)}</b></span>
           <span>Min <b>{fmtPx(legend.l, tick)}</b></span>
           <span>C <b className={legend.c >= legend.o ? 'up' : 'down'}>{fmtPx(legend.c, tick)}</b></span>
-          {ind.ema && <span>EMA9 <b>{fmtPx(legend.ema, tick)}</b></span>}
+          {ind.ema && <span>EMA{P().emaLen} <b>{fmtPx(legend.ema, tick)}</b></span>}
           {ind.vwap && <span style={{ color: 'var(--vwap)' }}>VWAP <b>{fmtPx(legend.vwap, tick)}</b></span>}
         </div>
       )}

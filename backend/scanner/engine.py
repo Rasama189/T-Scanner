@@ -15,7 +15,7 @@ from backend.config import config
 from backend.hub import hub
 from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
                                       aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
-                                      trail_stop, trend_params, trend_signals)
+                                      trail_stop, trend_params, trend_signals, with_orderflow)
 from backend.scanner import triple_rsi as trsi
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
@@ -23,6 +23,7 @@ from backend.news.service import news
 from backend.okx.market import market
 from backend.okx.rest import rest
 from backend.storage.db import db
+from backend.storage.orderflow import big_usd_for, recorder
 
 log = logging.getLogger("scanner")
 BAR = 180_000
@@ -266,10 +267,25 @@ class Scanner:
                 if so_on:
                     out += [(inst, "soldiers_15m", s) for s in soldiers_signals(cs, params, only_last=True)]
                 for pid in lib_on:
-                    out += [(inst, pid, s) for s in lib_signals(pid, cs, config["profiles"].get(pid, {}), only_last=True)]
+                    out += [(inst, pid, s) for s in self._lib_eval(pid, inst, cs, M15)]
             return out
         found = await asyncio.to_thread(evaluate)
         return [self._insert_level_signal(inst, pid, "15m", q_ts, M15, s) for inst, pid, s in found]
+
+    def _lib_eval(self, pid: str, inst: str, cs: list[list[float]], bar_ms: int) -> list[dict]:
+        """Segnale di un profilo della libreria sull'ultima candela chiusa. I profili di order flow girano solo se i
+        trade della coppia sono registrati per tutta la candela (grafico aperto, preferiti, posizioni)."""
+        cfg = config["profiles"].get(pid, {})
+        if LIB_PROFILES[pid].get("orderflow"):
+            last = int(cs[-1][0])
+            r = db.q("SELECT MIN(ts) a FROM of_trades WHERE inst=? AND ts>=? AND ts<?", (inst, last, last + bar_ms))
+            if not r or r[0]["a"] is None or r[0]["a"] > last + 60_000:
+                return []
+            spec = market.instruments.get(inst) or {}
+            flow = recorder.bar_flow(inst, session_start(last), last + bar_ms, bar_ms,
+                                     big_usd_for(market.vol24h.get(inst)))
+            cs = with_orderflow(cs, flow, float(spec.get("ctVal") or 1.0))
+        return lib_signals(pid, cs, cfg, only_last=True)
 
     def _insert_level_signal(self, inst: str, pid: str, bar: str, ts: int, bar_ms: int, s: dict) -> dict:
         """Salva e restituisce un segnale di un profilo con stop/target (Trend 1h, 3 soldati, libreria)."""
@@ -331,7 +347,7 @@ class Scanner:
                 if tr_on:
                     out += [(inst, "trend_1h", s) for s in trend_signals(h, params, only_last=True)]
                 for pid in lib_on:
-                    out += [(inst, pid, s) for s in lib_signals(pid, h, config["profiles"].get(pid, {}), only_last=True)]
+                    out += [(inst, pid, s) for s in self._lib_eval(pid, inst, h, H1)]
             return out
         found = await asyncio.to_thread(evaluate)
         return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found]
@@ -488,10 +504,15 @@ class Scanner:
     def update_trails(self, hour_ts: int):
         """Stop mobile del Trend 1h (posizioni seguite senza target): chandelier sulle candele 1h chiuse dopo
         l'ingresso; se la posizione paper collegata è aperta il suo stop loss segue."""
-        mult = trend_params(config["profiles"].get("trend_1h", {}))["trail_atr"]
-        rows = db.q("""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL AND profile='trend_1h'
-                       AND stop IS NOT NULL AND target IS NULL""")
+        mults = {"trend_1h": trend_params(config["profiles"].get("trend_1h", {}))["trail_atr"]}
+        for pid, d in LIB_PROFILES.items():
+            if d["bar"] == "1H" and d.get("exit") == "trail":
+                mults[pid] = lib_params(pid).trail_atr
+        rows = db.q(f"""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL
+                       AND profile IN ({",".join("?" * len(mults))}) AND stop IS NOT NULL AND target IS NULL""",
+                    tuple(mults))
         for t in rows:
+            mult = mults[t["profile"]]
             h = self.h1.get(t["inst"])
             if not h or h[-1][0] != hour_ts:
                 continue

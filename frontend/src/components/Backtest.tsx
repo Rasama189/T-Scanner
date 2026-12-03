@@ -171,7 +171,7 @@ export function Backtest() {
                   <StratFields f={f} id={f.entry} onChange={(k, v) => setF((x) => ({ ...x, sp: { ...x.sp, [f.entry]: { ...spOf(x, f.entry as StrategyId), [k]: v } } }))} />
                   <button type="button" className="btn sm ghost" title="Timeframe, filtri e parametri del profilo segnale costruito su questa strategia" onClick={() => {
                     const pr = PROFILE_PRESETS[f.entry as StrategyId]
-                    setF((x) => ({ ...x, bar: pr.bar, exit: 'levels', sides: 'both', rvol_min: pr.filters.rvol_min ?? 0, trend_len: pr.filters.trend_len ?? 0,
+                    setF((x) => ({ ...x, bar: pr.bar, exit: pr.exit ?? 'levels', trail_atr: pr.trail_atr ?? x.trail_atr, sides: 'both', rvol_min: pr.filters.rvol_min ?? 0, trend_len: pr.filters.trend_len ?? 0,
                       mtf: pr.filters.mtf ?? 'off', vwap_slope: false, atr_min_pct: 0, hours: false, max_bars: 0, sp: { ...x.sp, [x.entry]: { ...pr.sp } } }))
                   }}>Parametri del profilo «{PROFILE_PRESETS[f.entry].profile}»</button>
                 </>
@@ -277,7 +277,7 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
       <div className="bt-meta faint num">
         {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.entry === 'soldiers' ? '3 soldati / 3 corvi · ' : strategyName(r.params.entry) ? `${strategyName(r.params.entry)} · ` : ''}{r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · margine {num(r.params.margin_pct ?? 100, 0)}% per trade · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
       </div>
-      {Object.keys(r.errors).length > 0 && <p className="bt-err">Storico non disponibile per: {Object.keys(r.errors).map(shortInst).join(', ')}</p>}
+      {Object.keys(r.errors).length > 0 && <p className="bt-err">Esclusi: {Object.entries(r.errors as Record<string, string>).map(([k, v]) => `${shortInst(k)} (${v})`).join(', ')}</p>}
       <div className="stats num bt-stats">
         <Stat label="Operazioni" v={String(s.count)} was={p && String(p.count)} />
         <Stat label="Win rate netto" v={pctu(s.win_rate)} was={p && pctu(p.win_rate)} sub={s.win_rate_ci ? `IC95 ${pctu(s.win_rate_ci[0], 0)}–${pctu(s.win_rate_ci[1], 0)}` : undefined} />
@@ -395,6 +395,7 @@ function StratFields({ f, id, onChange }: { f: Form; id: StrategyId; onChange: (
   return (
     <>
       <p className="faint bt-hint">{meta.desc}</p>
+      {meta.orderflow && <p className="bt-hint prof-warn">Usa l’order flow registrato dallo scanner: solo le coppie e i periodi registrati (grafico aperto, preferiti, posizioni).</p>}
       {meta.fields.map((fd) => fd.kind === 'bool' ? (
         <label key={fd.key} className="check"><input type="checkbox" checked={!!sp[fd.key]} onChange={(e) => onChange(fd.key, e.target.checked)} />{fd.label}</label>
       ) : fd.kind === 'choice' ? (

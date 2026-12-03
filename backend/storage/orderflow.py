@@ -17,6 +17,7 @@ from backend.storage.db import db
 
 BOOK_SNAPSHOT_MS = 5000
 CANDLE_MS = 180_000
+_COUNT_CACHE: dict[str, tuple[float, int]] = {}
 
 
 def nice_step(mid: float, tick: float) -> float:
@@ -109,24 +110,20 @@ class Recorder:
     # ---------- storico ----------
     @staticmethod
     def footprint(inst: str, start: int, end: int) -> list[dict]:
-        """Footprint per candela 3m, ricostruito dai trade registrati."""
+        """Footprint per candela 3m, ricostruito dai trade registrati. Le somme si fanno in SQLite (raggruppate per
+        candela, prezzo e lato): con milioni di trade registrati rileggerli uno per uno in Python bloccava il grafico."""
         rows = db.conn.execute(
-            "SELECT ts,px,sz,side FROM of_trades WHERE inst=? AND ts>=? AND ts<? ORDER BY ts", (inst, start, end)
+            f"""SELECT ts - ts % {CANDLE_MS} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
+                       SUM(CASE WHEN side > 0 THEN 0 ELSE sz END), MIN(ts), MAX(ts)
+                FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, px ORDER BY t, px""", (inst, start, end)
         ).fetchall()
-        candles: dict[int, dict] = {}
-        for ts, px, sz, side in rows:
-            ct = ts - ts % CANDLE_MS
-            c = candles.get(ct)
-            if c is None:
-                c = candles[ct] = {"t": ct, "lv": {}, "first": ts, "last": ts}
-            lv = c["lv"].setdefault(px, [0.0, 0.0])
-            lv[0 if side > 0 else 1] += sz
-            c["last"] = ts
-        out = []
-        for ct in sorted(candles):
-            c = candles[ct]
-            out.append({"t": ct, "first": c["first"], "last": c["last"],
-                        "levels": [[p, round(v[0], 8), round(v[1], 8)] for p, v in sorted(c["lv"].items())]})
+        out: list[dict] = []
+        for t, px, b, sl, first, last in rows:
+            if not out or out[-1]["t"] != t:
+                out.append({"t": t, "first": first, "last": last, "levels": []})
+            c = out[-1]
+            c["first"], c["last"] = min(c["first"], first), max(c["last"], last)
+            c["levels"].append([px, round(b, 8), round(sl, 8)])
         return out
 
     @staticmethod
@@ -176,8 +173,43 @@ class Recorder:
 
     @staticmethod
     def coverage(inst: str) -> dict:
-        r = db.conn.execute("SELECT MIN(ts), MAX(ts), COUNT(*) FROM of_trades WHERE inst=?", (inst,)).fetchone()
-        return {"from": r[0], "to": r[1], "trades": r[2]}
+        """Periodo registrato (esatto) e numero di trade (in cache per un minuto: contarli costa secondi su BTC)."""
+        r = db.conn.execute("SELECT MIN(ts), MAX(ts) FROM of_trades WHERE inst=?", (inst,)).fetchone()
+        now = time.monotonic()
+        hit = _COUNT_CACHE.get(inst)
+        if not hit or now - hit[0] > 60:
+            n = db.conn.execute("SELECT COUNT(*) FROM of_trades WHERE inst=?", (inst,)).fetchone()[0]
+            hit = _COUNT_CACHE[inst] = (now, n)
+        return {"from": r[0], "to": r[1], "trades": hit[1]}
+
+
+    @staticmethod
+    def bar_flow(inst: str, start: int, end: int, bar_ms: int, big_usd: float) -> dict[int, list[float]]:
+        """Order flow registrato per candela: {inizio candela: [acquisti, vendite, big buy, big sell]} in valuta base.
+        Big = ordine a mercato (fill con stesso millisecondo e lato) con nozionale >= big_usd. Stesse colonne che il
+        Backtest ricava dai file dei trade OKX (strategie Big trades, Divergenza di CVD, Assorbimento)."""
+        rows = db.conn.execute(
+            """SELECT ts, side, SUM(sz) AS q, SUM(px*sz) AS usd FROM of_trades WHERE inst=? AND ts>=? AND ts<?
+               GROUP BY ts, side""", (inst, start, end)).fetchall()
+        out: dict[int, list[float]] = {}
+        for ts, side, q, usd in rows:
+            b = out.setdefault(ts - ts % bar_ms, [0.0, 0.0, 0.0, 0.0])
+            k = 0 if side > 0 else 1
+            b[k] += q
+            if usd >= big_usd:
+                b[2 + k] += q
+        return out
+
+
+def big_usd_for(vol24h: float | None) -> float:
+    """Soglia dei big trade per i profili order flow: volume 24 h × 10⁻⁵ (BTC circa 100k, ETH 50k, SOL 25k USDT),
+    arrotondata a 1, 2 o 5 × 10^n, minimo 250 USDT. È la scala usata nel test sui file dei trade OKX."""
+    raw = max(250.0, (vol24h or 0) * 1e-5)
+    mag = 10 ** math.floor(math.log10(raw))
+    for m in (1, 2, 5, 10):
+        if m * mag >= raw * 0.85:
+            return float(m * mag)
+    return float(raw)
 
 
 recorder = Recorder()

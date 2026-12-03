@@ -110,15 +110,19 @@ class Params:
 
 # ------------------------------------------------------------------ serie di supporto
 def aggregate(candles: list[list[float]], bar_ms: int) -> list[list[float]]:
-    """Raggruppa candele più piccole in candele da `bar_ms`, allineate a UTC (es. 3m → 15m, 1H, 4H)."""
+    """Raggruppa candele più piccole in candele da `bar_ms`, allineate a UTC (es. 3m → 15m, 1H, 4H). Le colonne oltre
+    la sesta (order flow: acquisti, vendite, big buy, big sell) si sommano."""
     out: list[list[float]] = []
-    for ts, o, h, l, c, v in candles:
+    for row in candles:
+        ts, o, h, l, c, v = row[:6]
         k = int(ts) // bar_ms * bar_ms
         if out and out[-1][0] == k:
             b = out[-1]
             b[2], b[3], b[4], b[5] = max(b[2], h), min(b[3], l), c, b[5] + v
+            for j in range(6, len(row)):  # colonne di order flow (acquisti, vendite, big trades): si sommano
+                b[j] += row[j]
         else:
-            out.append([k, o, h, l, c, v])
+            out.append([k, o, h, l, c, v, *row[6:]])
     return out
 
 
@@ -126,7 +130,7 @@ def atr_series(candles: list[list[float]], n: int = 14) -> list[float]:
     """ta.atr di TradingView: RMA del true range, inizializzata con la media delle prime n barre."""
     out, tr = [], []
     a = math.nan
-    for i, (_, _, h, l, _, _) in enumerate(candles):
+    for i, (_, _, h, l, _, _) in enumerate(c[:6] for c in candles):
         t = h - l if i == 0 else max(h - l, abs(h - candles[i - 1][4]), abs(l - candles[i - 1][4]))
         tr.append(t)
         if i < n - 1:
@@ -189,7 +193,7 @@ def soldiers_side(candles: list[list[float]], atr: list[float], i: int, p: Param
     k3 = candles[i - 2:i + 1]
     for side in (1, -1):
         ok = True
-        for j, (_, o, h, l, c, _) in enumerate(k3):
+        for j, (_, o, h, l, c, _) in enumerate(x[:6] for x in k3):
             body = side * (c - o)
             rng = h - l
             if body <= 0 or body < p.body_atr * a or rng <= 0:
@@ -291,7 +295,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         pos = None
 
     for i in range(1, n):
-        ts, o, h, l, c, _ = candles[i]
+        ts, o, h, l, c, _ = candles[i][:6]
         if pos and i > pos["i"]:
             side, ep = pos["side"], pos["entry_px"]
             lq, st = pos["liq"], pos["stop"]

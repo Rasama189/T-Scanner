@@ -48,7 +48,10 @@ CREATE TABLE IF NOT EXISTS journal (
 CREATE TABLE IF NOT EXISTS of_trades (
   inst TEXT NOT NULL, ts INTEGER NOT NULL, px REAL NOT NULL, sz REAL NOT NULL, side INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_oft ON of_trades(inst, ts);
+-- indice che contiene tutte le colonne: footprint e big trades del grafico si leggono senza toccare la tabella
+-- (con milioni di trade registrati su BTC l'indice solo su (inst, ts) faceva superare i 20 s al grafico)
+DROP INDEX IF EXISTS ix_oft;
+CREATE INDEX IF NOT EXISTS ix_oft_cover ON of_trades(inst, ts, px, sz, side);
 CREATE TABLE IF NOT EXISTS of_book (
   inst TEXT NOT NULL, ts INTEGER NOT NULL, step REAL NOT NULL, data TEXT NOT NULL
 );

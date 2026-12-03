@@ -24,7 +24,10 @@ def walk(n=3000, bar=M15, seed=3, start=None):
         c = o * (1 + rng.gauss(0, 0.004))
         h = max(o, c) * (1 + abs(rng.gauss(0, 0.002)))
         l = min(o, c) * (1 - abs(rng.gauss(0, 0.002)))
-        out.append([ts + i * bar, o, h, l, c, rng.uniform(50, 150) * (3 if rng.random() < 0.05 else 1)])
+        v = rng.uniform(50, 150) * (3 if rng.random() < 0.05 else 1)
+        buy = v * min(1.0, max(0.0, 0.5 + (c - o) / o * 60 + rng.gauss(0, 0.2)))
+        big = v * rng.random() * 0.4
+        out.append([ts + i * bar, o, h, l, c, v, buy, v - buy, big * rng.random(), big * rng.random()])
         px = c
     return out
 

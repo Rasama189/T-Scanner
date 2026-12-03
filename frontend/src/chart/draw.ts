@@ -1,3 +1,4 @@
+import { P } from '../lib/indParams'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import type { ChartData } from '../lib/chartData'
 import {
@@ -774,8 +775,10 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
     g.stroke()
     g.setLineDash([])
   }
-  const up1 = pts(1)
-  const dn1 = pts(-1)
+  const k1 = P().bandK1
+  const k2 = P().bandK2
+  const up1 = pts(k1)
+  const dn1 = pts(-k1)
   // area tra ±1: il prezzo "normale" della sessione
   g.fillStyle = C.vwap + '0.05)'
   let seg: [number, number][] = []
@@ -793,13 +796,13 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   flush(up1.length)
   line(up1, 0.55, [4, 3])
   line(dn1, 0.55, [4, 3])
-  line(pts(2), 0.4, [1, 3])
-  line(pts(-2), 0.4, [1, 3])
+  line(pts(k2), 0.4, [1, 3])
+  line(pts(-k2), 0.4, [1, 3])
   const last = d.candles.length - 1
   if (last >= 0) {
-    for (const k of [2, 1, -1, -2]) {
+    for (const k of [k2, k1, -k1, -k2]) {
       const y = m.y(bands[last].vwap + k * bands[last].sd)
-      if (y != null) label(g, `${k > 0 ? '+' : '−'}${Math.abs(k)}σ`, m.width - 6, y - 3, C.vwap + '0.85)', 'right')
+      if (y != null) label(g, `${k > 0 ? '+' : '−'}${String(Math.abs(k)).replace('.', ',')}σ`, m.width - 6, y - 3, C.vwap + '0.85)', 'right')
     }
   }
 }

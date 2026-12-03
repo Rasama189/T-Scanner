@@ -1,3 +1,4 @@
+import { P } from './indParams'
 // Calcoli di order flow sul lato dashboard, a partire da trade e book registrati dal programma.
 import type { Candle, HeatCol, Trade } from './types'
 
@@ -99,7 +100,7 @@ export function profile(candles: Candle[], fp: Map<number, Levels>, from: number
     let lo = i
     let hi = i
     let sum = levels[i].v
-    while (sum < total * 0.7 && (lo > 0 || hi < levels.length - 1)) {
+    while (sum < total * (P().vaPct / 100) && (lo > 0 || hi < levels.length - 1)) {
       const up = hi < levels.length - 1 ? levels[hi + 1].v : -1
       const dn = lo > 0 ? levels[lo - 1].v : -1
       if (up >= dn) sum += levels[++hi].v
@@ -136,7 +137,7 @@ export function tpo(candles: Candle[], session: number, step: number) {
   const rows = new Map<number, string[]>()
   for (const c of candles) {
     if (sessionOf(c.ts) !== session) continue
-    const period = Math.floor((c.ts - session) / 1_800_000)
+    const period = Math.floor((c.ts - session) / (P().tpoMin * 60_000))
     const letter = LETTERS[period] ?? '?'
     const lo = bucketOf(c.l, step)
     const n = Math.round((bucketOf(c.h, step) - lo) / step) + 1
@@ -168,7 +169,7 @@ export interface SessionStats {
 export function sessionStats(candles: Candle[], session: number): SessionStats | null {
   const cs = candles.filter((c) => sessionOf(c.ts) === session)
   if (!cs.length) return null
-  const ibEnd = session + 3_600_000
+  const ibEnd = session + P().ibMin * 60_000
   const ib = cs.filter((c) => c.ts < ibEnd)
   const ibHigh = Math.max(...ib.map((c) => c.h))
   const ibLow = Math.min(...ib.map((c) => c.l))
@@ -216,7 +217,7 @@ export interface Divergence {
 }
 
 /** Divergenze: massimi (minimi) del prezzo crescenti (decrescenti) con CVD in direzione opposta. */
-export function divergences(candles: Candle[], ds: { ts: number; cvd: number | null }[], k = 3): Divergence[] {
+export function divergences(candles: Candle[], ds: { ts: number; cvd: number | null }[], k = P().divK): Divergence[] {
   const out: Divergence[] = []
   const highs: number[] = []
   const lows: number[] = []
@@ -248,7 +249,7 @@ export function divergences(candles: Candle[], ds: { ts: number; cvd: number | n
 }
 
 /** Sforzo: volume alto con range stretto (assorbimento). */
-export function effort(candles: Candle[], n = 20): number[] {
+export function effort(candles: Candle[], n = P().effortN): number[] {
   const out: number[] = []
   for (let i = n; i < candles.length; i++) {
     let v = 0
@@ -258,13 +259,13 @@ export function effort(candles: Candle[], n = 20): number[] {
       r += candles[j].h - candles[j].l
     }
     const c = candles[i]
-    if (c.vol > (v / n) * 1.8 && c.h - c.l < (r / n) * 0.6) out.push(c.ts)
+    if (c.vol > (v / n) * P().effortVol && c.h - c.l < (r / n) * P().effortRange) out.push(c.ts)
   }
   return out
 }
 
 /** Zone di liquidità: fasce con quantità in attesa persistentemente alta nella heatmap. */
-export function liquidityZones(cols: HeatCol[], lookback = 360) {
+export function liquidityZones(cols: HeatCol[], lookback = P().zonesMin * 12) {
   const recent = cols.slice(-lookback)
   if (recent.length < 10) return []
   const step = recent[recent.length - 1].step
@@ -285,7 +286,7 @@ export function liquidityZones(cols: HeatCol[], lookback = 360) {
   }
   const vals = [...acc.values()].map((x) => x.sum).sort((a, b) => a - b)
   const med = vals[Math.floor(vals.length / 2)] || 0
-  const hot = [...acc.entries()].filter(([, x]) => x.sum > med * 3).sort((a, b) => a[0] - b[0])
+  const hot = [...acc.entries()].filter(([, x]) => x.sum > med * P().zonesMult).sort((a, b) => a[0] - b[0])
   const zones: { lo: number; hi: number; side: 'bid' | 'ask'; strength: number }[] = []
   for (const [p, x] of hot) {
     const last = zones[zones.length - 1]
@@ -299,7 +300,7 @@ export function liquidityZones(cols: HeatCol[], lookback = 360) {
 }
 
 /** Muri: livelli del book molto sopra la media. */
-export function walls(levels: [number, number][], mult = 4) {
+export function walls(levels: [number, number][], mult = P().wallsMult) {
   if (!levels.length) return []
   const mean = levels.reduce((a, l) => a + l[1], 0) / levels.length
   return levels.filter((l) => l[1] > mean * mult)
@@ -340,11 +341,11 @@ export class IcebergDetector {
   onTrades(trades: Trade[], now: number) {
     for (const [ts, p, sz, side] of trades) {
       const e = this.exec.get(p)
-      if (!e || ts - e.first > 15_000) this.exec.set(p, { vol: sz, first: ts, side })
+      if (!e || ts - e.first > P().iceSec * 1000) this.exec.set(p, { vol: sz, first: ts, side })
       else e.vol += sz
       const cur = this.exec.get(p)!
       const shown = this.shown.get(p) ?? 0
-      if (shown > 0 && cur.vol > shown * 2.5 && !this.events.some((x) => x.px === p && ts - x.ts < 30_000)) {
+      if (shown > 0 && cur.vol > shown * P().iceMult && !this.events.some((x) => x.px === p && ts - x.ts < 30_000)) {
         // l'aggressore compra → è l'offerta (ask) che si ricarica, e viceversa
         this.events.push({ ts, px: p, side: -side, executed: cur.vol, shown })
         this.events = this.events.slice(-200)

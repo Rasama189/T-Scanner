@@ -50,21 +50,10 @@ LIB_PROFILES: dict[str, dict] = {
     "revert_1h": {"name": "Ritorno al VWAP 1h", "short": "Ritorno 1h", "bar": "1H", "strategy": "vwap_revert",
                   "exit": "levels", "params": {"trend_len": 200},
                   "sp": {"band_atr": 2.0, "stop_atr": 0.5, "min_rr": 1.0}, "robust": True},
-    # Ventaglio EMA 12/26/100 con allineamento 4h e volume >= 1,2x, stop 2 ATR, target 2R.
-    # Selezione PF 1,07 (178), verifica PF 1,13 (105, 6/10, MC 71%): regge ma con margine sottile.
-    "ribbon_1h": {"name": "Ventaglio EMA 1h", "short": "Ventaglio 1h", "bar": "1H", "strategy": "ema_ribbon",
-                  "exit": "levels", "params": {"rvol_min": 1.2, "mtf": "4H"},
-                  "sp": {"fast": 12, "mid": 26, "slow": 100, "stop_atr": 2.0, "r_target": 2.0}, "robust": True},
-    # Breakout di 20 candele dopo compressione (range <= 6 ATR), volume >= 1,5x, stop 2 ATR, target 3R: la migliore in
-    # selezione (PF 1,13) perde in verifica (PF 0,87, 3/10). Non robusto: spento di default.
-    "breakout_1h": {"name": "Breakout 1h", "short": "Breakout 1h", "bar": "1H", "strategy": "breakout", "exit": "levels",
-                    "params": {"rvol_min": 1.5}, "sp": {"lookback": 20, "squeeze": 6.0, "stop_atr": 2.0, "r_target": 3.0},
-                    "robust": False},
-    # Pullback al VWAP nel trend EMA200: nessuna delle 144 combinazioni è in utile nemmeno in selezione (migliore PF
-    # 0,95, verifica 0,88). Non robusto: spento di default, tenuto per confronto e per il paper trading.
-    "pullback_1h": {"name": "Pullback al VWAP 1h", "short": "Pullback 1h", "bar": "1H", "strategy": "vwap_pullback",
-                    "exit": "levels", "params": {},
-                    "sp": {"trend_len": 200, "touch_atr": 0.2, "stop_atr": 0.5, "r_target": 3.0}, "robust": False},
+    # Tolti il 2026-12-03 perché non reggevano o doppiavano l'ORB (restano provabili nel Backtest): Ventaglio EMA 1h
+    # (PF 1,07/1,13), Breakout 1h (1,13/0,87), Pullback VWAP 1h (0,95/0,88), Initial balance NY (1,13/1,16, quasi
+    # uguale all'ORB NY), Big trades 1h (1,18/1,34 su 3 coppie, solo order flow registrato), Divergenza CVD (0,68/0,34),
+    # Assorbimento (1,03/0,54), Rientro value area (0,89/0,37).
 }
 for _pid, _d in LIB_PROFILES.items():
     PROFILES[_pid] = {"name": _d["name"], "short": _d["short"], "bar": _d["bar"], "bar_ms": BAR_MS[_d["bar"]],
@@ -316,4 +305,14 @@ def lib_signals(pid: str, candles: list[list[float]], cfg: dict | None = None, o
             stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
         out.append({"ts": int(candles[i][0]), "side": "long" if side == 1 else "short", "price": c, "stop": stop,
                     "target": target, "atr": a, "vwap": ctx["vw"][i]})
+    return out
+
+
+def with_orderflow(candles: list[list[float]], flow: dict[int, list[float]], ct_val: float) -> list[list[float]]:
+    """Candele OKX (volume in contratti) → candele del Backtest con order flow: volume in valuta base e colonne
+    [acquisti, vendite, big buy, big sell] dai trade registrati (zero dove non c'è registrazione)."""
+    out = []
+    for c in candles:
+        f = flow.get(int(c[0]), (0.0, 0.0, 0.0, 0.0))
+        out.append([c[0], c[1], c[2], c[3], c[4], c[5] * ct_val, *f])
     return out

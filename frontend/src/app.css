@@ -1291,7 +1291,61 @@
 /* ------------------------------------------------------------ guida indicatori */
 .ind-row {
   display: grid;
-  grid-template-columns: 1fr auto 20px;
+  grid-template-columns: 1fr auto auto 20px;
+}
+.ind-edit {
+  height: 19px;
+  padding: 0 7px;
+  border: 1px solid var(--seam-2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--bone-2);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.ind-edit:hover {
+  color: var(--sodium);
+  border-color: rgba(240, 180, 60, 0.5);
+}
+.ind-param {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 2px;
+}
+.ind-param-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ind-param-row {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  align-items: center;
+  gap: 10px;
+}
+.ind-param-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ind-param-row > span .faint {
+  font-size: 10.5px;
+}
+.ind-param-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.ind-param-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--seam);
+  padding-top: 8px;
+  font-size: 10.5px;
 }
 .help-btn {
   width: 18px;
