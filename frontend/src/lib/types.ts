@@ -31,7 +31,7 @@ export interface Signal {
   vol24h: number | null
   news: NewsItem[] | null
   mtf?: Record<string, 'pro' | 'contro' | 'misto'> | null
-  profile?: 'ema_vwap_3m' | 'trend_1h'
+  profile?: ProfileKey
   bar?: string
   stop?: number | null
   target?: number | null
@@ -49,7 +49,7 @@ export interface Tracked {
   exit_signal_px: number | null
   paper_pos: number
   status: string
-  profile?: 'ema_vwap_3m' | 'trend_1h'
+  profile?: ProfileKey
   stop?: number | null
   target?: number | null
   exit_reason?: string | null
@@ -157,13 +157,29 @@ export interface Settings {
   profiles?: {
     ema_vwap_3m?: { enabled: boolean }
     trend_1h?: TrendProfile
+    soldiers_15m?: SoldiersProfile
   }
+}
+
+export type ProfileKey = 'ema_vwap_3m' | 'trend_1h' | 'soldiers_15m'
+
+export interface SoldiersProfile {
+  enabled: boolean
+  sides: 'both' | 'long' | 'short'
+  body_atr: number
+  wick_max: number
+  context: 'none' | 'pullback'
+  r_target: number
+  rvol_min: number
 }
 
 export interface TrendProfile {
   enabled: boolean
   ema_len: number
   sides: 'both' | 'long' | 'short'
+  /** trail = stop mobile chandelier (predefinito), atr = stop e target fissi */
+  exit: 'trail' | 'atr'
+  trail_atr: number
   atr_stop: number
   atr_target: number
   trend_len: number

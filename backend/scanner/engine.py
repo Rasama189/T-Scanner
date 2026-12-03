@@ -12,7 +12,9 @@ import time
 
 from backend.config import config
 from backend.hub import hub
-from backend.scanner.profiles import H1, PROFILES, aggregate_hour, stop_target_hit, trend_signals
+from backend.scanner.profiles import (H1, LEVEL_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m, aggregate_hour,
+                                      soldiers_signals, stop_target_hit, trail_stop,
+                                      trend_params, trend_signals)
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
 from backend.news.service import news
@@ -45,6 +47,7 @@ class Scanner:
         self.h1: dict[str, list[list[float]]] = {}  # candele 1h chiuse per il profilo Trend 1h
         self.h1_pending: set[str] = set()  # storico 1h ancora in download
         self.active_h1_ts: int = (now_ms() // H1) * H1 - H1
+        self.active_15m_ts: int = (now_ms() // M15) * M15 - M15
         self._warm_sem = asyncio.Semaphore(8)
 
     # ---------- riscaldamento ----------
@@ -181,6 +184,12 @@ class Scanner:
                 unconfirmed += 1
         self.active_ts = closed_ts
         n3 = len(signals)
+        if (closed_ts + BAR) % M15 == 0:  # si è chiusa una candela da 15 minuti
+            try:
+                signals += await self._scan_15m(closed_ts + BAR - M15, insts)
+            except Exception:
+                log.exception("scansione 15m")
+        n15 = len(signals) - n3
         if (closed_ts + BAR) % H1 == 0:  # si è chiusa anche un'ora
             try:
                 signals += await self._scan_hour(closed_ts + BAR - H1, insts)
@@ -188,7 +197,8 @@ class Scanner:
                 log.exception("scansione 1h")
         elapsed = time.monotonic() - t0
         self.last_scan = {"ts": closed_ts, "evaluated": sum(1 for i in insts if self.ind[i].last_ts == closed_ts),
-                          "signals": len(signals), "signals_3m": n3, "signals_1h": len(signals) - n3,
+                          "signals": len(signals), "signals_3m": n3, "signals_15m": n15,
+                          "signals_1h": len(signals) - n3 - n15,
                           "unconfirmed": unconfirmed, "recovered": len(missing), "seconds": round(elapsed + 0.8, 2)}
         hub.push("scan", {"closed_ts": closed_ts, "signals": signals, "active": self.signals(active_only=True),
                           "stats": self.last_scan})
@@ -200,6 +210,37 @@ class Scanner:
                 keep(self._attach_mtf(s))
 
     # ---------- profilo Trend 1h ----------
+    async def _scan_15m(self, q_ts: int, insts: list[str]) -> list[dict]:
+        """Chiusura di una candela da 15 minuti: profilo 3 soldati / 3 corvi. Le candele 15m si ricavano dalle 3m che lo
+        scanner tiene già in memoria (fino a 1200, cioè 240 candele da 15 minuti): niente richieste in più a OKX."""
+        if not self.enabled("soldiers_15m"):
+            return []
+        params = dict(config["profiles"].get("soldiers_15m", {}))
+        sts = [(i, self.ind[i]) for i in insts if self.ind[i].last_ts == q_ts + M15 - BAR]
+
+        def evaluate():
+            out = []
+            for inst, st in sts:
+                cs = aggregate_15m(st.candles)
+                if len(cs) < 40 or cs[-1][0] != q_ts:
+                    continue
+                out += [(inst, s) for s in soldiers_signals(cs, params, only_last=True)]
+            return out
+        found = await asyncio.to_thread(evaluate)
+        out = []
+        for inst, s in found:
+            rec = {"ts": q_ts, "close_ts": q_ts + M15, "inst": inst, "side": s["side"], "confirmed": 1,
+                   "price": s["price"], "ema": None, "vwap": None, "vol24h": market.vol24h.get(inst),
+                   "news": None, "profile": "soldiers_15m", "bar": "15m", "stop": s["stop"], "target": s["target"],
+                   "mtf": None}
+            rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news,profile,bar,
+                                stop,target) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                             (q_ts, q_ts + M15, inst, s["side"], 1, s["price"], None, None, rec["vol24h"], None,
+                              "soldiers_15m", "15m", s["stop"], s["target"]))
+            out.append(rec)
+        self.active_15m_ts = q_ts
+        return out
+
     async def _scan_hour(self, hour_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura dell'ora: aggiorna le candele 1h di ogni strumento e, se il profilo è acceso, cerca i segnali."""
         missing = []
@@ -294,10 +335,11 @@ class Scanner:
                 continue
             c = st.candles[-1]
             hit = None
-            if t.get("profile") == "trend_1h" and t.get("stop") is not None and t.get("target") is not None:
-                # stop e target controllati su ogni candela 3m chiusa dopo quella dell'ingresso
+            if t.get("profile") in LEVEL_PROFILES and t.get("stop") is not None:
+                # stop (fisso o mobile) e target controllati su ogni candela 3m chiusa dopo quella dell'ingresso
                 if c[0] >= (t["entry_ts"] // BAR) * BAR + BAR:
-                    hit = stop_target_hit(t["side"], t["stop"], t["target"], c[1], c[2], c[3])
+                    hit = stop_target_hit(t["side"], t["stop"], t.get("target"), c[1], c[2], c[3],
+                                          "stop" if t.get("target") is not None else TRAIL_LABEL)
             elif st.exit_triggered(t["side"], t["candle_ts"]):
                 hit = (c[4], EMA_EXIT)
             if hit:
@@ -306,7 +348,36 @@ class Scanner:
                      (closed_ts, px, why, t["id"]))
                 t.update(exit_signal_ts=closed_ts, exit_signal_px=px, exit_reason=why)
                 hub.push("exit_signal", t)
+        if (closed_ts + BAR) % H1 == 0:  # chiusa l'ora: dopo i controlli si spostano gli stop mobili (valgono da ora)
+            self.update_trails(closed_ts + BAR - H1)
         hub.push("tracked", self.tracked())
+
+    def update_trails(self, hour_ts: int):
+        """Stop mobile del Trend 1h (posizioni seguite senza target): chandelier sulle candele 1h chiuse dopo
+        l'ingresso; se la posizione paper collegata è aperta il suo stop loss segue."""
+        mult = trend_params(config["profiles"].get("trend_1h", {}))["trail_atr"]
+        rows = db.q("""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL AND profile='trend_1h'
+                       AND stop IS NOT NULL AND target IS NULL""")
+        for t in rows:
+            h = self.h1.get(t["inst"])
+            if not h or h[-1][0] != hour_ts:
+                continue
+            new = trail_stop(h, t["side"], t["entry_px"], t["stop"], mult, (t["entry_ts"] // H1) * H1)
+            if new == t["stop"]:
+                continue
+            db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
+            if t["paper_pos"]:
+                try:
+                    from backend.paper.engine import paper  # import qui: paper importa lo scanner
+                    acc = paper.acc("live")
+                    pp = acc.positions.get(t["inst"])
+                    d = 1 if t["side"] == "long" else -1
+                    if pp and pp.side == t["side"] and pp.sl is not None and d * (new - pp.sl) > 0:
+                        acc.set_sltp(t["inst"], sl=new)
+                        paper._dirty = True
+                        paper.push("live")
+                except Exception as e:
+                    log.warning("stop mobile paper %s: %s", t["inst"], e)
 
     def tracked(self, include_closed: bool = False) -> list[dict]:
         sql = "SELECT * FROM tracked" + ("" if include_closed else " WHERE status='open'") + " ORDER BY entry_ts DESC"
@@ -317,8 +388,9 @@ class Scanner:
         now = now_ms()
         since = (now // BAR) * BAR - bars * BAR
         r = db.q("""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
-                    AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?) OR (profile='trend_1h' AND close_ts>=?))
-                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, now - H1))
+                    AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?) OR (profile='trend_1h' AND close_ts>=?)
+                         OR (profile='soldiers_15m' AND close_ts>=?))
+                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, now - H1, now - M15))
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
@@ -330,8 +402,8 @@ class Scanner:
             sig = db.q("SELECT ts, side, profile, stop, target FROM signals WHERE id=?", (signal_id,))
             if sig:
                 candle_ts = max(candle_ts, sig[0]["ts"])
-                if sig[0]["profile"] == "trend_1h" and sig[0]["side"] == side:
-                    profile, stop, target = "trend_1h", sig[0]["stop"], sig[0]["target"]
+                if sig[0]["profile"] in LEVEL_PROFILES and sig[0]["side"] == side:
+                    profile, stop, target = sig[0]["profile"], sig[0]["stop"], sig[0]["target"]
         tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos,profile,stop,target)
                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
                    (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0, profile, stop, target))
@@ -377,6 +449,9 @@ class Scanner:
             if "trend_1h" in on:
                 act.append("(profile='trend_1h' AND ts=?)")
                 args.append(self.active_h1_ts)
+            if "soldiers_15m" in on:
+                act.append("(profile='soldiers_15m' AND ts=?)")
+                args.append(self.active_15m_ts)
             where.append("(" + (" OR ".join(act) or "0") + ")")
         if before:
             where.append("ts<?")

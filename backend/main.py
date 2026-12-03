@@ -25,7 +25,7 @@ from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.scanner.engine import scanner
-from backend.scanner.profiles import clean_profiles, trend_signals
+from backend.scanner.profiles import LEVEL_PROFILES, clean_profiles, soldiers_signals, trend_signals
 
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
               "1W": "1Wutc"}
@@ -258,6 +258,9 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     marks = []
     if bar == "3m" and scanner.enabled("ema_vwap_3m"):
         marks = [m for m in evaluate_series(rows) if m["confirmed"]]
+    elif bar == "15m" and scanner.enabled("soldiers_15m"):
+        marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
+                 for m in soldiers_signals(rows, config["profiles"].get("soldiers_15m", {}))]
     elif bar == "1H" and scanner.enabled("trend_1h"):
         marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
                  for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
@@ -342,12 +345,13 @@ async def cmd_enter(inst: str, side: str, entry_px: float, entry_ts: int | None 
     if paper_usd:
         tk = market.tickers.get(inst) or {"last": entry_px}
         qty = float(paper_usd) / tk["last"]
-        # segnale con stop e target (Trend 1h): li porta anche sulla posizione paper
-        sl = t.get("stop") if t.get("profile") == "trend_1h" else None
-        tp = t.get("target") if t.get("profile") == "trend_1h" else None
-        if sl is not None and tp is not None:
+        # segnale con stop e target (Trend 1h): li porta anche sulla posizione paper; con lo stop mobile non c'è
+        # target e lo stop loss paper segue lo stop a ogni chiusura dell'ora (scanner.update_trails)
+        sl = t.get("stop") if t.get("profile") in LEVEL_PROFILES else None
+        tp = t.get("target") if t.get("profile") in LEVEL_PROFILES else None
+        if sl is not None:
             d = 1 if side == "long" else -1
-            if not (d * (tk["last"] - sl) > 0 and d * (tp - tk["last"]) > 0):
+            if not (d * (tk["last"] - sl) > 0 and (tp is None or d * (tp - tk["last"]) > 0)):
                 sl = tp = None  # il prezzo è già oltre uno dei livelli: niente ordini automatici, resta l'avviso
         try:
             paper.place("live", inst, "buy" if side == "long" else "sell", "market", qty, sl=sl, tp=tp,

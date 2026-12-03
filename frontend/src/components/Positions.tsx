@@ -6,7 +6,7 @@ import { tickerFor } from '../lib/chartData'
 import { duration, num, pct, px, qty, shortInst, signed } from '../lib/format'
 import type { Position, Tracked } from '../lib/types'
 import { Dir, Popover, Tick, useNow } from './ui'
-import { exitText } from '../lib/profiles'
+import { LEVEL_PROFILES, exitText, levelsText, profileName, profileShort } from '../lib/profiles'
 
 export function Positions({ account }: { account: 'live' | 'replay' }) {
   const tracked = useStore((s) => s.tracked)
@@ -62,7 +62,7 @@ function TrackedRow({ t }: { t: Tracked }) {
           <span className="strong">{shortInst(t.inst)}</span>
           <Dir side={t.side} />
           {t.paper_pos ? <span className="tag" title="Aperta anche in paper trading">paper</span> : null}
-          {t.profile === 'trend_1h' ? <span className="tag" title={`Trend 1h · stop ${px(t.stop)} · target ${px(t.target)}`}>1h</span> : null}
+          {t.profile && LEVEL_PROFILES.includes(t.profile) ? <span className="tag" title={`${profileName(t.profile)} · ${levelsText(t)}`}>{profileShort(t.profile)}</span> : null}
           <span className="grow" />
           <span className={`num strong ${pnl == null ? '' : pnl >= 0 ? 'up' : 'down'}`}>{pct(pnl)}</span>
         </div>

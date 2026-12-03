@@ -3,8 +3,8 @@ import { Newspaper, Search, SlidersHorizontal, Star } from 'lucide-react'
 import { select, setState, useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
-import type { Signal, TrendProfile } from '../lib/types'
-import { PROFILES, type ProfileId } from '../lib/profiles'
+import type { Signal, SoldiersProfile, TrendProfile } from '../lib/types'
+import { LEVEL_PROFILES, PROFILES, profileShort, type ProfileId } from '../lib/profiles'
 import { Dir, FavStar, Seg, Tick, useNow } from './ui'
 import { FavoritesList } from './Favorites'
 import { InPosition } from './InPosition'
@@ -127,7 +127,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
   const [enter, setEnter] = useState<DOMRect | null>(null)
   const now = useNow(15000)
   const dist = s.vwap ? (s.ema - s.vwap) / s.vwap : null
-  const trend = s.profile === 'trend_1h'
+  const trend = !!s.profile && LEVEL_PROFILES.includes(s.profile)
   const state = !s.confirmed ? 'pending' : active ? (seen ? 'active' : 'new') : 'past'
   const color = s.side === 'long' ? 'var(--long)' : 'var(--short)'
   const [base, quote] = shortInst(s.inst).split('-')
@@ -147,7 +147,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
           <span className="sig-name"><span className="strong">{base}</span><span className="faint">-{quote}</span></span>
           <Dir side={s.side} />
           {!s.confirmed && <span className="tag" title="Incrocio senza chiusura oltre l'EMA9: nessun segnale, solo registrato">non conf.</span>}
-          {trend ? <span className="mtf"><span className="mtf-chip prof" title="Profilo Trend 1h: segnale sulla candela da 1 ora">1h</span></span>
+          {trend ? <span className="mtf"><span className="mtf-chip prof" title={`Profilo ${PROFILES.find((p) => p.id === s.profile)?.name}`}>{profileShort(s.profile)}</span></span>
             : s.confirmed ? <Mtf mtf={s.mtf} side={s.side} closeTs={s.close_ts} /> : null}
           <span className="grow" />
           <span className="faint num" title={new Date(s.ts).toLocaleString('it-IT')}>
@@ -156,7 +156,11 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
         </div>
         <div className="sig-line sub">
           <span className="num">{px(s.price, tick)}</span>
-          {trend && s.stop != null && s.target != null ? (
+          {trend && s.stop != null && s.target == null ? (
+            <span className="num faint" title={`Stop mobile iniziale ${px(s.stop, tick)}: segue il prezzo a ogni chiusura dell’ora`}>
+              <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> mobile
+            </span>
+          ) : trend && s.stop != null && s.target != null ? (
             <span className="num faint" title={`Stop ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> / <span className="up">{pct((s.target - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span>
             </span>
@@ -226,6 +230,8 @@ function ProfilesPanel() {
   const profiles = useStore((s) => s.settings?.profiles)
   const tr = profiles?.trend_1h
   const setTr = (patch: Partial<TrendProfile>) => saveProfile('trend_1h', patch)
+  const so = profiles?.soldiers_15m
+  const setSo = (patch: Partial<SoldiersProfile>) => saveProfile('soldiers_15m', patch)
   return (
     <div className="scroll grow-1" style={{ padding: 12 }}>
       <span className="label">Profili segnale</span>
@@ -249,13 +255,36 @@ function ProfilesPanel() {
               <div className="prof-params">
                 <ParamNum label="EMA d'ingresso" value={tr.ema_len} onCommit={(v) => setTr({ ema_len: v })} />
                 <ParamNum label="Trend EMA" hint="0 = spento" value={tr.trend_len} onCommit={(v) => setTr({ trend_len: v })} />
-                <ParamNum label="Stop × ATR" value={tr.atr_stop} step={0.1} onCommit={(v) => setTr({ atr_stop: v })} />
-                <ParamNum label="Target × ATR" value={tr.atr_target} step={0.1} onCommit={(v) => setTr({ atr_target: v })} />
+                <Seg full size="sm" value={tr.exit ?? 'trail'} onChange={(v) => setTr({ exit: v })} options={[
+                  { v: 'trail', label: 'Stop mobile', title: 'Chandelier: lo stop segue il prezzo a N×ATR dall’estremo raggiunto, aggiornato a ogni chiusura dell’ora' },
+                  { v: 'atr', label: 'Stop/target', title: 'Stop e target fissi in multipli di ATR(14)' },
+                ]} />
+                {(tr.exit ?? 'trail') === 'trail' ? (
+                  <ParamNum label="Stop mobile × ATR" value={tr.trail_atr ?? 2} step={0.25} onCommit={(v) => setTr({ trail_atr: v })} />
+                ) : (
+                  <>
+                    <ParamNum label="Stop × ATR" value={tr.atr_stop} step={0.1} onCommit={(v) => setTr({ atr_stop: v })} />
+                    <ParamNum label="Target × ATR" value={tr.atr_target} step={0.1} onCommit={(v) => setTr({ atr_target: v })} />
+                  </>
+                )}
                 <Seg full size="sm" value={tr.sides} onChange={(v) => setTr({ sides: v })} options={[
                   { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo long' }, { v: 'short', label: 'Short', title: 'Solo short' },
                 ]} />
                 <label className="check"><input type="checkbox" checked={tr.vwap_slope} onChange={(e) => setTr({ vwap_slope: e.target.checked })} />VWAP inclinato a favore</label>
-                <p className="faint prof-desc">Valori del test su BTC: EMA 9, Trend 200, stop 1,5 e target 3, entrambe le direzioni, VWAP inclinato. Le modifiche valgono dalla prossima chiusura dell’ora.</p>
+                <p className="faint prof-desc">Valori consigliati dal test su 18 perpetual e 400 giorni: EMA 9, Trend 200, stop mobile 2×ATR, entrambe le direzioni, VWAP inclinato. Le modifiche valgono dalla prossima chiusura dell’ora; le posizioni già seguite tengono l’uscita con cui sono entrate.</p>
+              </div>
+            )}
+            {p.id === 'soldiers_15m' && so && (
+              <div className="prof-params">
+                <ParamNum label="Corpo minimo × ATR" value={so.body_atr} step={0.1} onCommit={(v) => setSo({ body_atr: v })} />
+                <ParamNum label="Ombra contraria max." hint="%" value={Math.round(so.wick_max * 100)} step={5} onCommit={(v) => setSo({ wick_max: Math.min(100, v) / 100 })} />
+                <ParamNum label="Volume relativo min." hint="0 = spento" value={so.rvol_min} step={0.1} onCommit={(v) => setSo({ rvol_min: v })} />
+                <ParamNum label="Target × rischio" value={so.r_target} step={0.5} onCommit={(v) => setSo({ r_target: v })} />
+                <Seg full size="sm" value={so.sides} onChange={(v) => setSo({ sides: v })} options={[
+                  { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo soldati (long)' }, { v: 'short', label: 'Short', title: 'Solo corvi (short)' },
+                ]} />
+                <label className="check"><input type="checkbox" checked={so.context === 'pullback'} onChange={(e) => setSo({ context: e.target.checked ? 'pullback' : 'none' })} />Solo dopo un movimento contrario</label>
+                <p className="faint prof-desc">Valori della combinazione migliore del Backtest su un anno di BTC: corpo 0,6, ombra 50%, volume 1,5×, target 2R, entrambe le direzioni. Testata solo su BTC: sulle altre coppie è da verificare. Le modifiche valgono dalla prossima chiusura dei 15 minuti.</p>
               </div>
             )}
           </div>

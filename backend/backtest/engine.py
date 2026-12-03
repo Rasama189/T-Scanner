@@ -4,9 +4,10 @@ Stessa matematica dello scanner (backend/indicators/core.py): EMA alla TradingVi
 incrocio EMA/VWAP con conferma in chiusura. Esecuzione:
 - ingresso al prezzo di chiusura della candela del segnale (taker);
 - una posizione per strumento: i segnali arrivati con la posizione aperta vengono ignorati;
-- uscite: chiusura oltre l'EMA (regola attuale), chiusura oltre il VWAP, oppure stop/target in multipli di ATR
+- uscite: chiusura oltre l'EMA (regola attuale), chiusura oltre il VWAP, stop/target in multipli di ATR
   (se nella stessa candela vengono toccati entrambi conta lo stop: ipotesi prudente; un gap oltre lo stop si
-  esegue all'apertura);
+  esegue all'apertura), oppure stop mobile "chandelier" (trail): stop iniziale a trail_atr × ATR dall'ingresso,
+  poi a ogni chiusura trail_atr × ATR dall'estremo favorevole raggiunto, mai a sfavore (uscita del profilo Trend 1h);
 - commissione applicata su ingresso e uscita; niente slippage né funding;
 - leva (x1–x10, margine isolato): rendimenti in % del margine = movimento del prezzo × leva; se il prezzo tocca il
   prezzo di liquidazione (movimento contrario di 1/leva meno il margine di mantenimento) il margine è perso (−100%).
@@ -21,7 +22,7 @@ from dataclasses import asdict, dataclass, fields
 from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
 
 BAR_MS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1H": 3_600_000, "4H": 14_400_000}
-EXITS = ("ema", "vwap", "atr", "pattern")
+EXITS = ("ema", "vwap", "atr", "pattern", "trail")
 ENTRIES = ("ema_vwap", "soldiers")
 CONTEXTS = ("none", "pullback")
 SIDES = ("both", "long", "short")
@@ -38,6 +39,7 @@ class Params:
     exit: str = "ema"
     atr_stop: float = 1.5
     atr_target: float = 3.0
+    trail_atr: float = 2.0  # uscita "trail": distanza dello stop mobile in multipli di ATR(14)
     max_bars: int = 0  # uscita a tempo dopo N candele (0 = no)
     fee_pct: float = 0.05  # per lato, in percentuale
     # filtri (0 / False / None = spento)
@@ -82,6 +84,7 @@ class Params:
         p.max_bars = max(0, int(p.max_bars or 0))
         p.fee_pct = max(0.0, float(p.fee_pct))
         p.atr_stop, p.atr_target = max(0.1, float(p.atr_stop)), max(0.1, float(p.atr_target))
+        p.trail_atr = max(0.1, min(20.0, float(p.trail_atr)))
         p.rvol_min, p.atr_min_pct = max(0.0, float(p.rvol_min or 0)), max(0.0, float(p.atr_min_pct or 0))
         p.leverage = max(1.0, min(10.0, float(p.leverage or 1)))
         p.mmr_pct = max(0.0, min(5.0, float(p.mmr_pct)))
@@ -211,7 +214,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
     ema = ema_series(cl, p.ema_len)
     vw = vwap_series(candles)
     soldiers = p.entry == "soldiers"
-    atr = atr_series(candles) if (p.exit == "atr" or p.atr_min_pct > 0 or soldiers) else None
+    atr = atr_series(candles) if (p.exit in ("atr", "trail") or p.atr_min_pct > 0 or soldiers) else None
     rvol = rvol_series(candles) if p.rvol_min > 0 else None
     trend = ema_series(cl, p.trend_len) if p.trend_len > 1 else None
     mtf = []
@@ -269,12 +272,15 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             stop_first = st is not None and lq is not None and side * (st - lq) > 0  # lo stop è più vicino della liquidazione
             if lq is not None and not stop_first and side * ((l if side == 1 else h) - lq) <= 0:
                 close(i, o if side * (o - lq) <= 0 else lq, "liquidazione")
-            elif p.exit in ("atr", "pattern"):
+            elif p.exit in ("atr", "pattern", "trail"):
                 tg = pos["target"]
+                sl_name = "stop mobile" if p.exit == "trail" else "stop"
                 if side * (o - st) <= 0:
-                    close(i, o, "stop (gap)")
+                    close(i, o, f"{sl_name} (gap)")
                 elif side * ((l if side == 1 else h) - st) <= 0:
-                    close(i, st, "stop")
+                    close(i, st, sl_name)
+                elif tg is None:
+                    pass
                 elif side * (o - tg) >= 0:
                     close(i, o, "target (gap)")
                 elif side * ((h if side == 1 else l) - tg) >= 0:
@@ -282,6 +288,12 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             if pos:  # escursioni favorevole/sfavorevole massime, in % dall'ingresso
                 pos["mfe"] = max(pos["mfe"], side * ((h if side == 1 else l) / ep - 1) * 100)
                 pos["mae"] = min(pos["mae"], side * ((l if side == 1 else h) / ep - 1) * 100)
+                if p.exit == "trail":  # chandelier: si aggiorna a fine candela e vale dalla successiva
+                    pos["ext"] = max(pos["ext"], h) if side == 1 else min(pos["ext"], l)
+                    if not math.isnan(atr[i]):
+                        ns = pos["ext"] - side * p.trail_atr * atr[i]
+                        if side * (ns - pos["stop"]) > 0:
+                            pos["stop"] = ns
                 line = ema[i] if p.exit == "ema" else vw[i] if p.exit == "vwap" else None
                 if line is not None and not math.isnan(line) and side * (c - line) < 0:
                     close(i, c, EXIT_REASON[p.exit])
@@ -312,13 +324,15 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             continue
         funnel["taken"] += 1
         a = atr[i] if atr else math.nan
-        if p.exit == "atr" and math.isnan(a):
+        if p.exit in ("atr", "trail") and math.isnan(a):
             funnel["taken"] -= 1
             funnel["blocked"]["ATR non pronto"] = funnel["blocked"].get("ATR non pronto", 0) + 1
             continue
         stop = target = None
         if p.exit == "atr":
             stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
+        elif p.exit == "trail":
+            stop = c - side * p.trail_atr * a
         elif p.exit == "pattern":
             # stop oltre l'estremo delle ultime tre candele (il pattern), target a N volte il rischio
             ext = min(x[3] for x in candles[i - 2:i + 1]) if side == 1 else max(x[2] for x in candles[i - 2:i + 1])
@@ -328,7 +342,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
                 continue
             stop, target = ext, c + side * p.r_target * risk
         pos = {"side": side, "entry_px": c, "i": i, "entry_ts": int(ts) + bar_ms, "mfe": 0.0, "mae": 0.0,
-               "liq": c * (1 - side * liq_move) if liq_move > 0 else None, "stop": stop, "target": target}
+               "liq": c * (1 - side * liq_move) if liq_move > 0 else None, "stop": stop, "target": target, "ext": c}
     if pos:
         close(n - 1, candles[-1][4], "fine periodo")
     return {"inst": inst, "trades": trades, "funnel": funnel}

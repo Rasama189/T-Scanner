@@ -16,7 +16,7 @@ interface Form {
   ema_len: number
   confirm: boolean
   sides: 'both' | 'long' | 'short'
-  exit: 'ema' | 'vwap' | 'atr' | 'pattern'
+  exit: 'ema' | 'vwap' | 'atr' | 'pattern' | 'trail'
   entry: 'ema_vwap' | 'soldiers'
   body_atr: number
   wick_max: number
@@ -24,6 +24,7 @@ interface Form {
   r_target: number
   atr_stop: number
   atr_target: number
+  trail_atr: number
   max_bars: number
   fee_pct: number | null
   rvol_min: number
@@ -40,7 +41,7 @@ interface Form {
 
 const DEFAULT: Form = {
   universe: 'chart', top: 10, list: '', days: 30, bar: '3m', ema_len: 9, confirm: true, sides: 'both', exit: 'ema',
-  atr_stop: 1.5, atr_target: 3, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
+  atr_stop: 1.5, atr_target: 3, trail_atr: 2, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
   atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off', leverage: 1, margin_pct: 100,
   entry: 'ema_vwap', body_atr: 0.5, wick_max: 0.35, context: 'none', r_target: 2,
 }
@@ -93,7 +94,7 @@ export function Backtest() {
     }
     const params = {
       bar: f.bar, ema_len: f.ema_len, confirm: f.confirm, sides: f.sides, exit: f.exit, atr_stop: f.atr_stop,
-      atr_target: f.atr_target, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
+      atr_target: f.atr_target, trail_atr: f.trail_atr, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
       vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf, leverage: f.leverage, margin_pct: f.margin_pct,
       entry: f.entry, body_atr: f.body_atr, wick_max: f.wick_max, context: f.context, r_target: f.r_target,
       hour_from: f.hours ? f.hour_from : null, hour_to: f.hours ? f.hour_to : null,
@@ -176,10 +177,14 @@ export function Backtest() {
                 { v: 'ema', label: 'EMA', title: 'Regola attuale: una candela chiude oltre l’EMA' },
                 { v: 'vwap', label: 'VWAP', title: 'Una candela chiude oltre il VWAP' },
                 { v: 'atr', label: 'Stop/target', title: 'Stop e target in multipli di ATR(14)' },
+                { v: 'trail', label: 'Stop mobile', title: 'Chandelier (uscita del profilo Trend 1h): stop a N×ATR(14) dall’estremo raggiunto, aggiornato a ogni chiusura e mai all’indietro' },
                 { v: 'pattern', label: 'Pattern', title: 'Stop oltre l’estremo delle ultime tre candele, target in multipli del rischio' },
               ]} />
               {f.exit === 'pattern' && (
                 <Field label="Target × rischio" hint="Stop oltre le tre candele del segnale"><NumIn value={f.r_target} step={0.5} onChange={(v) => set('r_target', v)} /></Field>
+              )}
+              {f.exit === 'trail' && (
+                <Field label="Stop mobile × ATR" hint="Profilo Trend 1h: 2"><NumIn value={f.trail_atr} step={0.25} onChange={(v) => set('trail_atr', v)} /></Field>
               )}
               {f.exit === 'atr' && (
                 <div className="bt-two">

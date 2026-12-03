@@ -58,8 +58,10 @@ DEFAULTS: dict = {
     # profili segnale: ognuno si accende e si spegne dalla dashboard (vedi backend/scanner/profiles.py)
     "profiles": {
         "ema_vwap_3m": {"enabled": True},
-        "trend_1h": {"enabled": True, "ema_len": 9, "sides": "both", "atr_stop": 1.5, "atr_target": 3.0,
-                     "trend_len": 200, "vwap_slope": True},
+        "trend_1h": {"enabled": True, "ema_len": 9, "sides": "both", "exit": "trail", "trail_atr": 2.0,
+                     "atr_stop": 1.5, "atr_target": 3.0, "trend_len": 200, "vwap_slope": True},
+        "soldiers_15m": {"enabled": True, "sides": "both", "body_atr": 0.6, "wick_max": 0.5, "context": "none",
+                         "r_target": 2.0, "rvol_min": 1.5},
     },
     "filters": {},  # riservato per la v2
 }

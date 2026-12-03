@@ -31,7 +31,8 @@ export const HELP: Record<string, Help> = {
     use: [
       'È metà del segnale: lo scanner cerca l’incrocio dell’EMA9 con il VWAP.',
       'Conferma d’ingresso: per un long la candela deve chiudere sopra l’EMA9, per uno short sotto.',
-      'Regola d’uscita: per le posizioni “Entrato”, la prima candela successiva che chiude oltre l’EMA9 dal lato sbagliato fa scattare l’uscita.',
+      'Regola d’uscita del profilo 3m: per le posizioni “Entrato”, la prima candela successiva che chiude oltre l’EMA9 dal lato sbagliato fa scattare l’uscita.',
+      'Sul profilo Trend 1h l’uscita non è l’EMA9 (sull’1h esce troppo presto e nel test non rendeva): c’è uno stop mobile a 2×ATR(14) che a ogni chiusura dell’ora segue il massimo (long) o il minimo (short) raggiunto e non torna mai indietro.',
     ],
     limits: 'Su candele molto ampie l’EMA reagisce in ritardo. Il valore della candela in formazione cambia finché la candela non chiude: lo scanner usa solo candele chiuse.',
   },
