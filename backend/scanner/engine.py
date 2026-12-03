@@ -1,7 +1,8 @@
 """Scanner: riscaldamento, ciclo a ogni chiusura 3m, segnali dei profili attivi, posizioni seguite e uscite.
 
-Profili (backend/scanner/profiles.py): EMA9/VWAP sul 3m e Trend 1h. Le candele 1h si ricavano dalle venti 3m
-dell'ora (le stesse che lo scanner riceve già per tutti i perpetual); se ne manca qualcuna si scaricano da OKX."""
+Profili (backend/scanner/profiles.py): EMA9/VWAP sul 3m, Trend 1h, 15m, libreria e Triple RSI 1D. Le candele 1h si
+ricavano dalle venti 3m dell'ora, quelle giornaliere dalle 24 candele 1h del giorno (le stesse che lo scanner riceve già
+per tutti i perpetual); se ne manca qualcuna si scaricano da OKX."""
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +16,7 @@ from backend.hub import hub
 from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
                                       aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
                                       trail_stop, trend_params, trend_signals)
+from backend.scanner import triple_rsi as trsi
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
 from backend.news.service import news
@@ -26,6 +28,7 @@ log = logging.getLogger("scanner")
 BAR = 180_000
 WARMUP = 200
 H1_KEEP = 700  # candele 1h in memoria: l'EMA200 ha bisogno di storia per allinearsi a TradingView
+D1_KEEP = 400  # candele giornaliere per la Triple RSI (SMA150 + margine)
 EMA_EXIT = "chiusura oltre EMA9"
 
 
@@ -48,6 +51,8 @@ class Scanner:
         self.h1_pending: set[str] = set()  # storico 1h ancora in download
         self.active_h1_ts: int = (now_ms() // H1) * H1 - H1
         self.active_15m_ts: int = (now_ms() // M15) * M15 - M15
+        self.d1: dict[str, list[list[float]]] = {}  # candele giornaliere chiuse (Triple RSI)
+        self.active_d1_ts: int = (now_ms() // DAY_MS) * DAY_MS - DAY_MS
         self._warm_sem = asyncio.Semaphore(8)
 
     # ---------- riscaldamento ----------
@@ -90,11 +95,36 @@ class Scanner:
         t0 = time.monotonic()
         await asyncio.gather(*(one(i) for i in insts))
         log.info("storico 1h pronto: %d strumenti in %.0f s", len(insts), time.monotonic() - t0)
+        await self.warm_d1(insts)
+
+    def trsi_universe(self, pid: str) -> set[str]:
+        """Strumenti del profilo Triple RSI: perpetual della sua categoria (crypto o azioni)."""
+        cat = trsi.TRSI_PROFILES[pid]["category"]
+        return {i for i, d in market.instruments.items() if d.get("category", "1") == cat}
+
+    async def warm_d1(self, insts: list[str]):
+        """Storico giornaliero (1Dutc) per i profili Triple RSI, dopo l'1h e con poche richieste alla volta."""
+        cats = {p["category"] for p in trsi.TRSI_PROFILES.values()}
+        todo = [i for i in insts if market.instruments.get(i, {}).get("category", "1") in cats]
+        sem = asyncio.Semaphore(3)
+
+        async def one(inst):
+            async with sem:
+                try:
+                    cs = await rest.candles_range(inst, "1Dutc", D1_KEEP)
+                    self.d1[inst] = [row(c) for c in cs if c["confirm"]][-D1_KEEP:]
+                except Exception as e:
+                    log.warning("riscaldamento 1D %s: %s", inst, e)
+
+        t0 = time.monotonic()
+        await asyncio.gather(*(one(i) for i in todo))
+        log.info("storico 1D pronto: %d strumenti in %.0f s", len(todo), time.monotonic() - t0)
 
     def drop(self, insts: list[str]):
         for i in insts:
             self.ind.pop(i, None)
             self.h1.pop(i, None)
+            self.d1.pop(i, None)
 
     @staticmethod
     def enabled(pid: str) -> bool:
@@ -195,10 +225,16 @@ class Scanner:
                 signals += await self._scan_hour(closed_ts + BAR - H1, insts)
             except Exception:
                 log.exception("scansione 1h")
+        n1h = len(signals) - n3 - n15
+        if (closed_ts + BAR) % DAY_MS == 0:  # si è chiuso anche il giorno (UTC): dopo l'ora, che ne fornisce le candele
+            try:
+                signals += await self._scan_day(closed_ts + BAR - DAY_MS, insts)
+            except Exception:
+                log.exception("scansione 1D")
         elapsed = time.monotonic() - t0
         self.last_scan = {"ts": closed_ts, "evaluated": sum(1 for i in insts if self.ind[i].last_ts == closed_ts),
                           "signals": len(signals), "signals_3m": n3, "signals_15m": n15,
-                          "signals_1h": len(signals) - n3 - n15,
+                          "signals_1h": n1h, "signals_1d": len(signals) - n3 - n15 - n1h,
                           "unconfirmed": unconfirmed, "recovered": len(missing), "seconds": round(elapsed + 0.8, 2)}
         hub.push("scan", {"closed_ts": closed_ts, "signals": signals, "active": self.signals(active_only=True),
                           "stats": self.last_scan})
@@ -300,6 +336,98 @@ class Scanner:
         found = await asyncio.to_thread(evaluate)
         return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found]
 
+    async def _scan_day(self, day_ts: int, insts: list[str]) -> list[dict]:
+        """Chiusura del giorno UTC: candela giornaliera di ogni strumento dei profili Triple RSI (dalle 24 candele 1h,
+        da OKX se ne manca qualcuna), uscite sull'RSI e stop mobili delle posizioni seguite, poi i nuovi segnali."""
+        uni = {pid: self.trsi_universe(pid) for pid in trsi.TRSI_PROFILES}
+        want = [i for i in insts if any(i in u for u in uni.values()) and i in self.d1]
+        missing = []
+        for inst in want:
+            d = self.d1[inst]
+            if d and d[-1][0] >= day_ts:
+                continue
+            c = trsi.aggregate_day(self.h1.get(inst) or [], day_ts)
+            if c is None or (d and d[-1][0] != day_ts - DAY_MS):
+                missing.append(inst)
+            else:
+                d.append(c)
+                del d[:-D1_KEEP]
+        if missing:
+            sem = asyncio.Semaphore(8)
+
+            async def fetch(inst):
+                async with sem:
+                    try:
+                        d = self.d1.get(inst) or []
+                        gap = D1_KEEP if not d else min(D1_KEEP, int((day_ts - d[-1][0]) // DAY_MS) + 2)
+                        cs = await rest.candles_range(inst, "1Dutc", gap)
+                        merged = {int(r[0]): r for r in d}
+                        for c in cs:
+                            if c["confirm"] and c["ts"] <= day_ts:
+                                merged[c["ts"]] = row(c)
+                        self.d1[inst] = [merged[k] for k in sorted(merged)][-D1_KEEP:]
+                    except Exception as e:
+                        log.warning("candele 1D %s: %s", inst, e)
+            await asyncio.gather(*(fetch(i) for i in missing))
+        self.active_d1_ts = day_ts
+        self.check_day_exits(day_ts)
+        on = [pid for pid in trsi.TRSI_PROFILES if self.enabled(pid)]
+        if not on:
+            return []
+        jobs = [(pid, inst, trsi.daily_rows(pid, self.d1[inst])) for pid in on for inst in uni[pid]
+                if self.d1.get(inst) and self.d1[inst][-1][0] == day_ts]
+
+        def evaluate():
+            out = []
+            for pid, inst, rows in jobs:
+                if rows and rows[-1][0] == day_ts:  # azioni: il sabato e la domenica non generano segnali
+                    out += [(inst, pid, s) for s in trsi.signals(pid, rows, only_last=True)]
+            return out
+        found = await asyncio.to_thread(evaluate)
+        return [self._insert_level_signal(inst, pid, "1D", day_ts, DAY_MS, s) for inst, pid, s in found]
+
+    def check_day_exits(self, day_ts: int):
+        """Posizioni seguite dei profili Triple RSI: uscita se l'RSI chiude oltre la soglia, altrimenti stop mobile
+        aggiornato sulla nuova candela giornaliera (la posizione paper collegata segue)."""
+        rows = db.q(f"""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL
+                        AND profile IN ({",".join("?" * len(trsi.TRSI_PROFILES))})""", tuple(trsi.TRSI_PROFILES))
+        for t in rows:
+            pid, d = t["profile"], self.d1.get(t["inst"])
+            if not d or d[-1][0] != day_ts or d[-1][0] < (t["entry_ts"] // DAY_MS) * DAY_MS:
+                continue
+            days = trsi.daily_rows(pid, d)
+            if not days or days[-1][0] != day_ts:
+                continue  # azioni: la candela del weekend non conta
+            hit = trsi.rsi_exit(pid, days) if day_ts > t["candle_ts"] else None
+            if hit:
+                px, why = hit
+                db.x("UPDATE tracked SET exit_signal_ts=?, exit_signal_px=?, exit_reason=? WHERE id=?",
+                     (day_ts + DAY_MS - BAR, px, why, t["id"]))
+                t.update(exit_signal_ts=day_ts + DAY_MS - BAR, exit_signal_px=px, exit_reason=why)
+                hub.push("exit_signal", t)
+            elif t["stop"] is not None and t["target"] is not None and trsi.TRSI_PROFILES[pid]["trail_atr"]:
+                new = trsi.trail_stop(pid, days, t["entry_px"], t["stop"], (t["entry_ts"] // DAY_MS) * DAY_MS)
+                if new != t["stop"]:
+                    db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
+                    self._paper_follow_stop(t, new)
+        hub.push("tracked", self.tracked())
+
+    def _paper_follow_stop(self, t: dict, new: float):
+        """Sposta lo stop loss della posizione paper collegata (solo a favore)."""
+        if not t["paper_pos"]:
+            return
+        try:
+            from backend.paper.engine import paper  # import qui: paper importa lo scanner
+            acc = paper.acc("live")
+            pp = acc.positions.get(t["inst"])
+            d = 1 if t["side"] == "long" else -1
+            if pp and pp.side == t["side"] and pp.sl is not None and d * (new - pp.sl) > 0:
+                acc.set_sltp(t["inst"], sl=new)
+                paper._dirty = True
+                paper.push("live")
+        except Exception as e:
+            log.warning("stop mobile paper %s: %s", t["inst"], e)
+
     async def _attach_mtf(self, s: dict):
         """Allineamento del segnale con i timeframe superiori: chiusura ed EMA9 rispetto al VWAP su 15m e 1h."""
         from backend.indicators.core import ema_series, vwap_series
@@ -341,7 +469,10 @@ class Scanner:
                 # stop (fisso o mobile) e target controllati su ogni candela 3m chiusa dopo quella dell'ingresso
                 if c[0] >= (t["entry_ts"] // BAR) * BAR + BAR:
                     hit = stop_target_hit(t["side"], t["stop"], t.get("target"), c[1], c[2], c[3],
-                                          "stop" if t.get("target") is not None else TRAIL_LABEL)
+                                          TRAIL_LABEL if t.get("target") is None or (
+                                              t.get("profile") in trsi.TRSI_PROFILES) else "stop")
+            elif t.get("profile") in trsi.TRSI_PROFILES:
+                hit = None  # uscita sull'RSI giornaliero (check_day_exits)
             elif st.exit_triggered(t["side"], t["candle_ts"]):
                 hit = (c[4], EMA_EXIT)
             if hit:
@@ -368,18 +499,7 @@ class Scanner:
             if new == t["stop"]:
                 continue
             db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
-            if t["paper_pos"]:
-                try:
-                    from backend.paper.engine import paper  # import qui: paper importa lo scanner
-                    acc = paper.acc("live")
-                    pp = acc.positions.get(t["inst"])
-                    d = 1 if t["side"] == "long" else -1
-                    if pp and pp.side == t["side"] and pp.sl is not None and d * (new - pp.sl) > 0:
-                        acc.set_sltp(t["inst"], sl=new)
-                        paper._dirty = True
-                        paper.push("live")
-                except Exception as e:
-                    log.warning("stop mobile paper %s: %s", t["inst"], e)
+            self._paper_follow_stop(t, new)
 
     def tracked(self, include_closed: bool = False) -> list[dict]:
         sql = "SELECT * FROM tracked" + ("" if include_closed else " WHERE status='open'") + " ORDER BY entry_ts DESC"
@@ -391,11 +511,14 @@ class Scanner:
         since = (now // BAR) * BAR - bars * BAR
         p1 = [k for k, v in PROFILES.items() if v["bar"] == "1H"]
         p15 = [k for k, v in PROFILES.items() if v["bar"] == "15m"]
+        p1d = [k for k, v in PROFILES.items() if v["bar"] == "1D"]
         r = db.q(f"""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
                     AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?)
                          OR (profile IN ({",".join("?" * len(p1))}) AND close_ts>=?)
-                         OR (profile IN ({",".join("?" * len(p15))}) AND close_ts>=?))
-                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, *p1, now - H1, *p15, now - M15))
+                         OR (profile IN ({",".join("?" * len(p15))}) AND close_ts>=?)
+                         OR (profile IN ({",".join("?" * len(p1d))}) AND close_ts>=?))
+                    ORDER BY close_ts DESC LIMIT 1""",
+                 (inst, side, since, *p1, now - H1, *p15, now - M15, *p1d, now - DAY_MS))
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
@@ -455,7 +578,8 @@ class Scanner:
                 if pid == "ema_vwap_3m":
                     continue
                 act.append("(profile=? AND ts=?)")
-                args += [pid, self.active_h1_ts if PROFILES[pid]["bar"] == "1H" else self.active_15m_ts]
+                bar = PROFILES[pid]["bar"]
+                args += [pid, self.active_h1_ts if bar == "1H" else self.active_d1_ts if bar == "1D" else self.active_15m_ts]
             where.append("(" + (" OR ".join(act) or "0") + ")")
         if before:
             where.append("ts<?")

@@ -4,7 +4,7 @@ import { select, setState, useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
 import type { Signal, SoldiersProfile, TrendProfile } from '../lib/types'
-import { LEVEL_PROFILES, PROFILES, profileShort, type ProfileId } from '../lib/profiles'
+import { LEVEL_PROFILES, PROFILES, isTrsi, profileShort, type ProfileId } from '../lib/profiles'
 import { Dir, FavStar, Seg, Tick, useNow } from './ui'
 import { FavoritesList } from './Favorites'
 import { InPosition } from './InPosition'
@@ -156,7 +156,9 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
         </div>
         <div className="sig-line sub">
           <span className="num">{px(s.price, tick)}</span>
-          {trend && s.stop != null && s.target == null ? (
+          {trend && s.stop == null ? (
+            <span className="num faint" title="Nessuno stop: uscita quando l’RSI giornaliero torna sopra la soglia">uscita RSI</span>
+          ) : trend && s.stop != null && s.target == null ? (
             <span className="num faint" title={`Stop mobile iniziale ${px(s.stop, tick)}: segue il prezzo a ogni chiusura dell’ora`}>
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> mobile
             </span>
@@ -236,7 +238,7 @@ function ProfilesPanel() {
     <div className="scroll grow-1" style={{ padding: 12 }}>
       <span className="label">Profili segnale</span>
       <p className="muted" style={{ margin: '4px 0 10px', lineHeight: 1.5 }}>
-        Ogni profilo è un insieme di regole d’ingresso e d’uscita applicato a tutti i perpetual OKX. Spento, non genera segnali né notifiche.
+        Ogni profilo è un insieme di regole d’ingresso e d’uscita applicato ai perpetual OKX (i Triple RSI solo alle crypto o solo alle azioni). Spento, non genera segnali né notifiche.
       </p>
       {PROFILES.map((p) => {
         const on = profiles?.[p.id]?.enabled ?? true
@@ -256,9 +258,9 @@ function ProfilesPanel() {
                 <p className={`prof-desc ${p.stats.robust ? '' : 'prof-warn'}`}>
                   {p.stats.robust ? 'Backtest' : 'Non ha retto la verifica del Backtest'} · selezione: {p.stats.is} · verifica: {p.stats.oos}
                 </p>
-                <Seg full size="sm" value={profiles?.[p.id]?.sides ?? 'both'} onChange={(v) => saveProfile(p.id, { sides: v })} options={[
+                {!isTrsi(p.id) && <Seg full size="sm" value={profiles?.[p.id]?.sides ?? 'both'} onChange={(v) => saveProfile(p.id, { sides: v })} options={[
                   { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo long' }, { v: 'short', label: 'Short', title: 'Solo short' },
-                ]} />
+                ]} />}
               </div>
             )}
             {p.id === 'trend_1h' && tr && (

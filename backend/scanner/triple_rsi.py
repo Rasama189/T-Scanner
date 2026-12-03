@@ -1,0 +1,143 @@
+"""Profili Triple RSI sul giornaliero (candele 1D allineate a UTC): uno per i perpetual crypto, uno per quelli azionari.
+
+Regole (solo long, dalla Triple RSI di QuantifiedStrategies, ottimizzate nel backtest del 3/12/2026):
+- RSI(n) di Wilder sotto `below`, in calo da `n_down` candele di fila;
+- se `prior` < 100: RSI di `n_down` candele fa sotto `prior`;
+- filtro trend: chiusura sopra la SMA(trend_len) (0 = spento);
+- ingresso alla chiusura della candela giornaliera;
+- uscita (la prima che scatta): RSI sopra `exit_rsi` in chiusura; target a `target_atr` × ATR(14) dall'ingresso;
+  stop mobile a `trail_atr` × ATR(14) dalla chiusura più alta raggiunta, aggiornato a ogni chiusura del giorno e mai
+  all'indietro (0 = spenti). Stop e target si controllano durante il giorno come gli altri profili con livelli.
+
+Crypto (BTC 1D 2018-2026, selezione 2018-23 / verifica 2024-26): RSI(3) < 35, 3 cali, SMA150, uscita RSI > 70 /
+target 2 ATR / stop mobile 3 ATR -> 53 trade, win 81%, CAGR 21,5%, drawdown 16%, regge in verifica.
+Azioni (213 titoli presenti su OKX, storia 2010-2026, selezione 2010-19 / verifica 2020-26): RSI(5) < 20, 3 cali,
+RSI 3 candele fa < 60, nessun filtro trend, uscita RSI > 60 -> verifica PF 1,62 su 4036 trade, win 69%; sui dati OKX
+reali (feb-dic 2026) PF 2,0. Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
+quotano con volumi minimi e sfaserebbero l'RSI rispetto ai giorni di borsa.
+"""
+from __future__ import annotations
+
+import math
+
+from backend.backtest.engine import atr_series
+
+DAY = 86_400_000
+
+TRSI_PROFILES: dict[str, dict] = {
+    "trsi_crypto": {"name": "Triple RSI crypto 1D", "short": "RSI 1D", "category": "1", "weekdays": False,
+                    "rsi_len": 3, "below": 35.0, "n_down": 3, "prior": 100.0, "trend_len": 150,
+                    "exit_rsi": 70.0, "target_atr": 2.0, "trail_atr": 3.0},
+    "trsi_stock": {"name": "Triple RSI azioni 1D", "short": "RSI az. 1D", "category": "3", "weekdays": True,
+                   "rsi_len": 5, "below": 20.0, "n_down": 3, "prior": 60.0, "trend_len": 0,
+                   "exit_rsi": 60.0, "target_atr": 0.0, "trail_atr": 0.0},
+}
+RSI_EXIT = "RSI sopra"
+
+
+def rsi_series(close: list[float], n: int) -> list[float]:
+    """RSI di Wilder (come ta.rsi di TradingView): medie RMA dei rialzi e dei ribassi, prima media semplice."""
+    out = [math.nan] * len(close)
+    if len(close) <= n:
+        return out
+    up = [max(close[i] - close[i - 1], 0.0) for i in range(1, len(close))]
+    dn = [max(close[i - 1] - close[i], 0.0) for i in range(1, len(close))]
+    au, ad = sum(up[:n]) / n, sum(dn[:n]) / n
+    for i in range(n, len(close)):
+        if i > n:
+            au = (au * (n - 1) + up[i - 1]) / n
+            ad = (ad * (n - 1) + dn[i - 1]) / n
+        out[i] = 100.0 if ad == 0 else 100 - 100 / (1 + au / ad)
+    return out
+
+
+def sma_series(values: list[float], n: int) -> list[float]:
+    out = [math.nan] * len(values)
+    s = 0.0
+    for i, v in enumerate(values):
+        s += v
+        if i >= n:
+            s -= values[i - n]
+        if i >= n - 1:
+            out[i] = s / n
+    return out
+
+
+def weekday(ts: float) -> int:
+    return (int(ts) // DAY + 3) % 7  # 1/1/1970 era giovedì: 0 = lunedì ... 5 = sabato, 6 = domenica
+
+
+def daily_rows(pid: str, candles: list[list[float]]) -> list[list[float]]:
+    """Candele su cui lavora il profilo: per le azioni solo i giorni feriali."""
+    if TRSI_PROFILES[pid]["weekdays"]:
+        return [c for c in candles if weekday(c[0]) < 5]
+    return candles
+
+
+def signals(pid: str, candles: list[list[float]], only_last: bool = False) -> list[dict]:
+    """Segnali long su candele giornaliere chiuse [ts,o,h,l,c,vol] in ordine crescente (già filtrate con daily_rows).
+    Lo stop è quello mobile iniziale (None se spento), il target è fisso (None se spento)."""
+    p = TRSI_PROFILES[pid]
+    n, nd = p["rsi_len"], p["n_down"]
+    cl = [c[4] for c in candles]
+    if len(cl) < max(n, p["trend_len"]) + nd + 2:
+        return []
+    r = rsi_series(cl, n)
+    ma = sma_series(cl, p["trend_len"]) if p["trend_len"] else None
+    atr = atr_series(candles)
+    out = []
+    for i in range(len(cl) - 1 if only_last else nd + 1, len(cl)):
+        if i < nd or any(math.isnan(r[i - k]) for k in range(nd + 1)):
+            continue
+        if not r[i] < p["below"]:
+            continue
+        if not all(r[i - k] < r[i - k - 1] for k in range(nd)):
+            continue
+        if p["prior"] < 100 and not r[i - nd] < p["prior"]:
+            continue
+        if ma is not None and (math.isnan(ma[i]) or not cl[i] > ma[i]):
+            continue
+        a, c = atr[i], cl[i]
+        if math.isnan(a) and (p["trail_atr"] or p["target_atr"]):
+            continue  # l'ATR serve solo per stop e target
+        out.append({"ts": int(candles[i][0]), "side": "long", "price": c, "atr": a, "rsi": r[i],
+                    "stop": c - p["trail_atr"] * a if p["trail_atr"] else None,
+                    "target": c + p["target_atr"] * a if p["target_atr"] else None})
+    return out
+
+
+def rsi_exit(pid: str, candles: list[list[float]]) -> tuple[float, str] | None:
+    """Uscita sull'RSI alla chiusura dell'ultima candela: (prezzo, motivo) oppure None."""
+    p = TRSI_PROFILES[pid]
+    if not p["exit_rsi"]:
+        return None
+    r = rsi_series([c[4] for c in candles], p["rsi_len"])
+    if r and not math.isnan(r[-1]) and r[-1] > p["exit_rsi"]:
+        return candles[-1][4], f"{RSI_EXIT} {p['exit_rsi']:g} (RSI {r[-1]:.0f})"
+    return None
+
+
+def trail_stop(pid: str, candles: list[list[float]], entry_px: float, stop: float, entry_day: int) -> float:
+    """Stop mobile dopo le candele giornaliere chiuse successive a quella d'ingresso: chiusura più alta raggiunta
+    (dal prezzo d'ingresso) meno trail_atr × ATR(14) della candela; si sposta solo verso l'alto. Idempotente."""
+    p = TRSI_PROFILES[pid]
+    if not p["trail_atr"]:
+        return stop
+    atr = atr_series(candles)
+    ext = entry_px
+    for i, c in enumerate(candles):
+        if c[0] <= entry_day:
+            continue
+        ext = max(ext, c[4])
+        if not math.isnan(atr[i]):
+            stop = max(stop, ext - p["trail_atr"] * atr[i])
+    return stop
+
+
+def aggregate_day(h1: list[list[float]], day_ts: int) -> list[float] | None:
+    """Candela giornaliera UTC dalle 24 candele 1h del giorno; None se ne manca qualcuna."""
+    part = [c for c in h1 if day_ts <= c[0] < day_ts + DAY]
+    if len(part) != 24:
+        return None
+    return [float(day_ts), part[0][1], max(c[2] for c in part), min(c[3] for c in part), part[-1][4],
+            sum(c[5] for c in part)]

@@ -68,6 +68,9 @@ DEFAULTS: dict = {
         "ribbon_1h": {"enabled": False, "sides": "both"},
         "breakout_1h": {"enabled": False, "sides": "both"},
         "pullback_1h": {"enabled": False, "sides": "both"},
+        # Triple RSI giornaliero, solo long (backend/scanner/triple_rsi.py)
+        "trsi_crypto": {"enabled": True},
+        "trsi_stock": {"enabled": True},
     },
     "filters": {},  # riservato per la v2
 }

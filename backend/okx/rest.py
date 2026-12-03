@@ -83,6 +83,7 @@ class OkxRest:
                 "minSz": float(d["minSz"]),
                 "ctVal": float(d["ctVal"]),
                 "lever": float(d.get("lever") or 0),
+                "category": d.get("instCategory") or "1",  # 1 crypto, 3 azioni, 4 materie prime
             })
         out.sort(key=lambda x: x["instId"])
         return out

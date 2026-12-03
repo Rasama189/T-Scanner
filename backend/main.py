@@ -25,6 +25,7 @@ from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.scanner.engine import scanner
+from backend.scanner.triple_rsi import TRSI_PROFILES, daily_rows, signals as trsi_signals
 from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
 
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
@@ -264,6 +265,13 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     elif bar == "1H" and scanner.enabled("trend_1h"):
         marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
                  for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
+    # Triple RSI sul giornaliero, se lo strumento è della categoria del profilo (crypto o azioni)
+    if bar == "1D":
+        cat = market.instruments[inst].get("category", "1")
+        for pid, d in TRSI_PROFILES.items():
+            if d["category"] == cat and scanner.enabled(pid):
+                marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
+                          for m in trsi_signals(pid, daily_rows(pid, rows))]
     # profili della libreria sullo stesso timeframe del grafico
     for pid, d in LIB_PROFILES.items():
         if d["bar"] == bar and scanner.enabled(pid):

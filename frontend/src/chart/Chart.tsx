@@ -489,7 +489,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (show) {
         const tf = profileShort(src.profile) ?? '1h'
         const label = own ? `seguita ${tf}` : `segnale ${tf} ${src.side === 'long' ? 'L' : 'S'}`
-        staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `${trail ? 'SL mobile' : 'SL'} ${label}`))
+        staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `${trail || src.profile === 'trsi_crypto' ? 'SL mobile' : 'SL'} ${label}`))
         if (!trail) staticLines.current.push(mk(src.target!, 'rgba(92,201,138,0.8)', LineStyle.LargeDashed, `TP ${label}`))
       }
       // la scala dei prezzi si allarga per far stare in vista stop e target suggeriti

@@ -21,7 +21,8 @@ import math
 
 from backend.backtest import strategies as lib
 from backend.backtest.engine import BAR_MS, Params, atr_series, build_filter, rvol_series, soldiers_side
-from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
+from backend.indicators.core import DAY_MS, crossover, crossunder, ema_series, vwap_series
+from backend.scanner.triple_rsi import TRSI_PROFILES
 
 H1 = 3_600_000
 M15 = 900_000
@@ -69,8 +70,12 @@ for _pid, _d in LIB_PROFILES.items():
     PROFILES[_pid] = {"name": _d["name"], "short": _d["short"], "bar": _d["bar"], "bar_ms": BAR_MS[_d["bar"]],
                       "strategy": _d["strategy"]}
 
+# Triple RSI sul giornaliero (backend/scanner/triple_rsi.py): crypto e azioni
+for _pid, _d in TRSI_PROFILES.items():
+    PROFILES[_pid] = {"name": _d["name"], "short": _d["short"], "bar": "1D", "bar_ms": DAY_MS}
+
 # profili con stop (e target) da controllare a ogni candela 3m dopo l'ingresso
-LEVEL_PROFILES = ("trend_1h", "soldiers_15m") + tuple(LIB_PROFILES)
+LEVEL_PROFILES = ("trend_1h", "soldiers_15m") + tuple(LIB_PROFILES) + tuple(TRSI_PROFILES)
 
 SOLDIERS_DEFAULTS = {"sides": "both", "body_atr": 0.6, "wick_max": 0.5, "context": "none", "r_target": 2.0,
                      "rvol_min": 1.5}

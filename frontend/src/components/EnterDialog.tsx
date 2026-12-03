@@ -38,7 +38,7 @@ export function EnterDialog({ anchor, signal, onClose }: { anchor: DOMRect; sign
         inst: signal.inst, side: signal.side, entry_px: p, entry_ts: new Date(time).getTime(),
         signal_id: signal.id, paper_usd: paper ? u : null,
       })
-      toast({ kind: 'info', title: `Seguo ${shortInst(signal.inst)}`, body: exitRule(signal) + (paper && signal.profile && LEVEL_PROFILES.includes(signal.profile) ? (signal.target == null ? ' Lo stop loss della posizione paper segue lo stop mobile.' : ' Stop e target anche sulla posizione paper.') : '') }, 5000)
+      toast({ kind: 'info', title: `Seguo ${shortInst(signal.inst)}`, body: exitRule(signal) + (paper && signal.profile && LEVEL_PROFILES.includes(signal.profile) ? (signal.stop == null ? '' : signal.target == null || signal.profile === 'trsi_crypto' ? ' Lo stop loss della posizione paper segue lo stop mobile.' : ' Stop e target anche sulla posizione paper.') : '') }, 5000)
       onClose()
     } catch (e: any) {
       setErr(e.message)
