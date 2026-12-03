@@ -1686,3 +1686,85 @@
   font-size: 11.5px;
   line-height: 1.45;
 }
+
+/* profili segnale: interruttori rapidi sopra l'elenco e schede con i parametri */
+.prof-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--seam);
+  flex: none;
+  flex-wrap: wrap;
+}
+.prof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  border: 1px solid var(--seam-2);
+  background: transparent;
+  color: var(--bone-3);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.prof-pill:hover {
+  color: var(--bone);
+  border-color: var(--bone-3);
+}
+.prof-pill.on {
+  color: var(--bone);
+  background: var(--soot-2);
+}
+.prof-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--seam-2);
+}
+.prof-pill.on .prof-dot {
+  background: var(--sodium);
+  box-shadow: 0 0 0 2px rgba(240, 180, 60, 0.18);
+}
+.mtf-chip.prof {
+  color: var(--sodium);
+  border-color: rgba(240, 180, 60, 0.45);
+}
+.prof-card {
+  border: 1px solid var(--seam);
+  border-radius: var(--r-2);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.prof-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.prof-desc {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.prof-params {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+}
+.prof-num {
+  display: grid;
+  grid-template-columns: 1fr 74px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.prof-num .input {
+  height: 26px;
+  text-align: right;
+}

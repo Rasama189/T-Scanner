@@ -4,6 +4,7 @@ import { getState, setState, toast } from './store'
 import { notify } from './alerts'
 import { px, shortInst, signed } from './format'
 import type { Signal, Tracked } from './types'
+import { exitText } from './profiles'
 
 export async function loadState() {
   const s = await link.call('state')
@@ -46,13 +47,14 @@ export function startSync() {
       toast({ kind: 'info', title: 'OKX di nuovo collegato' }, 3000)
     }
   })
-  link.on('scan', ({ signals }: { signals: Signal[] }) => {
+  link.on('active', (active: Signal[]) => setState({ active }))
+  link.on('scan', ({ signals, active }: { signals: Signal[]; active?: Signal[] }) => {
     setState((s) => ({
-      active: signals,
+      active: active ?? signals,
       history: [...signals, ...s.history.filter((h) => !signals.some((n) => n.id === h.id))].slice(0, 500),
     }))
     if (signals.length) {
-      const names = signals.slice(0, 4).map((x) => `${shortInst(x.inst)} ${x.side === 'long' ? '▲' : '▼'}`).join(' · ')
+      const names = signals.slice(0, 4).map((x) => `${shortInst(x.inst)} ${x.side === 'long' ? '▲' : '▼'}${x.profile === 'trend_1h' ? ' 1h' : ''}`).join(' · ')
       notify('new_signal', `${signals.length} nuov${signals.length === 1 ? 'o segnale' : 'i segnali'}`, names)
       toast({ kind: 'signal', title: signals.length === 1 ? 'Nuovo segnale' : `${signals.length} nuovi segnali`, body: names, inst: signals[0].inst })
     }
@@ -67,8 +69,8 @@ export function startSync() {
   })
   link.on('tracked', (tracked: Tracked[]) => setState({ tracked }))
   link.on('exit_signal', (t: Tracked) => {
-    notify('exit_signal', `Segnale di uscita · ${shortInst(t.inst)}`, `Chiusura oltre l'EMA9 a ${px(t.exit_signal_px)}`)
-    toast({ kind: 'exit', title: `Uscita: ${shortInst(t.inst)}`, body: `Candela chiusa oltre l'EMA9 a ${px(t.exit_signal_px)}`, inst: t.inst }, 15000)
+    notify('exit_signal', `Segnale di uscita · ${shortInst(t.inst)}`, exitText(t))
+    toast({ kind: 'exit', title: `Uscita: ${shortInst(t.inst)}`, body: exitText(t), inst: t.inst }, 15000)
   })
   link.on('prices', (p) => setState((s) => ({ prices: { ...s.prices, ...p } })))
   link.on('paper', (acc) => setState((s) => ({ paper: { ...s.paper, [acc.name]: acc } })))

@@ -68,7 +68,8 @@ export function ChartPanel() {
         {replay.active ? <span className="tag replay">Replay · conto separato</span> : <Quote inst={selected} />}
         <span className="grow" />
         <Seg value={bar} onChange={(v) => setBar(v)} options={[
-          { v: '3m', label: '3m' }, { v: '15m', label: '15m' }, { v: '1H', label: '1h' }, { v: '4H', label: '4h' },
+          { v: '3m', label: '3m' }, { v: '5m', label: '5m' }, { v: '15m', label: '15m' }, { v: '30m', label: '30m' },
+          { v: '1H', label: '1h' }, { v: '4H', label: '4h' }, { v: '1D', label: '1D', title: 'Giornaliero (UTC)' }, { v: '1W', label: '1W', title: 'Settimanale (da lunedì, UTC)' },
         ]} />
         <button className={`btn ghost sm ${menu ? 'on' : ''}`} onClick={(e) => setMenu(e.currentTarget.getBoundingClientRect())} title="Indicatori e livelli di order flow">
           <Layers size={13} /> <span className="tb-label">Indicatori</span>

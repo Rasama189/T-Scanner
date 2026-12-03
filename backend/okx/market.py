@@ -33,6 +33,7 @@ class Market:
         self.listeners_liq: list[Callable[[str, list], None]] = []
         self.listeners_state: list[Callable[[bool], None]] = []
         self.focus: str | None = None
+        self.chart_sub: tuple[str, str, str] | None = None  # (strumento, canale OKX, timeframe del grafico) in diretta
         self.ticker_needs: dict[str, set[str]] = {}  # inst -> motivi (focus, paper, tracked)
         self.books: dict[str, dict] = {}  # inst -> {"bids": {px: sz}, "asks": {px: sz}, "ts"}
         self.trade_watch: set[str] = set()  # coppie di cui registrare sempre i trade (preferiti, posizioni)
@@ -96,9 +97,28 @@ class Market:
         for sock in self.business:
             await sock.unsubscribe(args)
 
+    async def set_chart_bar(self, inst: str, bar: str, okx_bar: str):
+        """Candele in diretta del timeframe aperto nel grafico (oltre al 3m che arriva già per tutti gli strumenti)."""
+        want = None if bar == "3m" else (inst, f"candle{okx_bar}", bar)
+        if want == self.chart_sub or not self.business:
+            self.chart_sub = want if self.business else self.chart_sub
+            return
+        if self.chart_sub:
+            await self.business[0].unsubscribe([{"channel": self.chart_sub[1], "instId": self.chart_sub[0]}])
+        self.chart_sub = want
+        if want:
+            await self.business[0].subscribe([{"channel": want[1], "instId": inst}])
+
     def _on_business(self, msg: dict):
         arg = msg.get("arg", {})
         if arg.get("channel") != "candle3m":
+            cs = self.chart_sub
+            if cs and arg.get("channel") == cs[1] and arg.get("instId") == cs[0] and msg.get("data"):
+                from backend.hub import hub
+                r = max(msg["data"], key=lambda x: int(x[0]))
+                hub.push("candle", {"inst": cs[0], "bar": cs[2], "candle": {
+                    "ts": int(r[0]), "o": float(r[1]), "h": float(r[2]), "l": float(r[3]), "c": float(r[4]),
+                    "vol": float(r[5]), "volCcy": float(r[6]), "confirm": r[8] == "1"}})
             return
         inst = arg.get("instId")
         book = self.live.setdefault(inst, {})
@@ -112,7 +132,7 @@ class Market:
         if inst == self.focus:
             from backend.hub import hub
             last = book[max(book)]
-            hub.push("candle", {"inst": inst, "candle": last})
+            hub.push("candle", {"inst": inst, "bar": "3m", "candle": last})
 
     # ---------- canali pubblici ----------
     def start_public(self):

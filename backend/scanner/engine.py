@@ -1,4 +1,7 @@
-"""Scanner EMA9/VWAP: riscaldamento, ciclo a ogni chiusura 3m, segnali, posizioni seguite e uscite."""
+"""Scanner: riscaldamento, ciclo a ogni chiusura 3m, segnali dei profili attivi, posizioni seguite e uscite.
+
+Profili (backend/scanner/profiles.py): EMA9/VWAP sul 3m e Trend 1h. Le candele 1h si ricavano dalle venti 3m
+dell'ora (le stesse che lo scanner riceve già per tutti i perpetual); se ne manca qualcuna si scaricano da OKX."""
 from __future__ import annotations
 
 import asyncio
@@ -7,7 +10,9 @@ import logging
 import math
 import time
 
+from backend.config import config
 from backend.hub import hub
+from backend.scanner.profiles import H1, PROFILES, aggregate_hour, stop_target_hit, trend_signals
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
 from backend.news.service import news
@@ -18,6 +23,8 @@ from backend.storage.db import db
 log = logging.getLogger("scanner")
 BAR = 180_000
 WARMUP = 200
+H1_KEEP = 700  # candele 1h in memoria: l'EMA200 ha bisogno di storia per allinearsi a TradingView
+EMA_EXIT = "chiusura oltre EMA9"
 
 
 def now_ms() -> int:
@@ -35,6 +42,9 @@ class Scanner:
         self.warm_done = 0
         self.last_scan: dict = {}
         self.active_ts: int | None = (now_ms() // BAR) * BAR - BAR  # candela dei segnali attivi
+        self.h1: dict[str, list[list[float]]] = {}  # candele 1h chiuse per il profilo Trend 1h
+        self.h1_pending: set[str] = set()  # storico 1h ancora in download
+        self.active_h1_ts: int = (now_ms() // H1) * H1 - H1
         self._warm_sem = asyncio.Semaphore(8)
 
     # ---------- riscaldamento ----------
@@ -57,10 +67,38 @@ class Scanner:
                         self._push_status()
 
         await asyncio.gather(*(one(i) for i in insts))
+        self.h1_pending |= set(insts)
+        keep(self.warm_h1(insts))
+
+    async def warm_h1(self, insts: list[str]):
+        """Storico 1h per il profilo Trend 1h, dopo il 3m e con poche richieste alla volta: il grafico resta reattivo."""
+        sem = asyncio.Semaphore(3)
+
+        async def one(inst):
+            async with sem:
+                try:
+                    cs = await rest.candles_range(inst, "1H", 600)
+                    self.h1[inst] = [row(c) for c in cs if c["confirm"]]
+                except Exception as e:
+                    log.warning("riscaldamento 1h %s: %s", inst, e)
+                finally:
+                    self.h1_pending.discard(inst)
+
+        t0 = time.monotonic()
+        await asyncio.gather(*(one(i) for i in insts))
+        log.info("storico 1h pronto: %d strumenti in %.0f s", len(insts), time.monotonic() - t0)
 
     def drop(self, insts: list[str]):
         for i in insts:
             self.ind.pop(i, None)
+            self.h1.pop(i, None)
+
+    @staticmethod
+    def enabled(pid: str) -> bool:
+        return bool(config["profiles"].get(pid, {}).get("enabled", True))
+
+    def enabled_profiles(self) -> list[str]:
+        return [p for p in PROFILES if self.enabled(p)]
 
     def _push_status(self):
         hub.push("status", self.status())
@@ -120,9 +158,10 @@ class Scanner:
             await asyncio.gather(*(fetch(i) for i in missing))
 
         signals, unconfirmed = [], 0
+        on3 = self.enabled("ema_vwap_3m")
         for inst in insts:
             st = self.ind[inst]
-            if st.last_ts != closed_ts:
+            if st.last_ts != closed_ts or not on3:
                 continue
             ev = st.evaluate_entry()
             if not ev:
@@ -130,7 +169,8 @@ class Scanner:
             c = st.candles[-1]
             rec = {"ts": closed_ts, "close_ts": closed_ts + BAR, "inst": inst, "side": ev["side"],
                    "confirmed": 1 if ev["confirmed"] else 0, "price": c[4], "ema": st.ema[-1], "vwap": st.vwap[-1],
-                   "vol24h": market.vol24h.get(inst), "news": None}
+                   "vol24h": market.vol24h.get(inst), "news": None, "profile": "ema_vwap_3m", "bar": "3m",
+                   "stop": None, "target": None, "mtf": None}
             rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news)
                                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                              (rec["ts"], rec["close_ts"], inst, rec["side"], rec["confirmed"], rec["price"],
@@ -140,16 +180,82 @@ class Scanner:
             else:
                 unconfirmed += 1
         self.active_ts = closed_ts
+        n3 = len(signals)
+        if (closed_ts + BAR) % H1 == 0:  # si è chiusa anche un'ora
+            try:
+                signals += await self._scan_hour(closed_ts + BAR - H1, insts)
+            except Exception:
+                log.exception("scansione 1h")
         elapsed = time.monotonic() - t0
         self.last_scan = {"ts": closed_ts, "evaluated": sum(1 for i in insts if self.ind[i].last_ts == closed_ts),
-                          "signals": len(signals), "unconfirmed": unconfirmed, "recovered": len(missing),
-                          "seconds": round(elapsed + 0.8, 2)}
-        hub.push("scan", {"closed_ts": closed_ts, "signals": signals, "stats": self.last_scan})
+                          "signals": len(signals), "signals_3m": n3, "signals_1h": len(signals) - n3,
+                          "unconfirmed": unconfirmed, "recovered": len(missing), "seconds": round(elapsed + 0.8, 2)}
+        hub.push("scan", {"closed_ts": closed_ts, "signals": signals, "active": self.signals(active_only=True),
+                          "stats": self.last_scan})
         self._push_status()
         await self.check_exits(closed_ts)
         for s in signals:
             keep(self._attach_news(s))
-            keep(self._attach_mtf(s))
+            if s["profile"] == "ema_vwap_3m":
+                keep(self._attach_mtf(s))
+
+    # ---------- profilo Trend 1h ----------
+    async def _scan_hour(self, hour_ts: int, insts: list[str]) -> list[dict]:
+        """Chiusura dell'ora: aggiorna le candele 1h di ogni strumento e, se il profilo è acceso, cerca i segnali."""
+        missing = []
+        for inst in insts:
+            if inst in self.h1_pending:
+                continue  # lo scarica già il riscaldamento
+            h = self.h1.get(inst)
+            if h is None:
+                missing.append(inst)
+                continue
+            if h and h[-1][0] >= hour_ts:
+                continue
+            c = aggregate_hour(self.ind[inst].candles, hour_ts)
+            if c is None or (h and h[-1][0] != hour_ts - H1):
+                missing.append(inst)  # buco: candele 1h da OKX
+            else:
+                h.append(c)
+                del h[:-H1_KEEP]
+        if missing:
+            sem = asyncio.Semaphore(8)
+
+            async def fetch(inst):
+                async with sem:
+                    try:
+                        h = self.h1.get(inst) or []
+                        gap = 600 if not h else min(600, int((hour_ts - h[-1][0]) // H1) + 2)
+                        cs = await rest.candles_range(inst, "1H", gap)
+                        merged = {int(r[0]): r for r in h}
+                        for c in cs:
+                            if c["confirm"] and c["ts"] <= hour_ts:
+                                merged[c["ts"]] = row(c)
+                        self.h1[inst] = [merged[k] for k in sorted(merged)][-H1_KEEP:]
+                    except Exception as e:
+                        log.warning("candele 1h %s: %s", inst, e)
+            await asyncio.gather(*(fetch(i) for i in missing))
+        if not self.enabled("trend_1h"):
+            return []
+        params = dict(config["profiles"].get("trend_1h", {}))
+        ready = [(i, self.h1[i]) for i in insts if self.h1.get(i) and self.h1[i][-1][0] == hour_ts]
+
+        def evaluate():
+            return [(inst, s) for inst, h in ready for s in trend_signals(h, params, only_last=True)]
+        found = await asyncio.to_thread(evaluate)
+        out = []
+        for inst, s in found:
+            rec = {"ts": hour_ts, "close_ts": hour_ts + H1, "inst": inst, "side": s["side"], "confirmed": 1,
+                   "price": s["price"], "ema": s["ema"], "vwap": s["vwap"], "vol24h": market.vol24h.get(inst),
+                   "news": None, "profile": "trend_1h", "bar": "1H", "stop": s["stop"], "target": s["target"],
+                   "mtf": None}
+            rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news,profile,bar,
+                                stop,target) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                             (hour_ts, hour_ts + H1, inst, s["side"], 1, s["price"], s["ema"], s["vwap"],
+                              rec["vol24h"], None, "trend_1h", "1H", s["stop"], s["target"]))
+            out.append(rec)
+        self.active_h1_ts = hour_ts
+        return out
 
     async def _attach_mtf(self, s: dict):
         """Allineamento del segnale con i timeframe superiori: chiusura ed EMA9 rispetto al VWAP su 15m e 1h."""
@@ -186,10 +292,19 @@ class Scanner:
             st = self.ind.get(t["inst"])
             if not st or st.last_ts != closed_ts:
                 continue
-            if st.exit_triggered(t["side"], t["candle_ts"]):
-                c = st.candles[-1]
-                db.x("UPDATE tracked SET exit_signal_ts=?, exit_signal_px=? WHERE id=?", (closed_ts, c[4], t["id"]))
-                t.update(exit_signal_ts=closed_ts, exit_signal_px=c[4])
+            c = st.candles[-1]
+            hit = None
+            if t.get("profile") == "trend_1h" and t.get("stop") is not None and t.get("target") is not None:
+                # stop e target controllati su ogni candela 3m chiusa dopo quella dell'ingresso
+                if c[0] >= (t["entry_ts"] // BAR) * BAR + BAR:
+                    hit = stop_target_hit(t["side"], t["stop"], t["target"], c[1], c[2], c[3])
+            elif st.exit_triggered(t["side"], t["candle_ts"]):
+                hit = (c[4], EMA_EXIT)
+            if hit:
+                px, why = hit
+                db.x("UPDATE tracked SET exit_signal_ts=?, exit_signal_px=?, exit_reason=? WHERE id=?",
+                     (closed_ts, px, why, t["id"]))
+                t.update(exit_signal_ts=closed_ts, exit_signal_px=px, exit_reason=why)
                 hub.push("exit_signal", t)
         hub.push("tracked", self.tracked())
 
@@ -199,22 +314,27 @@ class Scanner:
 
     def recent_signal(self, inst: str, side: str, bars: int = 3) -> int | None:
         """Segnale confermato sulla stessa coppia e direzione nelle ultime candele (per collegarlo a un trade)."""
-        since = (now_ms() // BAR) * BAR - bars * BAR
-        r = db.q("SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1 AND ts>=? ORDER BY ts DESC LIMIT 1",
-                 (inst, side, since))
+        now = now_ms()
+        since = (now // BAR) * BAR - bars * BAR
+        r = db.q("""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
+                    AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?) OR (profile='trend_1h' AND close_ts>=?))
+                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, now - H1))
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
                     paper_pos: bool = False) -> dict:
         st = self.ind.get(inst)
         candle_ts = (entry_ts // BAR) * BAR - BAR  # ultima candela chiusa al momento dell'ingresso
+        profile, stop, target = "ema_vwap_3m", None, None
         if signal_id:
-            sig = db.q("SELECT ts FROM signals WHERE id=?", (signal_id,))
+            sig = db.q("SELECT ts, side, profile, stop, target FROM signals WHERE id=?", (signal_id,))
             if sig:
                 candle_ts = max(candle_ts, sig[0]["ts"])
-        tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos)
-                      VALUES(?,?,?,?,?,?,?)""",
-                   (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0))
+                if sig[0]["profile"] == "trend_1h" and sig[0]["side"] == side:
+                    profile, stop, target = "trend_1h", sig[0]["stop"], sig[0]["target"]
+        tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos,profile,stop,target)
+                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                   (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0, profile, stop, target))
         await market.need_ticker(inst, "tracked", True)
         hub.push("tracked", self.tracked())
         return db.q("SELECT * FROM tracked WHERE id=?", (tid,))[0]
@@ -249,14 +369,23 @@ class Scanner:
         if not include_unconfirmed:
             where.append("confirmed=1")
         if active_only:
-            where.append("ts=?")
-            args.append(self.active_ts or -1)
+            on = self.enabled_profiles()
+            act = []
+            if "ema_vwap_3m" in on:
+                act.append("(COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts=?)")
+                args.append(self.active_ts or -1)
+            if "trend_1h" in on:
+                act.append("(profile='trend_1h' AND ts=?)")
+                args.append(self.active_h1_ts)
+            where.append("(" + (" OR ".join(act) or "0") + ")")
         if before:
             where.append("ts<?")
             args.append(before)
         sql = "SELECT * FROM signals" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY ts DESC, id DESC LIMIT ?"
         rows = db.q(sql, tuple(args) + (limit,))
         for r in rows:
+            r["profile"] = r.get("profile") or "ema_vwap_3m"
+            r["bar"] = r.get("bar") or "3m"
             r["news"] = json.loads(r["news"]) if r["news"] else None
             r["mtf"] = json.loads(r["mtf"]) if r.get("mtf") else None
         return rows

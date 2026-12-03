@@ -31,6 +31,10 @@ export interface Signal {
   vol24h: number | null
   news: NewsItem[] | null
   mtf?: Record<string, 'pro' | 'contro' | 'misto'> | null
+  profile?: 'ema_vwap_3m' | 'trend_1h'
+  bar?: string
+  stop?: number | null
+  target?: number | null
 }
 
 export interface Tracked {
@@ -45,6 +49,10 @@ export interface Tracked {
   exit_signal_px: number | null
   paper_pos: number
   status: string
+  profile?: 'ema_vwap_3m' | 'trend_1h'
+  stop?: number | null
+  target?: number | null
+  exit_reason?: string | null
 }
 
 export interface Ticker {
@@ -146,6 +154,20 @@ export interface Settings {
   notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; sound: boolean }
   orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
   chart?: CandleColors
+  profiles?: {
+    ema_vwap_3m?: { enabled: boolean }
+    trend_1h?: TrendProfile
+  }
+}
+
+export interface TrendProfile {
+  enabled: boolean
+  ema_len: number
+  sides: 'both' | 'long' | 'short'
+  atr_stop: number
+  atr_target: number
+  trend_len: number
+  vwap_slope: boolean
 }
 
 /** Colori delle candele scelti nelle Impostazioni (#rrggbb). */

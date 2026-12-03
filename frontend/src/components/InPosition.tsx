@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react'
 import { BellRing } from 'lucide-react'
 import { select, useStore } from '../lib/store'
 import { chart, tickerFor } from '../lib/chartData'
-import { duration, pct, shortInst, signed } from '../lib/format'
+import { duration, pct, px, shortInst, signed } from '../lib/format'
+import { exitText } from '../lib/profiles'
 import type { Tracked } from '../lib/types'
 import { Tick, useNow } from './ui'
 
@@ -41,7 +42,7 @@ function InPosRow({ t }: { t: Tracked }) {
   return (
     <div className={`inpos-row ${selected ? 'sel' : ''} ${exit ? 'exit' : ''}`} role="button" tabIndex={0}
       onClick={() => select(t.inst)} onKeyDown={(e) => e.key === 'Enter' && select(t.inst)}
-      title={exit ? 'Segnale di uscita: una candela ha chiuso oltre l’EMA9' : `Entrato ${duration(Date.now() - t.entry_ts)} fa`}>
+      title={exit ? `Segnale di uscita: ${exitText(t)}` : `Entrato ${duration(Date.now() - t.entry_ts)} fa${t.profile === 'trend_1h' ? ` · Trend 1h, stop ${px(t.stop)} target ${px(t.target)}` : ''}`}>
       <Tick state={exit ? 'new' : 'active'} color={exit ? 'var(--sodium)' : t.side === 'long' ? 'var(--long)' : 'var(--short)'} />
       <span className="inpos-name"><span className="strong">{base}</span><span className="faint">-{quote}</span></span>
       <span className={`tag ${t.side}`}>{t.side === 'long' ? 'L' : 'S'}</span>

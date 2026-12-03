@@ -3,8 +3,9 @@ import { Newspaper, Search, SlidersHorizontal, Star } from 'lucide-react'
 import { select, setState, useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
-import type { Signal } from '../lib/types'
-import { Dir, FavStar, Tick, useNow } from './ui'
+import type { Signal, TrendProfile } from '../lib/types'
+import { PROFILES, type ProfileId } from '../lib/profiles'
+import { Dir, FavStar, Seg, Tick, useNow } from './ui'
 import { FavoritesList } from './Favorites'
 import { InPosition } from './InPosition'
 import { EnterDialog } from './EnterDialog'
@@ -59,7 +60,7 @@ export function SignalsPanel() {
         </button>
         <button className={`tab ${tab === 'history' ? 'on' : ''}`} onClick={() => setTab('history')}>Storico</button>
         <span style={{ flex: 1 }} />
-        <button className={`tab ${tab === 'filters' ? 'on' : ''}`} onClick={() => setTab('filters')} title="Filtri">
+        <button className={`tab ${tab === 'filters' ? 'on' : ''}`} onClick={() => setTab('filters')} title="Profili segnale e filtri">
           <SlidersHorizontal size={13} />
         </button>
       </div>
@@ -71,8 +72,10 @@ export function SignalsPanel() {
         </div>
       )}
 
+      {(tab === 'active' || tab === 'history') && <ProfileBar />}
+
       {tab === 'filters' ? (
-        <FiltersStub />
+        <ProfilesPanel />
       ) : tab === 'favorites' ? (
         <FavoritesList q={q} />
       ) : (
@@ -89,7 +92,7 @@ export function SignalsPanel() {
                   <strong>Nessun segnale su questa candela.</strong>
                   {status && status.warm_done < status.warm_total
                     ? `Sto preparando gli indicatori: ${status.warm_done} di ${status.warm_total} strumenti.`
-                    : `Lo scanner controlla ${status?.ready ?? 0} perpetual a ogni chiusura dei 3 minuti. I segnali compaiono qui e restano attivi fino alla chiusura successiva.`}
+                    : `Lo scanner controlla ${status?.ready ?? 0} perpetual a ogni chiusura dei 3 minuti (profilo 3m) e di ogni ora (profilo 1h). Un segnale resta attivo fino alla chiusura successiva del suo timeframe.`}
                 </>
               ) : (
                 <>
@@ -124,6 +127,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
   const [enter, setEnter] = useState<DOMRect | null>(null)
   const now = useNow(15000)
   const dist = s.vwap ? (s.ema - s.vwap) / s.vwap : null
+  const trend = s.profile === 'trend_1h'
   const state = !s.confirmed ? 'pending' : active ? (seen ? 'active' : 'new') : 'past'
   const color = s.side === 'long' ? 'var(--long)' : 'var(--short)'
   const [base, quote] = shortInst(s.inst).split('-')
@@ -143,7 +147,8 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
           <span className="sig-name"><span className="strong">{base}</span><span className="faint">-{quote}</span></span>
           <Dir side={s.side} />
           {!s.confirmed && <span className="tag" title="Incrocio senza chiusura oltre l'EMA9: nessun segnale, solo registrato">non conf.</span>}
-          {s.confirmed ? <Mtf mtf={s.mtf} side={s.side} closeTs={s.close_ts} /> : null}
+          {trend ? <span className="mtf"><span className="mtf-chip prof" title="Profilo Trend 1h: segnale sulla candela da 1 ora">1h</span></span>
+            : s.confirmed ? <Mtf mtf={s.mtf} side={s.side} closeTs={s.close_ts} /> : null}
           <span className="grow" />
           <span className="faint num" title={new Date(s.ts).toLocaleString('it-IT')}>
             {active ? hhmm(s.close_ts) : now - s.close_ts > 20 * 3600_000 ? ddhhmm(s.close_ts) : hhmm(s.close_ts)}
@@ -151,7 +156,13 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
         </div>
         <div className="sig-line sub">
           <span className="num">{px(s.price, tick)}</span>
-          <span className="num faint" title="Distanza EMA9 / VWAP">{pct(dist, 2)}</span>
+          {trend && s.stop != null && s.target != null ? (
+            <span className="num faint" title={`Stop ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
+              <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> / <span className="up">{pct((s.target - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span>
+            </span>
+          ) : (
+            <span className="num faint" title="Distanza EMA9 / VWAP">{pct(dist, 2)}</span>
+          )}
           <span className="faint num" title="Volume 24 ore">{compact(s.vol24h)}</span>
           <span className="grow" />
           <span className={`sig-news ${s.news?.length ? '' : 'faint'}`} title={s.news == null ? 'Ricerca news in corso' : `${s.news.length} news nelle ultime 24 ore`}>
@@ -187,11 +198,97 @@ function Mtf({ mtf, side, closeTs }: { mtf?: Signal['mtf']; side: 'long' | 'shor
   )
 }
 
-function FiltersStub() {
+async function saveProfile(id: ProfileId, patch: Record<string, unknown>) {
+  await link.call('settings', { patch: { profiles: { [id]: patch } } })
+}
+
+/** Interruttori rapidi dei profili, sopra l'elenco dei segnali. */
+function ProfileBar() {
+  const profiles = useStore((s) => s.settings?.profiles)
+  return (
+    <div className="prof-bar" role="group" aria-label="Profili segnale">
+      {PROFILES.map((p) => {
+        const on = profiles?.[p.id]?.enabled ?? true
+        return (
+          <button key={p.id} className={`prof-pill ${on ? 'on' : ''}`} aria-pressed={on}
+            title={`${p.name}: ${on ? 'acceso, clic per spegnere' : 'spento, clic per accendere'}\n${p.desc}`}
+            onClick={() => saveProfile(p.id, { enabled: !on })}>
+            <span className="prof-dot" />{p.name}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Scheda Profili: accensione e parametri di ogni profilo segnale. */
+function ProfilesPanel() {
+  const profiles = useStore((s) => s.settings?.profiles)
+  const tr = profiles?.trend_1h
+  const setTr = (patch: Partial<TrendProfile>) => saveProfile('trend_1h', patch)
   return (
     <div className="scroll grow-1" style={{ padding: 12 }}>
+      <span className="label">Profili segnale</span>
+      <p className="muted" style={{ margin: '4px 0 10px', lineHeight: 1.5 }}>
+        Ogni profilo è un insieme di regole d’ingresso e d’uscita applicato a tutti i perpetual OKX. Spento, non genera segnali né notifiche.
+      </p>
+      {PROFILES.map((p) => {
+        const on = profiles?.[p.id]?.enabled ?? true
+        return (
+          <div key={p.id} className="prof-card">
+            <label className="prof-head">
+              <span className="strong">{p.name}</span>
+              <span className="grow" />
+              <span className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={on}>
+                <input type="checkbox" checked={on} onChange={(e) => saveProfile(p.id, { enabled: e.target.checked })} />
+                <span />
+              </span>
+            </label>
+            <p className="faint prof-desc">{p.desc}</p>
+            {p.id === 'trend_1h' && tr && (
+              <div className="prof-params">
+                <ParamNum label="EMA d'ingresso" value={tr.ema_len} onCommit={(v) => setTr({ ema_len: v })} />
+                <ParamNum label="Trend EMA" hint="0 = spento" value={tr.trend_len} onCommit={(v) => setTr({ trend_len: v })} />
+                <ParamNum label="Stop × ATR" value={tr.atr_stop} step={0.1} onCommit={(v) => setTr({ atr_stop: v })} />
+                <ParamNum label="Target × ATR" value={tr.atr_target} step={0.1} onCommit={(v) => setTr({ atr_target: v })} />
+                <Seg full size="sm" value={tr.sides} onChange={(v) => setTr({ sides: v })} options={[
+                  { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo long' }, { v: 'short', label: 'Short', title: 'Solo short' },
+                ]} />
+                <label className="check"><input type="checkbox" checked={tr.vwap_slope} onChange={(e) => setTr({ vwap_slope: e.target.checked })} />VWAP inclinato a favore</label>
+                <p className="faint prof-desc">Valori del test su BTC: EMA 9, Trend 200, stop 1,5 e target 3, entrambe le direzioni, VWAP inclinato. Le modifiche valgono dalla prossima chiusura dell’ora.</p>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <span className="label" style={{ display: 'block', marginTop: 14 }}>Filtri</span>
+      <FiltersStub />
+    </div>
+  )
+}
+
+function ParamNum({ label, hint, value, step, onCommit }: { label: string; hint?: string; value: number; step?: number; onCommit: (v: number) => void }) {
+  const [v, setV] = useState(String(value))
+  useEffect(() => setV(String(value)), [value])
+  const commit = () => {
+    const n = Number(v.replace(',', '.'))
+    if (isFinite(n) && n >= 0 && n !== value) onCommit(n)
+    else setV(String(value))
+  }
+  return (
+    <label className="prof-num">
+      <span>{label}{hint && <span className="faint"> · {hint}</span>}</span>
+      <input className="input num" inputMode="decimal" step={step} value={v} onChange={(e) => setV(e.target.value)}
+        onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} />
+    </label>
+  )
+}
+
+function FiltersStub() {
+  return (
+    <div>
       <p className="muted" style={{ marginTop: 2, lineHeight: 1.55 }}>
-        Nella v1 lo scanner non filtra nulla: ogni incrocio confermato diventa un segnale. I filtri sotto sono predisposti e arriveranno con una versione successiva.
+        Filtri comuni a tutti i profili: predisposti, arriveranno con una versione successiva.
       </p>
       <div className="filters-stub" aria-disabled="true">
         <div className="field">

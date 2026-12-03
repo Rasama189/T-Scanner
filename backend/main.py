@@ -25,6 +25,10 @@ from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.scanner.engine import scanner
+from backend.scanner.profiles import clean_profiles, trend_signals
+
+CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
+              "1W": "1Wutc"}
 from backend.storage.db import db
 from backend.storage.orderflow import recorder
 
@@ -240,19 +244,23 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         await asyncio.sleep(0.5)
     if inst not in market.instruments:
         raise ValueError(f"Strumento non disponibile: {inst}")
+    if bar not in CHART_BARS:
+        raise ValueError(f"Timeframe non supportato: {bar}")
+    okx_bar = CHART_BARS[bar]  # giornaliero e settimanale allineati a UTC come il resto
     if focus:
         await market.set_focus(inst)
-    if bar == "3m" and inst in scanner.ind:
-        st = scanner.ind[inst]
-        # dati identici a quelli dello scanner, con più storico se serve
-        cs = await rest.candles_range(inst, "3m", count)
-    else:
-        cs = await rest.candles_range(inst, bar, count)
+        await market.set_chart_bar(inst, bar, okx_bar)
+    cs = await rest.candles_range(inst, okx_bar, count)
     closed = [c for c in cs if c["confirm"]]
     rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
     ema = ema_series([r[4] for r in rows])
     vw = vwap_series(rows)
-    marks = [m for m in evaluate_series(rows) if m["confirmed"]] if bar == "3m" else []
+    marks = []
+    if bar == "3m" and scanner.enabled("ema_vwap_3m"):
+        marks = [m for m in evaluate_series(rows) if m["confirmed"]]
+    elif bar == "1H" and scanner.enabled("trend_1h"):
+        marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
+                 for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
     forming = [c for c in cs if not c["confirm"]]
     start = closed[0]["ts"] if closed else now_ms() - 86_400_000
     fp = await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1) if bar == "3m" else []
@@ -334,8 +342,16 @@ async def cmd_enter(inst: str, side: str, entry_px: float, entry_ts: int | None 
     if paper_usd:
         tk = market.tickers.get(inst) or {"last": entry_px}
         qty = float(paper_usd) / tk["last"]
+        # segnale con stop e target (Trend 1h): li porta anche sulla posizione paper
+        sl = t.get("stop") if t.get("profile") == "trend_1h" else None
+        tp = t.get("target") if t.get("profile") == "trend_1h" else None
+        if sl is not None and tp is not None:
+            d = 1 if side == "long" else -1
+            if not (d * (tk["last"] - sl) > 0 and d * (tp - tk["last"]) > 0):
+                sl = tp = None  # il prezzo è già oltre uno dei livelli: niente ordini automatici, resta l'avviso
         try:
-            paper.place("live", inst, "buy" if side == "long" else "sell", "market", qty, signal_id=signal_id)
+            paper.place("live", inst, "buy" if side == "long" else "sell", "market", qty, sl=sl, tp=tp,
+                        signal_id=signal_id)
         except PaperError as e:
             db.x("UPDATE tracked SET paper_pos=0 WHERE id=?", (t["id"],))
             hub.push("tracked", scanner.tracked())
@@ -478,7 +494,11 @@ async def cmd_settings(patch: dict):
             raise ValueError("Modalità margine non valida")
     if "chart" in patch:
         patch["chart"] = clean_chart(patch["chart"])
+    if "profiles" in patch:
+        patch["profiles"] = clean_profiles(patch["profiles"])
     config.update(patch)
+    if "profiles" in patch:  # profilo acceso o spento: l'elenco dei segnali attivi cambia subito
+        hub.push("active", scanner.signals(active_only=True))
     for a in paper.accounts.values():
         a.settings = config["paper"]
     news.cache.clear() if "cryptopanic_token" in patch else None

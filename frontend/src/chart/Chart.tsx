@@ -216,14 +216,15 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         lastLen = n
       }
       a.ema.applyOptions({ visible: ind.ema })
-      a.vwap.applyOptions({ visible: ind.vwap })
+      // VWAP di sessione giornaliera: su 1D e 1W coinciderebbe con la candela, quindi non si mostra
+      a.vwap.applyOptions({ visible: ind.vwap && d.barMs < 86_400_000 })
       a.volume.applyOptions({ visible: ind.volume })
       // footprint: candele ridotte a contorno per lasciare spazio alle celle
       // marcatori dei segnali
       a.markers.setMarkers(ind.markers ? d.markers
         .filter((m) => d.candles.length && m.ts >= d.candles[0].ts)
         .map((m) => ({
-          time: T(Math.floor(m.ts / d.barMs) * d.barMs),
+          time: T(barStart(m.ts, d.barMs)),
           position: m.kind === 'exit' ? (m.side === 'long' ? 'aboveBar' : 'belowBar') : m.side === 'long' ? 'belowBar' : 'aboveBar',
           color: m.kind === 'exit' ? '#f0b43c' : m.kind === 'entry' ? '#ede4d1' : m.side === 'long' ? '#5cc98a' : '#f05d46',
           shape: m.kind === 'exit' ? 'square' : m.kind === 'entry' ? 'circle' : m.side === 'long' ? 'arrowUp' : 'arrowDown',
@@ -928,4 +929,10 @@ function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: numb
       </div>
     </Popover>
   )
+}
+
+/** Apertura della candela che contiene `ts`. Le settimanali OKX (UTC) partono il lunedì, l'epoca Unix è un giovedì. */
+function barStart(ts: number, barMs: number) {
+  const off = barMs === 604_800_000 ? 4 * 86_400_000 : 0
+  return Math.floor((ts - off) / barMs) * barMs + off
 }

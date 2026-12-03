@@ -4,7 +4,10 @@ import { IcebergDetector, aggregateTrades, sessionOf, type BigTrade, type Levels
 import type { Candle, FootprintCandle, HeatCol, Instrument, Ticker, Trade } from './types'
 import { getState } from './store'
 
-export const BAR_MS: Record<string, number> = { '3m': 180_000, '15m': 900_000, '1H': 3_600_000, '4H': 14_400_000 }
+export const BAR_MS: Record<string, number> = {
+  '3m': 180_000, '5m': 300_000, '15m': 900_000, '30m': 1_800_000, '1H': 3_600_000, '4H': 14_400_000,
+  '1D': 86_400_000, '1W': 604_800_000,
+}
 const ALPHA = 2 / 10
 
 export interface Marker {
@@ -136,23 +139,23 @@ function closeLast() {
   acc.vv += c.vol
 }
 
+/** Candela in diretta dello stesso timeframe del grafico (OKX la manda già aggregata e allineata). */
 function upsertCandle(c: Candle) {
   const cs = data.candles
   const last = cs[cs.length - 1]
   if (!last) return
-  const ts = Math.floor(c.ts / data.barMs) * data.barMs
+  const ts = c.ts
   if (ts < last.ts) return
   if (ts > last.ts) {
     if (!last.confirm) closeLast()
-    const n: Candle = data.barMs === 180_000 ? { ...c } : { ...c, ts, confirm: false }
+    const n: Candle = { ...c }
     cs.push(n)
     const v = formingValues(n)
     data.ema.push(v.ema)
     data.vwap.push(v.vwap)
   } else {
     const i = cs.length - 1
-    if (data.barMs === 180_000) cs[i] = { ...c }
-    else cs[i] = { ...last, h: Math.max(last.h, c.h), l: Math.min(last.l, c.l), c: c.c }
+    cs[i] = { ...c }
     if (!cs[i].confirm) {
       const v = formingValues(cs[i])
       data.ema[i] = v.ema
@@ -174,7 +177,7 @@ export async function loadChart(inst: string, bar = '3m') {
   notify(true)
   try {
     const r: any = await Promise.race([
-      link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : 600 }),
+      link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : bar === '1W' ? 400 : 600 }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('il programma non ha risposto in tempo')), 20_000)),
     ])
     if (id !== reqSeq) return
@@ -235,8 +238,8 @@ export function loadReplayHistory(h: { inst: string; candles: Candle[]; ema: num
 }
 
 // ---------------------------------------------------------------- eventi live
-link.on('candle', ({ inst, candle }) => {
-  if (data.mode !== 'live' || inst !== data.inst || data.loading) return
+link.on('candle', ({ inst, bar, candle }) => {
+  if (data.mode !== 'live' || inst !== data.inst || data.loading || (bar ?? '3m') !== data.bar) return
   upsertCandle(candle)
   notify()
 })
@@ -293,7 +296,7 @@ link.on('of_trades', ({ inst, trades }: { inst: string; trades: Trade[] }) => {
 
 link.on('scan', ({ signals }) => {
   if (data.mode !== 'live') return
-  for (const s of signals) if (s.inst === data.inst) data.markers.push({ ts: s.ts, side: s.side, price: s.price, kind: 'signal' })
+  for (const s of signals) if (s.inst === data.inst && (s.bar ?? '3m') === data.bar) data.markers.push({ ts: s.ts, side: s.side, price: s.price, kind: 'signal' })
   notify()
 })
 

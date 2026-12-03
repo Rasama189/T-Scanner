@@ -6,6 +6,7 @@ import { tickerFor } from '../lib/chartData'
 import { duration, num, pct, px, qty, shortInst, signed } from '../lib/format'
 import type { Position, Tracked } from '../lib/types'
 import { Dir, Popover, Tick, useNow } from './ui'
+import { exitText } from '../lib/profiles'
 
 export function Positions({ account }: { account: 'live' | 'replay' }) {
   const tracked = useStore((s) => s.tracked)
@@ -18,7 +19,7 @@ export function Positions({ account }: { account: 'live' | 'replay' }) {
         <section className="pos-section">
           <div className="pos-title"><span className="label">Posizioni seguite</span><span className="count">{tracked.length}</span></div>
           {tracked.map((t) => <TrackedRow key={t.id} t={t} />)}
-          {!tracked.length && <div className="empty sm">Apri un trade paper (ticket, DOM o tasto destro sul grafico) o premi “Entrato” su un segnale: lo scanner segue la posizione e ti avvisa quando una candela chiude oltre l’EMA9.</div>}
+          {!tracked.length && <div className="empty sm">Apri un trade paper (ticket, DOM o tasto destro sul grafico) o premi “Entrato” su un segnale: lo scanner segue la posizione e ti avvisa all’uscita prevista dal profilo del segnale.</div>}
         </section>
       )}
       <section className="pos-section">
@@ -61,6 +62,7 @@ function TrackedRow({ t }: { t: Tracked }) {
           <span className="strong">{shortInst(t.inst)}</span>
           <Dir side={t.side} />
           {t.paper_pos ? <span className="tag" title="Aperta anche in paper trading">paper</span> : null}
+          {t.profile === 'trend_1h' ? <span className="tag" title={`Trend 1h · stop ${px(t.stop)} · target ${px(t.target)}`}>1h</span> : null}
           <span className="grow" />
           <span className={`num strong ${pnl == null ? '' : pnl >= 0 ? 'up' : 'down'}`}>{pct(pnl)}</span>
         </div>
@@ -72,7 +74,7 @@ function TrackedRow({ t }: { t: Tracked }) {
           <button className="btn sm" onClick={(e) => { e.stopPropagation(); setExit(e.currentTarget.getBoundingClientRect()) }}>Uscito</button>
         </div>
         {exitSig && (
-          <div className="exit-flag"><BellRing size={12} /> Segnale di uscita: chiusura a {px(t.exit_signal_px)} oltre l’EMA9</div>
+          <div className="exit-flag"><BellRing size={12} /> Segnale di uscita: {exitText(t).replace(/^./, (c) => c.toLowerCase())}</div>
         )}
       </div>
       {exit && <ExitDialog anchor={exit} t={t} last={last ?? t.entry_px} onClose={() => setExit(null)} />}

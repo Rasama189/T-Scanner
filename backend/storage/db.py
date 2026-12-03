@@ -77,6 +77,16 @@ class DB:
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(signals)")}
         if "mtf" not in cols:
             self.conn.execute("ALTER TABLE signals ADD COLUMN mtf TEXT")
+        # profili segnale: quale regola ha generato il segnale, su che timeframe, con quali stop e target
+        for col, ddl in (("profile", "TEXT DEFAULT 'ema_vwap_3m'"), ("bar", "TEXT DEFAULT '3m'"), ("stop", "REAL"),
+                         ("target", "REAL")):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {ddl}")
+        tcols = {r[1] for r in self.conn.execute("PRAGMA table_info(tracked)")}
+        for col, ddl in (("profile", "TEXT DEFAULT 'ema_vwap_3m'"), ("stop", "REAL"), ("target", "REAL"),
+                         ("exit_reason", "TEXT")):
+            if col not in tcols:
+                self.conn.execute(f"ALTER TABLE tracked ADD COLUMN {col} {ddl}")
         self.lock = threading.RLock()
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
