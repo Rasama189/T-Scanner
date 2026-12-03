@@ -1,4 +1,4 @@
-// Guida degli indicatori: cos'è, come si legge, come usarlo con la strategia EMA9/VWAP, limiti.
+// Guida degli indicatori: cos'è, come si legge, come usarlo con i profili segnale attivi, limiti.
 // I numeri citati (soglie, periodi) sono quelli usati davvero dal programma.
 
 export interface Help {
@@ -20,19 +20,19 @@ export const KIND_LABEL: Record<Help['kind'], string> = {
 
 export const HELP: Record<string, Help> = {
   ema: {
-    title: 'EMA 9',
+    title: 'EMA',
     kind: 'prezzo',
-    what: 'Media mobile esponenziale delle ultime 9 chiusure. Dà più peso alle candele recenti (ogni nuova chiusura pesa il 20%), quindi segue il prezzo da vicino. È calcolata come ta.ema di TradingView: stesso valore che vedi lì sugli stessi perpetual OKX.',
+    what: 'Media mobile esponenziale delle ultime N chiusure (9 di default, modificabile con “Modifica”). Dà più peso alle candele recenti (con 9 periodi ogni nuova chiusura pesa il 20%), quindi segue il prezzo da vicino. È calcolata come ta.ema di TradingView: stesso valore che vedi lì sugli stessi perpetual OKX.',
     read: [
       'La linea chiara sul grafico. Prezzo sopra l’EMA e EMA che sale: spinta rialzista di breve. Prezzo sotto e EMA che scende: spinta ribassista.',
       'Più il prezzo si allontana dall’EMA, più il movimento è “tirato”: spesso torna a toccarla.',
       'Un’EMA piatta e attraversata di continuo indica un mercato laterale: gli incroci lì valgono poco.',
     ],
     use: [
-      'È metà del segnale: lo scanner cerca l’incrocio dell’EMA9 con il VWAP.',
-      'Conferma d’ingresso: per un long la candela deve chiudere sopra l’EMA9, per uno short sotto.',
-      'Regola d’uscita del profilo 3m: per le posizioni “Entrato”, la prima candela successiva che chiude oltre l’EMA9 dal lato sbagliato fa scattare l’uscita.',
-      'Sul profilo Trend 1h l’uscita non è l’EMA9 (sull’1h esce troppo presto e nel test non rendeva): c’è uno stop mobile a 2×ATR(14) che a ogni chiusura dell’ora segue il massimo (long) o il minimo (short) raggiunto e non torna mai indietro.',
+      'Trend 1h: il segnale nasce quando l’EMA9 attraversa il VWAP sulle candele da un’ora, con la candela che chiude oltre l’EMA9, il prezzo dal lato giusto dell’EMA200 e il VWAP inclinato nella stessa direzione.',
+      'L’EMA lunga (200) fa da filtro di trend anche per il Ritorno al VWAP 1h: si comprano solo gli eccessi sotto il VWAP quando il prezzo è sopra l’EMA200, e si vendono quelli sopra quando è sotto.',
+      'L’EMA non decide le uscite: il Trend 1h esce con lo stop mobile o con stop e target in ATR (come scegli nella scheda Profili), gli altri profili con stop e target propri.',
+      'Con “Modifica” puoi cambiare i periodi della linea sul grafico (per esempio 21 o 50): i segnali dei profili restano calcolati con i loro periodi.',
     ],
     limits: 'Su candele molto ampie l’EMA reagisce in ritardo. Il valore della candela in formazione cambia finché la candela non chiude: lo scanner usa solo candele chiuse.',
   },
@@ -46,9 +46,10 @@ export const HELP: Record<string, Help> = {
       'Il prezzo che torna sul VWAP e rimbalza è un classico punto di ripartenza del trend.',
     ],
     use: [
-      'È l’altra metà del segnale: EMA9 che attraversa il VWAP dal basso verso l’alto = long, dall’alto verso il basso = short.',
-      'Nella scheda Preferiti vedi per ogni coppia se l’ultima chiusura è sopra o sotto il VWAP.',
-      'Un incrocio lontano dal VWAP della sessione precedente o subito dopo le 00:00 UTC è meno affidabile: il VWAP è ancora giovane.',
+      'Trend 1h: l’altra metà del segnale (incrocio EMA9/VWAP), più la pendenza del VWAP sulle ultime 10 candele come filtro.',
+      'ORB New York: il breakout del range d’apertura vale solo se chiude dal lato giusto del VWAP (sopra per i long, sotto per gli short).',
+      'Ritorno al VWAP 1h: il VWAP è il target. Il segnale scatta quando una candela si allontana oltre 2 ATR dal VWAP e chiude girando verso di lui.',
+      'Nelle prime ore dopo le 00:00 UTC il VWAP è ancora giovane: il Ritorno al VWAP non dà segnali nelle prime 2 ore della sessione.',
     ],
     limits: 'Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
   },
@@ -62,8 +63,8 @@ export const HELP: Record<string, Help> = {
       'Picco di volume dopo una lunga discesa o salita: spesso è esaurimento o assorbimento (vedi “Sforzo sul volume”).',
     ],
     use: [
-      'Prima di premere “Entrato” guarda il volume della candela del segnale: un incrocio con volume sopra la media pesa di più di uno su volume piatto.',
-      'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di USDT lo spread e lo slittamento diventano importanti.',
+      '3 soldati/corvi 15m e ORB New York vogliono un volume almeno 1,5 volte la media delle 20 candele precedenti sulla candela del segnale: senza volume il pattern o il breakout valgono poco.',
+      'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di USDT spread e slittamento mangiano buona parte del vantaggio misurato nel backtest.',
     ],
   },
   markers: {
@@ -76,10 +77,11 @@ export const HELP: Record<string, Help> = {
       'Quadrato giallo “Uscita”: candela che ha fatto scattare la regola d’uscita su una posizione seguita, anche se poi l’hai chiusa.',
     ],
     use: [
-      'Scorri all’indietro per vedere come si sono comportati i segnali precedenti sulla stessa coppia: è il modo più rapido per capire se in quel momento la strategia funziona su quello strumento.',
+      'Il grafico mostra i segnali del profilo che lavora su quel timeframe: 15m per 3 soldati/corvi e ORB New York, 1h per Trend 1h e Ritorno al VWAP, 1D per i Triple RSI. Stop e target suggeriti compaiono come linee tratteggiate.',
+      'Scorri all’indietro per vedere come sono andati i segnali precedenti sulla stessa coppia: è il modo più rapido per capire se in quel momento il profilo funziona su quello strumento.',
       'Molti segnali alternati a breve distanza = mercato laterale: meglio aspettare.',
     ],
-    limits: 'Le frecce dei segnali si calcolano sulle candele da 3 minuti, il timeframe dello scanner. Gli incroci non confermati non compaiono sul grafico: li trovi nello Storico con “Mostra incroci non confermati”.',
+    limits: 'Le frecce compaiono solo sul timeframe del profilo (15m, 1h o 1D) e solo per i profili accesi. Sul 3m non ci sono più segnali.',
   },
   footprint: {
     title: 'Footprint',
@@ -94,8 +96,8 @@ export const HELP: Record<string, Help> = {
       'Modalità Volume: solo il totale per livello. Modalità Delta: acquisti meno vendite per livello, verde se prevalgono gli acquisti.',
     ],
     use: [
-      'Su una candela di segnale long, cerca squilibri in acquisto nella parte bassa e POC vicino alla chiusura: conferma che i compratori hanno davvero spinto.',
-      'Squilibri in vendita al massimo di una candela long (o il contrario per lo short) avvertono che qualcuno sta assorbendo: valuta di aspettare la candela successiva.',
+      'Sulla candela di un breakout dell’ORB New York o di un 3 soldati, squilibri in acquisto in fila (per un long) confermano che i compratori hanno spinto davvero; squilibri in vendita al massimo avvertono che qualcuno sta assorbendo.',
+      'Nessun profilo usa il footprint in automatico: è un controllo visivo prima di premere “Entrato”.',
     ],
     limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3 e 15 minuti.',
   },
@@ -110,9 +112,9 @@ export const HELP: Record<string, Help> = {
       'Le barre compaiono appena le candele hanno un minimo di spazio (meno zoom del footprint bid/ask). Si alterna con il footprint bid/ask: accendere uno spegne l’altro.',
     ],
     use: [
-      'POC nella parte bassa di una candela di segnale long, con barre del colore rialzista: i compratori hanno lavorato vicino al minimo, conferma per il long (al contrario per lo short).',
-      'Molto volume al massimo di una candela long, con barre del colore ribassista: qualcuno vende in forza lì; spesso quel prezzo fa da resistenza nelle candele successive.',
-      'Candela lunga con barre corte e uniformi: movimento fatto con poco scambio, più facile che il prezzo ci torni.',
+      'POC nella parte bassa di una candela di segnale long, con barre del colore rialzista: i compratori hanno lavorato vicino al minimo, buona conferma (al contrario per lo short).',
+      'Molto volume al massimo di una candela long, con barre del colore ribassista: qualcuno vende in forza lì; spesso quel prezzo fa da resistenza e può essere un target più vicino di quello del profilo.',
+      'È un controllo visivo: nessun profilo lo usa in automatico.',
     ],
     limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3 e 15 minuti.',
   },
@@ -126,8 +128,9 @@ export const HELP: Record<string, Help> = {
       'Prezzo che sale con CVD piatto o in discesa: il rialzo è fatto da poco volume o da venditori passivi che si ritirano, quindi è fragile (vedi Divergenze).',
     ],
     use: [
-      'Per un long sull’incrocio EMA9/VWAP vuoi un delta positivo sulla candela del segnale e il CVD in salita nelle candele prima.',
-      'Durante una posizione seguita, un CVD che si gira contro di te spesso anticipa la chiusura oltre l’EMA9.',
+      'Per un breakout dell’ORB New York o un segnale Trend 1h long vuoi un delta positivo sulla candela del segnale e il CVD in salita nelle candele prima.',
+      'Nel test sui trade OKX (BTC, ETH, SOL, 92 giorni) aggiungere la conferma del delta al breakout della sessione di New York non ha migliorato i risultati: usalo come controllo, non come regola.',
+      'Durante una posizione seguita, un CVD che si gira contro di te è un avviso precoce, prima che scatti lo stop.',
     ],
     limits: 'Le candele senza trade registrati restano vuote nel pannello.',
   },
@@ -140,8 +143,8 @@ export const HELP: Record<string, Help> = {
       'Linea verde sotto due minimi, “div. rialzista”: minimo più basso del prezzo con CVD più alto. Le vendite si stanno esaurendo.',
     ],
     use: [
-      'Una divergenza ribassista appena prima di un segnale long è un motivo per non entrare o entrare più piccolo.',
-      'Una divergenza contraria alla tua posizione seguita è un avviso precoce: prepara l’uscita.',
+      'Una divergenza contraria appena prima di un segnale (ribassista prima di un long) è un motivo per entrare più piccolo o aspettare.',
+      'Da sola non basta: nel test sui trade OKX una strategia di sola divergenza di CVD, con target al VWAP, perdeva (profit factor 0,34 in verifica). Per questo non è un profilo.',
     ],
     limits: 'Un pivot è confermato solo 3 candele dopo, quindi la divergenza compare con un po’ di ritardo. Serve il CVD registrato su entrambi i punti.',
   },
@@ -156,7 +159,8 @@ export const HELP: Record<string, Help> = {
     ],
     use: [
       'Big trade a favore nella candela del segnale: qualcuno di grosso è entrato nella stessa direzione.',
-      'Big trade contrari che non muovono il prezzo: c’è un compratore (o venditore) passivo che assorbe — spesso un livello che tiene.',
+      'Big trade contrari che non muovono il prezzo: c’è un compratore (o venditore) passivo che assorbe, spesso un livello che tiene.',
+      'Nel test sui trade OKX seguire i big trade netti sull’1h con stop mobile è stato l’unico uso dell’order flow con un risultato positivo (profit factor 1,34 in verifica), ma su 3 coppie e pochi trade: non è un profilo, guardalo come conferma.',
     ],
     limits: 'Sul grafico vedi tutte le grandi esecuzioni registrate per lo strumento aperto, anche delle ore precedenti (sotto un quarto della soglia non vengono caricate dallo storico). Solo con candele da 3 minuti per lo storico.',
   },
@@ -168,8 +172,8 @@ export const HELP: Record<string, Help> = {
       'Rombo giallo con “iceberg?” al prezzo stimato. Se gli aggressori compravano, l’iceberg è in vendita (resistenza); se vendevano, è in acquisto (supporto).',
     ],
     use: [
-      'Un iceberg in vendita appena sopra un segnale long è un ostacolo vicino: valuta un target prima di quel livello.',
-      'Un iceberg in acquisto sotto la tua entrata long è un buon riferimento per lo stop (subito sotto).',
+      'Un iceberg in vendita appena sopra un segnale long è un ostacolo vicino, prima del target a 2R del profilo: valuta di uscire prima.',
+      'Un iceberg in acquisto sotto la tua entrata long è un riferimento per lo stop (subito sotto).',
     ],
     limits: 'È una stima: OKX non pubblica i singoli ordini (dati MBO), quindi possono esserci falsi positivi, soprattutto su coppie poco liquide. Gli iceberg si rilevano solo mentre il grafico è aperto e non vengono salvati: ricaricando la pagina ripartono da zero.',
   },
@@ -182,8 +186,8 @@ export const HELP: Record<string, Help> = {
       'Dopo una salita: i venditori assorbono gli acquisti, possibile fine del rialzo. Dopo una discesa: i compratori assorbono, possibile minimo.',
     ],
     use: [
-      'Un segnale che arriva subito dopo una candela di sforzo nella direzione opposta al trend precedente è più interessante: l’assorbimento ha preparato l’inversione.',
       'Una candela di sforzo contro la tua posizione aperta è un campanello d’allarme.',
+      'Da sola non dà un vantaggio: nel test sui trade OKX l’assorbimento (volume alto, range stretto, delta contro la chiusura) era raro e in perdita. Usala come contesto, non come ingresso.',
     ],
     limits: 'Versione nostra dell’idea “effort vs result”, non una copia di indicatori proprietari.',
   },
@@ -197,8 +201,8 @@ export const HELP: Record<string, Help> = {
       'Zone con poco volume (barre corte): il prezzo tende ad attraversarle in fretta.',
     ],
     use: [
-      'Un long che parte vicino a VAL o al POC con il prezzo che rientra nella Value Area ha spazio fino al POC e a VAH: buoni target.',
-      'Un long che nasce già sopra VAH ha meno spazio e rischia il ritorno nella Value Area.',
+      'Target alternativi: un long del Trend 1h o dell’ORB New York che parte sotto il POC ha lì un primo obiettivo; uno che nasce già sopra VAH ha meno spazio.',
+      'La regola classica dell’80% (aperto fuori dalla value area di ieri, rientro, target al lato opposto) nel test su 400 giorni e 10 coppie perdeva: non è un profilo.',
     ],
     limits: 'Dove mancano i trade registrati il volume di ogni candela è distribuito in modo uniforme tra massimo e minimo: il grafico lo segnala con “profilo stimato”.',
   },
@@ -211,7 +215,7 @@ export const HELP: Record<string, Help> = {
       'Delta molto negativo a un prezzo dove poi il prezzo è risalito: i venditori sono rimasti intrappolati, spesso quel livello diventa supporto.',
     ],
     use: [
-      'Usalo insieme al volume profile: un POC con delta positivo è un supporto più solido per i long.',
+      'Usalo insieme al volume profile: un POC con delta positivo è un supporto più solido per i long. È un controllo visivo, nessun profilo lo usa in automatico.',
     ],
     limits: 'Solo sui periodi con trade registrati.',
   },
@@ -225,8 +229,8 @@ export const HELP: Record<string, Help> = {
       'Lettere gialle: “single print”, prezzi toccati in un solo periodo. Sono movimenti rapidi e spesso vengono ricoperti più tardi.',
     ],
     use: [
-      'I single print sopra o sotto il prezzo attuale sono possibili target: il prezzo tende a tornare a “riempirli”.',
-      'Un segnale che spinge fuori dalla zona più accettata, con nuove lettere che si allungano nella direzione del segnale, indica un mercato che sta cambiando valore.',
+      'Con “Modifica” puoi portare il periodo a 15 minuti per vedere il range d’apertura dell’ORB New York (30 minuti dalle 9:30 NY = due periodi da 15).',
+      'I single print sopra o sotto il prezzo attuale sono possibili target: il prezzo tende a tornare a riempirli.',
     ],
     limits: 'Calcolato dalle candele, quindi con la loro risoluzione: compare solo con candele da 3 o 15 minuti (con 1h e 4h le mezz’ore non si distinguono).',
   },
@@ -240,8 +244,8 @@ export const HELP: Record<string, Help> = {
       'Chiusure su molto sopra o sotto il 50%: la pressione dominante della giornata.',
     ],
     use: [
-      'Nelle giornate laterali i segnali EMA9/VWAP si alternano spesso: meglio prendere solo quelli vicino agli estremi dell’IB.',
-      'Nelle giornate di trend privilegia i segnali nella direzione dell’estensione.',
+      'L’initial balance qui parte dalle 00:00 UTC. Nel test il breakout del range d’apertura funziona sulla sessione di New York (è il profilo ORB NY), non su quella UTC né su Londra: usa queste statistiche come contesto, non come segnale.',
+      'Nelle giornate di trend (estensione oltre 1,5–2×) privilegia i segnali nella direzione dell’estensione; nelle giornate laterali i breakout falliscono più spesso.',
     ],
     limits: 'Non disponibili con candele da 4 ore: la prima ora non si ricava da una candela così lunga.',
   },
@@ -255,8 +259,8 @@ export const HELP: Record<string, Help> = {
       'Una striscia che viene mangiata dal prezzo: il livello è stato rotto davvero.',
     ],
     use: [
-      'Metti il target di un segnale poco prima della prossima striscia chiara nella direzione del trade.',
-      'Uno stop appena dietro una striscia che resiste da tempo è più protetto.',
+      'Se tra l’ingresso e il target del profilo c’è una striscia chiara contraria, è probabile che il prezzo si fermi lì: valuta un’uscita prima.',
+      'Uno stop appena dietro una striscia che resiste da tempo è più protetto. È un controllo visivo: senza storico del book non si può testare né usare nei profili.',
     ],
     limits: 'Il programma salva un’istantanea ogni 5 secondi (più una al secondo in diretta) e solo per lo strumento aperto: la heatmap si riempie col tempo. All’apertura del grafico si caricano le ultime 6 ore registrate. Con il footprint visibile resta attenuata.',
   },
@@ -268,7 +272,7 @@ export const HELP: Record<string, Help> = {
       'Muro verde sotto il prezzo: grosso ordine in acquisto, possibile supporto. Muro rosso sopra: grosso ordine in vendita, possibile resistenza.',
     ],
     use: [
-      'Evita di entrare in un long con un muro in vendita a pochi tick: lo spazio per il profitto è poco.',
+      'Evita di entrare in un long con un muro in vendita a pochi tick: lo spazio fino al target è poco.',
       'Se un muro viene consumato con big trades, spesso il prezzo accelera nella stessa direzione.',
     ],
     limits: 'I muri possono essere ritirati in un attimo: guardali insieme alla heatmap per capire se sono stabili.',
@@ -281,7 +285,7 @@ export const HELP: Record<string, Help> = {
       'Banda verde: zona difesa in acquisto. Banda rossa: zona difesa in vendita. Vengono mostrate le 6 più forti.',
     ],
     use: [
-      'Buoni riferimenti per stop (dietro una zona a favore) e target (prima di una zona contraria).',
+      'Buoni riferimenti per stop (dietro una zona a favore) e target (prima di una zona contraria), da confrontare con stop e target suggeriti dal profilo.',
     ],
     limits: 'Versione nostra dell’idea di “zone” dei software di order flow. Serve un po’ di storico della heatmap.',
   },
@@ -293,7 +297,7 @@ export const HELP: Record<string, Help> = {
       'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
     ],
     use: [
-      'Ancoralo dall’inizio di un movimento (per esempio dal segnale) per vedere a che prezzo si è concentrato il volume di quel movimento: se il prezzo ci torna, spesso trova supporto o resistenza.',
+      'Ancoralo dall’apertura delle 9:30 di New York per vedere dove si concentra il volume dopo un breakout dell’ORB: se il prezzo ci torna, spesso trova supporto o resistenza.',
       'Ancoralo su una fase laterale per trovarne il centro di valore prima di una rottura.',
     ],
     limits: 'Dove mancano i trade registrati il volume è stimato dalle candele. Si rimuove con “Rimuovi profilo ancorato”.',
@@ -326,8 +330,8 @@ export const HELP: Record<string, Help> = {
       'Barra Acq./Vend.: quanto è stato comprato e venduto a mercato nello stesso periodo. Verde lunga = pressione in acquisto.',
     ],
     use: [
-      'Un segnale con nastro che accelera e barra verde dominante (per un long) ha più probabilità di partire subito.',
-      'Nastro che rallenta molto dopo un movimento: il movimento perde forza, spesso arriva una pausa o un ritorno verso l’EMA9.',
+      'Un breakout dell’ORB New York con nastro che accelera e barra verde dominante (per un long) ha più probabilità di partire subito.',
+      'Nastro che rallenta molto dopo un movimento: il movimento perde forza, spesso arriva una pausa.',
       'Molti big trade contrari che non muovono il prezzo: qualcuno assorbe dall’altra parte.',
     ],
     limits: 'Solo in tempo reale per lo strumento aperto; all’apertura carica le ultime 400 esecuzioni registrate. Non disponibile nel replay.',
@@ -342,7 +346,7 @@ export const HELP: Record<string, Help> = {
       'Una fila di quadrati rossi in discesa è una cascata di liquidazioni: il prezzo scende perché i long vengono chiusi a forza, non per scelta.',
     ],
     use: [
-      'Una cascata di liquidazioni spesso segna la fine del movimento: quando i venditori forzati finiscono, il prezzo rimbalza. Un segnale long subito dopo una grossa ondata di long liquidati è più interessante.',
+      'Una cascata di long liquidati spesso segna la fine della discesa: è il contesto in cui il Ritorno al VWAP e i Triple RSI comprano l’eccesso.',
       'Un segnale nella stessa direzione della cascata (short durante liquidazioni di long) arriva spesso tardi: attenzione al rimbalzo.',
     ],
     limits: 'OKX pubblica le liquidazioni in forma riassunta (al massimo una al secondo per coppia), quindi i totali sono indicativi.',
@@ -358,8 +362,8 @@ export const HELP: Record<string, Help> = {
       'Prezzo giù e OI giù: escono i long (anche liquidati), il ribasso si sta sfogando.',
     ],
     use: [
-      'Prendi i long quando prezzo e OI salgono insieme, e gli short quando il prezzo scende con OI in aumento.',
-      'Un segnale long con OI in calo (solo short che chiudono) merita un target più vicino.',
+      'Prendi i breakout (ORB New York, Trend 1h) quando prezzo e open interest salgono insieme: entrano posizioni nuove.',
+      'Un segnale long con OI in calo (solo short che chiudono) merita un target più vicino. È un controllo visivo: OKX dà solo circa 60 giorni di storico orario, non abbastanza per testarlo.',
     ],
     limits: 'Lo storico copre le ultime 8 ore circa (100 punti da 5 minuti), poi si allunga finché il grafico resta aperto.',
   },
@@ -373,8 +377,9 @@ export const HELP: Record<string, Help> = {
       'In un trend forte il prezzo cammina lungo la banda +1σ (o −1σ) senza tornare al VWAP.',
     ],
     use: [
-      'Un incrocio long nato vicino al VWAP ha spazio fino a +1σ e +2σ: sono target naturali.',
-      'Un long quando il prezzo è già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP.',
+      'Il Ritorno al VWAP 1h compra (o vende) quando il prezzo esce di oltre 2 ATR dal VWAP: di solito è oltre la banda ±2σ.',
+      'Un breakout dell’ORB New York nato già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP prima del target.',
+      'Con “Modifica” puoi spostare le bande (per esempio ±1,5σ e ±3σ).',
     ],
   },
   prevDay: {
@@ -387,7 +392,7 @@ export const HELP: Record<string, Help> = {
       'Aprire sopra il VAH di ieri e restarci è segno di forza; tornare dentro la Value Area di ieri spesso porta fino al POC.',
     ],
     use: [
-      'Usali come target: un long che parte sotto il POC di ieri ha un primo obiettivo lì.',
+      'Usali come target alternativi: un long che parte sotto il POC di ieri ha un primo obiettivo lì, spesso prima del target a 2R del profilo.',
       'Uno stop appena oltre il max o il min di ieri è protetto da un livello che tutti vedono.',
     ],
     limits: 'Il profilo di ieri è esatto solo dove i trade erano registrati; altrove è stimato dalle candele.',

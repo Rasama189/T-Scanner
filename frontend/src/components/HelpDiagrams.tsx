@@ -206,7 +206,7 @@ function Markers() {
   const sig = 9
   const exit = 16
   return (
-    <Frame caption="La strategia completa: incrocio EMA9 / VWAP, conferma in chiusura, ingresso, uscita.">
+    <Frame caption="Esempio con il profilo Trend 1h: incrocio EMA9/VWAP confermato in chiusura, ingresso, uscita allo stop.">
       <Candles ks={ks} y={y} x0={26} step={step} w={10} />
       <Path pts={v.map((p, i) => [x(i), y(p)])} color={VW} width={2} />
       <Path pts={e.map((p, i) => [x(i), y(p)])} color={BONE} width={1.5} />
@@ -217,7 +217,7 @@ function Markers() {
       <Note x={x(sig) - 2} y={y(v[sig])} tx={20} ty={30} text={['1 · L’EMA9 incrocia il VWAP', 'dal basso verso l’alto']} />
       <Note x={x(sig) + 5} y={y(ks[sig].c)} tx={150} ty={24} text={['2 · La candela chiude sopra', 'l’EMA9: segnale confermato']} />
       <Note x={x(sig + 1) + 4} y={y(ks[sig + 1].c)} tx={200} ty={176} text="3 · Premi “Entrato”" />
-      <Note x={x(exit)} y={y(ks[exit].h) - 11} tx={392} ty={150} text={['4 · Prima chiusura sotto', 'l’EMA9: uscita']} align="end" />
+      <Note x={x(exit)} y={y(ks[exit].h) - 11} tx={392} ty={150} text={['4 · Il prezzo tocca lo stop', '(mobile o fisso): uscita']} align="end" />
       <Legend items={[[BONE, 'EMA 9'], [VW, 'VWAP'], [SOD, 'uscita']]} />
     </Frame>
   )

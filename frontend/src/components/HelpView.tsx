@@ -37,7 +37,7 @@ export function HelpView({ id, on, onToggle, onBack }: { id: string; on: boolean
         <p className="help-what">{hh.what}</p>
         <h4 className="label">Come si legge</h4>
         <ul>{hh.read.map((t, k) => <li key={k}>{t}</li>)}</ul>
-        <h4 className="label">Come usarlo con EMA9 × VWAP</h4>
+        <h4 className="label">Come usarlo con i profili</h4>
         <ul>{hh.use.map((t, k) => <li key={k}>{t}</li>)}</ul>
         {hh.limits && (
           <>
