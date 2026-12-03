@@ -536,7 +536,8 @@ if FRONTEND_DIST.exists():
         f = FRONTEND_DIST / path
         if path and f.is_file():
             return FileResponse(f)
-        return FileResponse(FRONTEND_DIST / "index.html")
+        # mai in cache: dopo ogni aggiornamento il browser deve prendere la pagina che punta ai file nuovi
+        return FileResponse(FRONTEND_DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 def _port_in_use() -> bool:
