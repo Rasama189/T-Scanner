@@ -166,3 +166,15 @@ def test_compound_and_ruin():
     assert s["liquidations"] == 1 and s["ruined"] and s["compound"] == pytest.approx(-100)
     mc = monte_carlo([10.0] * 9 + [-100.0], sims=500)
     assert 0 < mc["p_ruin"] < 1
+
+
+def test_margin_fraction_scales_capital():
+    tr = [{"net": 20.0, "gross": 20.0, "side": "long", "exit_ts": 1, "bars": 1, "mfe": 0, "mae": 0},
+          {"net": -100.0, "gross": -100.0, "side": "long", "exit_ts": 2, "bars": 1, "mfe": 0, "mae": 0, "liq": True}]
+    s = stats(tr, margin_pct=10)
+    assert not s["ruined"]
+    assert s["compound"] == pytest.approx((1.02 * 0.9 - 1) * 100)
+    assert s["capital_dd"] == pytest.approx(10)
+    full = monte_carlo([10.0] * 9 + [-100.0], sims=500)
+    part = monte_carlo([10.0] * 9 + [-100.0], sims=500, margin_pct=10)
+    assert part["p_ruin"] == 0 and full["p_ruin"] > 0

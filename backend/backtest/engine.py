@@ -47,6 +47,7 @@ class Params:
     hour_to: int | None = None
     mtf: str = "off"  # allineamento richiesto sui timeframe superiori (chiusura ed EMA9 dal lato giusto del VWAP)
     leverage: float = 1.0  # x1–x10, margine isolato
+    margin_pct: float = 100.0  # quota del capitale impegnata come margine in ogni trade (è il massimo che si può perdere)
     mmr_pct: float = 0.5  # margine di mantenimento in % del nozionale (OKX, primo scaglione: circa 0,4–0,5%)
 
     @classmethod
@@ -69,6 +70,7 @@ class Params:
         p.rvol_min, p.atr_min_pct = max(0.0, float(p.rvol_min or 0)), max(0.0, float(p.atr_min_pct or 0))
         p.leverage = max(1.0, min(10.0, float(p.leverage or 1)))
         p.mmr_pct = max(0.0, min(5.0, float(p.mmr_pct)))
+        p.margin_pct = max(0.1, min(100.0, float(p.margin_pct or 100)))
         for k in ("hour_from", "hour_to"):
             v = getattr(p, k)
             setattr(p, k, None if v in (None, "") else int(v) % 24)
@@ -267,15 +269,15 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
 
 
 # ------------------------------------------------------------------ statistiche
-def stats(trades: list[dict]) -> dict:
+def stats(trades: list[dict], margin_pct: float = 100.0) -> dict:
     """Statistiche sui rendimenti per trade in % del margine, a margine fisso (somma, niente interesse composto).
-    `compound` è invece il capitale finale se ogni trade usa tutto il capitale come margine: con la leva una sola
-    liquidazione lo azzera (`ruined`)."""
+    `compound` e `capital_dd` riguardano invece il capitale: ogni trade impegna `margin_pct`% del capitale del momento
+    come margine (interesse composto); `ruined` se il capitale si azzera."""
     n = len(trades)
     base = {"count": n, "win_rate": None, "win_rate_gross": None, "avg_net": None, "avg_gross": None,
             "total_net": 0.0, "total_gross": 0.0, "profit_factor": None, "avg_win": None, "avg_loss": None,
             "max_drawdown": 0.0, "avg_bars": None, "best": None, "worst": None, "avg_mfe": None, "avg_mae": None,
-            "win_rate_ci": None, "long": None, "short": None, "liquidations": 0, "compound": 0.0, "ruined": False}
+            "win_rate_ci": None, "long": None, "short": None, "liquidations": 0, "compound": 0.0, "capital_dd": 0.0, "ruined": False}
     if not n:
         return base
     net = [t["net"] for t in trades]
@@ -298,9 +300,13 @@ def stats(trades: list[dict]) -> dict:
         side_stats[s] = {"count": len(ts_), "win_rate": (sum(1 for x in ts_ if x > 0) / len(ts_)) if ts_ else None,
                          "total_net": sum(ts_)}
     loss_sum = -sum(losses)
-    cap = 1.0
+    f = margin_pct / 100
+    cap = cpeak = 1.0
+    cdd = 0.0
     for t in sorted(trades, key=lambda t: t["exit_ts"]):
-        cap *= max(0.0, 1 + t["net"] / 100)
+        cap *= max(0.0, 1 + f * t["net"] / 100)
+        cpeak = max(cpeak, cap)
+        cdd = max(cdd, 1 - cap / cpeak)
     return {**base,
             "win_rate": wr, "win_rate_gross": sum(1 for x in gross if x > 0) / n, "win_rate_ci": [mid - half, mid + half],
             "avg_net": sum(net) / n, "avg_gross": sum(gross) / n, "total_net": sum(net), "total_gross": sum(gross),
@@ -308,7 +314,7 @@ def stats(trades: list[dict]) -> dict:
             "avg_win": sum(wins) / len(wins) if wins else None, "avg_loss": sum(losses) / len(losses) if losses else None,
             "max_drawdown": dd, "avg_bars": sum(t["bars"] for t in trades) / n, "best": max(net), "worst": min(net),
             "avg_mfe": sum(t["mfe"] for t in trades) / n, "avg_mae": sum(t["mae"] for t in trades) / n,
-            "liquidations": sum(1 for t in trades if t.get("liq")), "compound": (cap - 1) * 100, "ruined": cap <= 0,
+            "liquidations": sum(1 for t in trades if t.get("liq")), "compound": (cap - 1) * 100, "capital_dd": cdd * 100, "ruined": cap <= 0,
             **side_stats}
 
 
@@ -323,18 +329,19 @@ def by_hour(trades: list[dict], bar_ms: int) -> list[dict]:
     return out
 
 
-def equity_curve(trades: list[dict], max_points: int = 600) -> list[list[float]]:
-    pts, eq = [], 0.0
+def equity_curve(trades: list[dict], max_points: int = 600, margin_pct: float = 100.0) -> list[list[float]]:
+    """Capitale nel tempo, in % rispetto all'inizio, con `margin_pct`% del capitale come margine per trade."""
+    pts, cap, f = [], 1.0, margin_pct / 100
     for t in sorted(trades, key=lambda t: t["exit_ts"]):
-        eq += t["net"]
-        pts.append([t["exit_ts"], eq])
+        cap *= max(0.0, 1 + f * t["net"] / 100)
+        pts.append([t["exit_ts"], (cap - 1) * 100])
     if len(pts) > max_points:
         step = len(pts) / max_points
         pts = [pts[int(k * step)] for k in range(max_points)] + [pts[-1]]
     return pts
 
 
-def monte_carlo(nets: list[float], sims: int = 5000, seed: int = 7) -> dict | None:
+def monte_carlo(nets: list[float], sims: int = 5000, seed: int = 7, margin_pct: float = 100.0) -> dict | None:
     """Ricampiona con reinserimento i rendimenti netti dei trade (stesso numero di trade del test).
     Ritorna la distribuzione del risultato finale e del drawdown massimo, e la probabilità di chiudere in utile."""
     import random
@@ -343,14 +350,20 @@ def monte_carlo(nets: list[float], sims: int = 5000, seed: int = 7) -> dict | No
     if n < 5:
         return None
     rng = random.Random(seed)
-    finals, dds, comps = [], [], []
+    f = margin_pct / 100
+    finals, dds, comps, cdds = [], [], [], []
     for _ in range(sims):
         eq = peak = dd = 0.0
-        cap = 1.0
+        cap = cpeak = 1.0
+        cdd = 0.0
         for _ in range(n):
             x = nets[rng.randrange(n)]
             eq += x
-            cap *= max(0.0, 1 + x / 100)
+            cap *= max(0.0, 1 + f * x / 100)
+            if cap > cpeak:
+                cpeak = cap
+            elif cpeak > 0 and 1 - cap / cpeak > cdd:
+                cdd = 1 - cap / cpeak
             if eq > peak:
                 peak = eq
             elif peak - eq > dd:
@@ -358,15 +371,20 @@ def monte_carlo(nets: list[float], sims: int = 5000, seed: int = 7) -> dict | No
         finals.append(eq)
         dds.append(dd)
         comps.append((cap - 1) * 100)
+        cdds.append(cdd * 100)
     finals.sort()
     dds.sort()
     ruin = sum(1 for x in comps if x <= -100) / sims
+    p_half = sum(1 for x in cdds if x >= 50) / sims
     comps.sort()
+    cdds.sort()
     q = lambda a, x: a[min(len(a) - 1, int(x * len(a)))]
     return {"sims": sims, "p_profit": sum(1 for x in finals if x > 0) / sims,
             "final_p5": q(finals, 0.05), "final_p50": q(finals, 0.5), "final_p95": q(finals, 0.95),
             "dd_p50": q(dds, 0.5), "dd_p95": q(dds, 0.95),
-            "p_ruin": ruin, "compound_p5": q(comps, 0.05), "compound_p50": q(comps, 0.5), "compound_p95": q(comps, 0.95)}
+            "p_ruin": ruin, "compound_p5": q(comps, 0.05), "compound_p50": q(comps, 0.5), "compound_p95": q(comps, 0.95),
+            "p_profit_capital": sum(1 for x in comps if x > 0) / sims, "capital_dd_p50": q(cdds, 0.5),
+            "capital_dd_p95": q(cdds, 0.95), "p_dd50": p_half}
 
 
 def summarize(results: list[dict], p: Params, max_trades: int = 3000) -> dict:
@@ -379,12 +397,12 @@ def summarize(results: list[dict], p: Params, max_trades: int = 3000) -> dict:
             funnel[k] += f[k]
         for k, v in f["blocked"].items():
             funnel["blocked"][k] = funnel["blocked"].get(k, 0) + v
-        s = stats(r["trades"])
+        s = stats(r["trades"], p.margin_pct)
         per_inst.append({"inst": r["inst"], "count": s["count"], "win_rate": s["win_rate"], "total_net": s["total_net"],
                          "profit_factor": s["profit_factor"], "avg_net": s["avg_net"], "signals": f["signals"]})
     per_inst.sort(key=lambda x: x["total_net"], reverse=True)
     recent = sorted(trades, key=lambda t: t["entry_ts"], reverse=True)[:max_trades]
-    return {"params": p.to_dict(), "stats": stats(trades), "funnel": funnel, "per_inst": per_inst,
-            "by_hour": by_hour(trades, BAR_MS[p.bar]), "curve": equity_curve(trades),
-            "monte_carlo": monte_carlo([t["net"] for t in trades]), "trades": recent,
+    return {"params": p.to_dict(), "stats": stats(trades, p.margin_pct), "funnel": funnel, "per_inst": per_inst,
+            "by_hour": by_hour(trades, BAR_MS[p.bar]), "curve": equity_curve(trades, margin_pct=p.margin_pct),
+            "monte_carlo": monte_carlo([t["net"] for t in trades], margin_pct=p.margin_pct), "trades": recent,
             "trades_total": len(trades)}
