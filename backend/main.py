@@ -25,7 +25,7 @@ from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.scanner.engine import scanner
-from backend.scanner.profiles import LEVEL_PROFILES, clean_profiles, soldiers_signals, trend_signals
+from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
 
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
               "1W": "1Wutc"}
@@ -264,6 +264,12 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     elif bar == "1H" and scanner.enabled("trend_1h"):
         marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
                  for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
+    # profili della libreria sullo stesso timeframe del grafico
+    for pid, d in LIB_PROFILES.items():
+        if d["bar"] == bar and scanner.enabled(pid):
+            marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
+                      for m in await asyncio.to_thread(lib_signals, pid, rows, config["profiles"].get(pid, {}))]
+    marks.sort(key=lambda m: m["ts"])
     forming = [c for c in cs if not c["confirm"]]
     start = closed[0]["ts"] if closed else now_ms() - 86_400_000
     fp = await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1) if bar == "3m" else []
@@ -485,6 +491,20 @@ async def cmd_journal(account: str = "live"):
         rows = db.q("SELECT * FROM journal WHERE account='tracked' ORDER BY close_ts DESC LIMIT 1000")
         return {"trades": rows, "stats": None}
     return paper.journal(account)
+
+
+@hub.command("account_metrics")
+async def cmd_account_metrics(account: str = "live"):
+    if account not in ("live", "replay"):
+        raise ValueError("Conto sconosciuto")
+    return await asyncio.to_thread(paper.metrics, account)
+
+
+@hub.command("okx_link_status")
+async def cmd_okx_link_status():
+    """Collegamento del conto OKX reale: non ancora disponibile (solo conto paper). Il pulsante "Collega account"
+    della dashboard mostra già il percorso previsto: chiave API in sola lettura, salvata solo su questo PC."""
+    return {"linked": False, "available": False}
 
 
 @hub.command("settings")

@@ -4,6 +4,7 @@ import { link } from '../lib/ws'
 import { select, setState, useStore } from '../lib/store'
 import { ddhhmm, duration, num, shortInst, signed } from '../lib/format'
 import { Seg } from './ui'
+import { PROFILE_PRESETS, STRATEGIES, isStrategy, strategyName, type StrategyId } from '../lib/strategies'
 import './backtest.css'
 
 type Universe = 'chart' | 'fav' | 'top' | 'list'
@@ -16,8 +17,9 @@ interface Form {
   ema_len: number
   confirm: boolean
   sides: 'both' | 'long' | 'short'
-  exit: 'ema' | 'vwap' | 'atr' | 'pattern' | 'trail'
-  entry: 'ema_vwap' | 'soldiers'
+  exit: 'ema' | 'vwap' | 'atr' | 'pattern' | 'trail' | 'levels'
+  entry: 'ema_vwap' | 'soldiers' | StrategyId
+  sp: Record<string, Record<string, number | string | boolean>>
   body_atr: number
   wick_max: number
   context: 'none' | 'pullback'
@@ -34,7 +36,7 @@ interface Form {
   hours: boolean
   hour_from: number
   hour_to: number
-  mtf: 'off' | '15m' | '1H' | 'both'
+  mtf: 'off' | '15m' | '1H' | 'both' | '4H'
   leverage: number
   margin_pct: number
 }
@@ -43,7 +45,7 @@ const DEFAULT: Form = {
   universe: 'chart', top: 10, list: '', days: 30, bar: '3m', ema_len: 9, confirm: true, sides: 'both', exit: 'ema',
   atr_stop: 1.5, atr_target: 3, trail_atr: 2, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
   atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off', leverage: 1, margin_pct: 100,
-  entry: 'ema_vwap', body_atr: 0.5, wick_max: 0.35, context: 'none', r_target: 2,
+  entry: 'ema_vwap', body_atr: 0.5, wick_max: 0.35, context: 'none', r_target: 2, sp: {},
 }
 
 function loadForm(): Form {
@@ -97,6 +99,7 @@ export function Backtest() {
       atr_target: f.atr_target, trail_atr: f.trail_atr, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
       vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf, leverage: f.leverage, margin_pct: f.margin_pct,
       entry: f.entry, body_atr: f.body_atr, wick_max: f.wick_max, context: f.context, r_target: f.r_target,
+      sp: isStrategy(f.entry) ? spOf(f, f.entry) : {},
       hour_from: f.hours ? f.hour_from : null, hour_to: f.hours ? f.hour_to : null,
     }
     setBusy(true)
@@ -153,11 +156,26 @@ export function Backtest() {
               <p className="faint bt-hint">La prima volta scarica lo storico da OKX (circa 20 s per coppia ogni 30 giorni sul 3m), poi resta in cache.</p>
             </Group>
             <Group title="Ingresso">
-              <Seg full size="sm" value={f.entry} onChange={(v) => set('entry', v)} options={[
-                { v: 'ema_vwap', label: 'EMA/VWAP', title: 'Incrocio EMA/VWAP, come lo scanner' },
-                { v: 'soldiers', label: '3 soldati / 3 corvi', title: 'Three White Soldiers (long) e Three Black Crows (short)' },
-              ]} />
-              {f.entry === 'soldiers' ? (
+              <select className="select" value={f.entry} aria-label="Regola d'ingresso" onChange={(e) => {
+                const v = e.target.value as Form['entry']
+                setF((x) => ({ ...x, entry: v, exit: isStrategy(v) ? 'levels' : x.exit === 'levels' ? 'ema' : x.exit, mtf: x.mtf === '4H' && !isStrategy(v) ? 'off' : x.mtf }))
+              }}>
+                <option value="ema_vwap">Incrocio EMA/VWAP (scanner)</option>
+                <option value="soldiers">3 soldati / 3 corvi</option>
+                <optgroup label="Libreria di strategie">
+                  {STRATEGIES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </optgroup>
+              </select>
+              {isStrategy(f.entry) ? (
+                <>
+                  <StratFields f={f} id={f.entry} onChange={(k, v) => setF((x) => ({ ...x, sp: { ...x.sp, [f.entry]: { ...spOf(x, f.entry as StrategyId), [k]: v } } }))} />
+                  <button type="button" className="btn sm ghost" title="Timeframe, filtri e parametri del profilo segnale costruito su questa strategia" onClick={() => {
+                    const pr = PROFILE_PRESETS[f.entry as StrategyId]
+                    setF((x) => ({ ...x, bar: pr.bar, exit: 'levels', sides: 'both', rvol_min: pr.filters.rvol_min ?? 0, trend_len: pr.filters.trend_len ?? 0,
+                      mtf: pr.filters.mtf ?? 'off', vwap_slope: false, atr_min_pct: 0, hours: false, max_bars: 0, sp: { ...x.sp, [x.entry]: { ...pr.sp } } }))
+                  }}>Parametri del profilo «{PROFILE_PRESETS[f.entry].profile}»</button>
+                </>
+              ) : f.entry === 'soldiers' ? (
                 <>
                   <Field label="Corpo minimo" hint="Di ognuna delle tre candele, in ATR"><NumIn value={f.body_atr} step={0.1} suffix="×" onChange={(v) => set('body_atr', v)} /></Field>
                   <Field label="Ombra contraria max." hint="Quota del range della candela"><NumIn value={Math.round(f.wick_max * 100)} step={5} suffix="%" onChange={(v) => set('wick_max', Math.max(0, Math.min(100, v)) / 100)} /></Field>
@@ -179,7 +197,9 @@ export function Backtest() {
                 { v: 'atr', label: 'Stop/target', title: 'Stop e target in multipli di ATR(14)' },
                 { v: 'trail', label: 'Stop mobile', title: 'Chandelier (uscita del profilo Trend 1h): stop a N×ATR(14) dall’estremo raggiunto, aggiornato a ogni chiusura e mai all’indietro' },
                 { v: 'pattern', label: 'Pattern', title: 'Stop oltre l’estremo delle ultime tre candele, target in multipli del rischio' },
+                ...(isStrategy(f.entry) ? [{ v: 'levels' as const, label: 'Livelli', title: 'Stop e target indicati dalla strategia sulla candela del segnale' }] : []),
               ]} />
+              {f.exit === 'levels' && <p className="faint bt-hint">Stop e target della strategia, come nel profilo segnale.</p>}
               {f.exit === 'pattern' && (
                 <Field label="Target × rischio" hint="Stop oltre le tre candele del segnale"><NumIn value={f.r_target} step={0.5} onChange={(v) => set('r_target', v)} /></Field>
               )}
@@ -219,7 +239,7 @@ export function Backtest() {
               )}
               <div>
                 <span className="label">Allineamento timeframe superiori</span>
-                <Seg full size="sm" value={f.mtf} onChange={(v) => set('mtf', v)} options={[{ v: 'off', label: 'No' }, { v: '15m', label: '15m' }, { v: '1H', label: '1h' }, { v: 'both', label: 'Entrambi' }]} />
+                <Seg full size="sm" value={f.mtf} onChange={(v) => set('mtf', v)} options={[{ v: 'off', label: 'No' }, { v: '15m', label: '15m' }, { v: '1H', label: '1h' }, { v: 'both', label: '15m+1h' }, { v: '4H', label: '4h' }]} />
               </div>
             </Group>
             <div className="bt-actions">
@@ -255,7 +275,7 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
   return (
     <div className="bt-results">
       <div className="bt-meta faint num">
-        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.entry === 'soldiers' ? '3 soldati / 3 corvi · ' : ''}{r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · margine {num(r.params.margin_pct ?? 100, 0)}% per trade · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
+        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.entry === 'soldiers' ? '3 soldati / 3 corvi · ' : strategyName(r.params.entry) ? `${strategyName(r.params.entry)} · ` : ''}{r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · margine {num(r.params.margin_pct ?? 100, 0)}% per trade · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
       </div>
       {Object.keys(r.errors).length > 0 && <p className="bt-err">Storico non disponibile per: {Object.keys(r.errors).map(shortInst).join(', ')}</p>}
       <div className="stats num bt-stats">
@@ -361,6 +381,32 @@ function Stat({ label, v, cls, was, sub }: { label: string; v: string; cls?: str
       <span className={`stat-v ${cls ?? ''}`}>{v}</span>
       {(sub || was) && <span className="faint bt-was">{sub}{sub && was ? ' · ' : ''}{was ? `prima ${was}` : ''}</span>}
     </div>
+  )
+}
+
+function spOf(f: Form, id: StrategyId) {
+  return { ...STRATEGIES.find((x) => x.id === id)!.defaults, ...(f.sp?.[id] ?? {}) }
+}
+
+/** Parametri della strategia scelta, con la descrizione delle regole. */
+function StratFields({ f, id, onChange }: { f: Form; id: StrategyId; onChange: (k: string, v: number | string | boolean) => void }) {
+  const meta = STRATEGIES.find((x) => x.id === id)!
+  const sp = spOf(f, id)
+  return (
+    <>
+      <p className="faint bt-hint">{meta.desc}</p>
+      {meta.fields.map((fd) => fd.kind === 'bool' ? (
+        <label key={fd.key} className="check"><input type="checkbox" checked={!!sp[fd.key]} onChange={(e) => onChange(fd.key, e.target.checked)} />{fd.label}</label>
+      ) : fd.kind === 'choice' ? (
+        <Field key={fd.key} label={fd.label} hint={fd.hint}>
+          <select className="select" value={String(sp[fd.key])} onChange={(e) => onChange(fd.key, e.target.value)}>
+            {fd.choices!.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}
+          </select>
+        </Field>
+      ) : (
+        <Field key={fd.key} label={fd.label} hint={fd.hint}><NumIn value={Number(sp[fd.key])} step={fd.step} suffix={fd.suffix} onChange={(v) => onChange(fd.key, v)} /></Field>
+      ))}
+    </>
   )
 }
 

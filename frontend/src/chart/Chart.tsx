@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { profileShort } from '../lib/profiles'
 import {
   CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Logical, type Time, type UTCTimestamp,
@@ -486,7 +487,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const trail = src != null && src.target == null
       const show = src && !(pos && pos.sl && (trail || pos.tp))
       if (show) {
-        const tf = src.profile === 'soldiers_15m' ? '15m' : '1h'
+        const tf = profileShort(src.profile) ?? '1h'
         const label = own ? `seguita ${tf}` : `segnale ${tf} ${src.side === 'long' ? 'L' : 'S'}`
         staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `${trail ? 'SL mobile' : 'SL'} ${label}`))
         if (!trail) staticLines.current.push(mk(src.target!, 'rgba(92,201,138,0.8)', LineStyle.LargeDashed, `TP ${label}`))

@@ -1,3 +1,4 @@
+import { profileShort } from './profiles'
 // Collega gli aggiornamenti del programma allo stato della dashboard.
 import { link } from './ws'
 import { getState, setState, toast } from './store'
@@ -54,7 +55,7 @@ export function startSync() {
       history: [...signals, ...s.history.filter((h) => !signals.some((n) => n.id === h.id))].slice(0, 500),
     }))
     if (signals.length) {
-      const names = signals.slice(0, 4).map((x) => `${shortInst(x.inst)} ${x.side === 'long' ? '▲' : '▼'}${x.profile === 'trend_1h' ? ' 1h' : x.profile === 'soldiers_15m' ? ' 15m' : ''}`).join(' · ')
+      const names = signals.slice(0, 4).map((x) => `${shortInst(x.inst)} ${x.side === 'long' ? '▲' : '▼'}${x.profile && x.profile !== 'ema_vwap_3m' ? ` ${profileShort(x.profile)}` : ''}`).join(' · ')
       notify('new_signal', `${signals.length} nuov${signals.length === 1 ? 'o segnale' : 'i segnali'}`, names)
       toast({ kind: 'signal', title: signals.length === 1 ? 'Nuovo segnale' : `${signals.length} nuovi segnali`, body: names, inst: signals[0].inst })
     }

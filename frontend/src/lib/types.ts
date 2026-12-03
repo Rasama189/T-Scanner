@@ -158,10 +158,11 @@ export interface Settings {
     ema_vwap_3m?: { enabled: boolean }
     trend_1h?: TrendProfile
     soldiers_15m?: SoldiersProfile
+    [lib: string]: { enabled: boolean; sides?: 'both' | 'long' | 'short' } | undefined
   }
 }
 
-export type ProfileKey = 'ema_vwap_3m' | 'trend_1h' | 'soldiers_15m'
+export type ProfileKey = string
 
 export interface SoldiersProfile {
   enabled: boolean

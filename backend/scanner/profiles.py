@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import math
 
-from backend.backtest.engine import Params, atr_series, rvol_series, soldiers_side
+from backend.backtest import strategies as lib
+from backend.backtest.engine import BAR_MS, Params, atr_series, build_filter, rvol_series, soldiers_side
 from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
 
 H1 = 3_600_000
@@ -30,8 +31,46 @@ PROFILES = {
     "trend_1h": {"name": "Trend 1h", "short": "1h", "bar": "1H", "bar_ms": H1},
     "soldiers_15m": {"name": "3 soldati/corvi 15m", "short": "15m", "bar": "15m", "bar_ms": M15},
 }
+# Profili della libreria di strategie (backend/backtest/strategies.py): regole e parametri scelti con la griglia del
+# Backtest su 10 perpetual × 400 giorni (selezione sui primi 240, verifica sugli ultimi), commissioni taker incluse.
+# "params" sono i filtri comuni del Backtest (volume relativo, trend, allineamento...), "sp" quelli della strategia.
+# Si accendono e spengono dalla dashboard; si può scegliere la direzione. "robust" = ha retto la verifica.
+LIB_PROFILES: dict[str, dict] = {
+    # ORB sull'apertura di New York: range dei primi 30 minuti (2 candele 15m dalle 9:30 NY, ora legale compresa),
+    # primo breakout in chiusura entro 2 ore, dal lato giusto del VWAP, volume >= 1,5x; stop al lato opposto del
+    # range, target 2R. Selezione PF 1,22 (888 trade), verifica PF 1,23 (502 trade, 8/10 strumenti in utile, MC 97%).
+    # Tutte le varianti vicine (finestra 2/4 h, con/senza VWAP, 2R/3R) reggono; Londra e mezzanotte UTC no.
+    "orb_ny_15m": {"name": "ORB New York 15m", "short": "ORB 15m", "bar": "15m", "strategy": "orb", "exit": "levels",
+                   "params": {"rvol_min": 1.5},
+                   "sp": {"session": "us", "or_bars": 2, "window_h": 2.0, "stop_mode": "range", "r_target": 2.0,
+                          "vwap_filter": True}, "robust": True},
+    # Ritorno al VWAP solo a favore del trend (EMA200): eccesso oltre 2 ATR dal VWAP e candela che gira verso il VWAP.
+    # Selezione PF 1,19 (236), verifica PF 1,16 (147, 7/10, MC 77%); senza filtro trend non regge. Campione piccolo.
+    "revert_1h": {"name": "Ritorno al VWAP 1h", "short": "Ritorno 1h", "bar": "1H", "strategy": "vwap_revert",
+                  "exit": "levels", "params": {"trend_len": 200},
+                  "sp": {"band_atr": 2.0, "stop_atr": 0.5, "min_rr": 1.0}, "robust": True},
+    # Ventaglio EMA 12/26/100 con allineamento 4h e volume >= 1,2x, stop 2 ATR, target 2R.
+    # Selezione PF 1,07 (178), verifica PF 1,13 (105, 6/10, MC 71%): regge ma con margine sottile.
+    "ribbon_1h": {"name": "Ventaglio EMA 1h", "short": "Ventaglio 1h", "bar": "1H", "strategy": "ema_ribbon",
+                  "exit": "levels", "params": {"rvol_min": 1.2, "mtf": "4H"},
+                  "sp": {"fast": 12, "mid": 26, "slow": 100, "stop_atr": 2.0, "r_target": 2.0}, "robust": True},
+    # Breakout di 20 candele dopo compressione (range <= 6 ATR), volume >= 1,5x, stop 2 ATR, target 3R: la migliore in
+    # selezione (PF 1,13) perde in verifica (PF 0,87, 3/10). Non robusto: spento di default.
+    "breakout_1h": {"name": "Breakout 1h", "short": "Breakout 1h", "bar": "1H", "strategy": "breakout", "exit": "levels",
+                    "params": {"rvol_min": 1.5}, "sp": {"lookback": 20, "squeeze": 6.0, "stop_atr": 2.0, "r_target": 3.0},
+                    "robust": False},
+    # Pullback al VWAP nel trend EMA200: nessuna delle 144 combinazioni è in utile nemmeno in selezione (migliore PF
+    # 0,95, verifica 0,88). Non robusto: spento di default, tenuto per confronto e per il paper trading.
+    "pullback_1h": {"name": "Pullback al VWAP 1h", "short": "Pullback 1h", "bar": "1H", "strategy": "vwap_pullback",
+                    "exit": "levels", "params": {},
+                    "sp": {"trend_len": 200, "touch_atr": 0.2, "stop_atr": 0.5, "r_target": 3.0}, "robust": False},
+}
+for _pid, _d in LIB_PROFILES.items():
+    PROFILES[_pid] = {"name": _d["name"], "short": _d["short"], "bar": _d["bar"], "bar_ms": BAR_MS[_d["bar"]],
+                      "strategy": _d["strategy"]}
+
 # profili con stop (e target) da controllare a ogni candela 3m dopo l'ingresso
-LEVEL_PROFILES = ("trend_1h", "soldiers_15m")
+LEVEL_PROFILES = ("trend_1h", "soldiers_15m") + tuple(LIB_PROFILES)
 
 SOLDIERS_DEFAULTS = {"sides": "both", "body_atr": 0.6, "wick_max": 0.5, "context": "none", "r_target": 2.0,
                      "rvol_min": 1.5}
@@ -87,6 +126,10 @@ def clean_profiles(patch: dict) -> dict:
                 q["r_target"] = round(max(0.2, min(20.0, float(p["r_target"]))), 2)
             if "rvol_min" in p:
                 q["rvol_min"] = round(max(0.0, min(20.0, float(p["rvol_min"]))), 2)
+        if pid in LIB_PROFILES and "sides" in p:
+            if p["sides"] not in ("both", "long", "short"):
+                raise ValueError("Direzione non valida")
+            q["sides"] = p["sides"]
         out[pid] = q
     return out
 
@@ -231,4 +274,41 @@ def soldiers_signals(candles: list[list[float]], params: dict, only_last: bool =
             continue
         out.append({"ts": int(candles[i][0]), "side": "long" if side == 1 else "short", "price": c,
                     "stop": ext, "target": c + side * p.r_target * risk, "atr": atr[i - 3]})
+    return out
+
+
+# ------------------------------------------------------------------ profili della libreria di strategie
+def lib_params(pid: str, cfg: dict | None = None) -> Params:
+    """Parametri del Backtest equivalenti al profilo (stessa strategia, stessi filtri, stessa uscita)."""
+    d = LIB_PROFILES[pid]
+    sides = (cfg or {}).get("sides", d.get("params", {}).get("sides", "both"))
+    return Params.from_dict({**d.get("params", {}), "bar": d["bar"], "entry": d["strategy"], "exit": d.get("exit", "levels"),
+                             "sp": dict(d.get("sp", {})), "sides": sides})
+
+
+def lib_signals(pid: str, candles: list[list[float]], cfg: dict | None = None, only_last: bool = False) -> list[dict]:
+    """Segnali di un profilo della libreria su candele chiuse, con le regole del Backtest: segnale della strategia,
+    direzione ammessa, filtri comuni (build_filter) e livelli d'uscita (della strategia, ATR fissi o stop mobile)."""
+    p = lib_params(pid, cfg)
+    bar_ms = BAR_MS[p.bar]
+    n = len(candles)
+    if n < 3:
+        return []
+    ctx = lib.prepare(p.entry, candles, p.sp, bar_ms)
+    blocked = build_filter(candles, p, bar_ms, ctx["vw"], ctx["atr"])
+    out = []
+    for i in range(n - 1 if only_last else 2, n):
+        s = lib.signal_at(ctx, i)
+        if not s:
+            continue
+        side, stop, target = s
+        if (p.sides == "long" and side == -1) or (p.sides == "short" and side == 1) or blocked(i, side):
+            continue
+        c, a = candles[i][4], ctx["atr"][i]
+        if p.exit == "trail":
+            stop, target = c - side * p.trail_atr * a, None
+        elif p.exit == "atr":
+            stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
+        out.append({"ts": int(candles[i][0]), "side": "long" if side == 1 else "short", "price": c, "stop": stop,
+                    "target": target, "atr": a, "vwap": ctx["vw"][i]})
     return out

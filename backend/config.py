@@ -62,6 +62,12 @@ DEFAULTS: dict = {
                      "atr_stop": 1.5, "atr_target": 3.0, "trend_len": 200, "vwap_slope": True},
         "soldiers_15m": {"enabled": True, "sides": "both", "body_atr": 0.6, "wick_max": 0.5, "context": "none",
                          "r_target": 2.0, "rvol_min": 1.5},
+        # libreria di strategie (backend/scanner/profiles.py, LIB_PROFILES): accese solo quelle che hanno retto
+        "orb_ny_15m": {"enabled": True, "sides": "both"},
+        "revert_1h": {"enabled": True, "sides": "both"},
+        "ribbon_1h": {"enabled": False, "sides": "both"},
+        "breakout_1h": {"enabled": False, "sides": "both"},
+        "pullback_1h": {"enabled": False, "sides": "both"},
     },
     "filters": {},  # riservato per la v2
 }

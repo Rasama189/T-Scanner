@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS liquidations (
   inst TEXT NOT NULL, ts INTEGER NOT NULL, px REAL NOT NULL, sz REAL NOT NULL, pos_side TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_liq ON liquidations(inst, ts, px, sz);
+-- istantanee periodiche del conto paper (storico del saldo e dell'equity nelle Metriche)
+CREATE TABLE IF NOT EXISTS equity_hist (
+  account TEXT NOT NULL, ts INTEGER NOT NULL, balance REAL NOT NULL, equity REAL NOT NULL,
+  PRIMARY KEY (account, ts)
+) WITHOUT ROWID;
 -- candele storiche scaricate per il backtest (solo confermate)
 CREATE TABLE IF NOT EXISTS bt_candles (
   inst TEXT NOT NULL, bar TEXT NOT NULL, ts INTEGER NOT NULL,

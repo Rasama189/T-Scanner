@@ -11,10 +11,12 @@ from backend.config import config
 from backend.hub import hub
 from backend.okx.market import market
 from backend.paper.account import PaperAccount, PaperError, stats
+from backend.paper.metrics import account_metrics
 from backend.storage.db import db
 
 log = logging.getLogger("paper")
 ACCOUNTS = ("live", "replay")
+SNAP_MS = 300_000  # istantanea dell'equity ogni 5 minuti (storico del saldo nelle Metriche)
 
 
 class PaperEngine:
@@ -71,6 +73,8 @@ class PaperEngine:
                  (account, data["inst"], data["side"], data["entry_px"], data["exit_px"], data["qty"], data["open_ts"],
                   data["close_ts"], data["fees"], data["funding"], data["pnl"], data["signal_id"], data["reason"]))
             hub.push("journal_add", {"account": account, "trade": data})
+            if account == "live":
+                self.snap("live", force=True)
         if kind in ("fill", "closed", "reject"):
             hub.push("paper_event", {"account": account, "kind": kind, "data": data})
         self.push(account)
@@ -127,12 +131,27 @@ class PaperEngine:
             acc.on_price(inst, t["last"], t["bid"], t["ask"])
             self._dirty = True
 
+    def snap(self, account: str = "live", force: bool = False):
+        """Salva un'istantanea di saldo ed equity (al massimo una ogni 5 minuti, o subito con force)."""
+        acc = self.accounts[account]
+        now = int(time.time() * 1000)
+        ts = now if force else now // SNAP_MS * SNAP_MS
+        db.x("INSERT OR REPLACE INTO equity_hist(account,ts,balance,equity) VALUES(?,?,?,?)",
+             (account, ts, acc.balance, acc.equity()))
+
     async def _loop(self):
         last_push = 0.0
+        last_snap = 0
         while True:
             await asyncio.sleep(1.0)
             acc = self.accounts["live"]
             acc.roll_day()
+            if int(time.time() * 1000) // SNAP_MS != last_snap:
+                last_snap = int(time.time() * 1000) // SNAP_MS
+                try:
+                    self.snap("live")
+                except Exception as e:
+                    log.warning("istantanea equity: %s", e)
             # funding reale dello strumento all'orario di regolamento
             if config["paper"]["funding"]:
                 now = int(time.time() * 1000)
@@ -172,6 +191,21 @@ class PaperEngine:
         st = stats([r for r in rows if r["close_ts"] >= reset_ts], init)
         return {"trades": rows, "stats": st}
 
+    def metrics(self, account: str = "live") -> dict:
+        """Metriche del conto dalle operazioni chiuse dopo l'ultimo azzeramento e dalle istantanee dell'equity."""
+        init = float(config["paper"]["initial_balance"])
+        reset_ts = db.get(f"paper_reset:{account}", 0)
+        rows = db.q("SELECT * FROM journal WHERE account=? AND close_ts>=? ORDER BY close_ts", (account, reset_ts))
+        snaps = db.q("SELECT ts, balance, equity FROM equity_hist WHERE account=? AND ts>=? ORDER BY ts", (account, reset_ts))
+        ids = sorted({r["signal_id"] for r in rows if r["signal_id"]})
+        prof = {}
+        if ids:
+            q = ",".join("?" * len(ids))
+            prof = {r["id"]: r["profile"] or "ema_vwap_3m" for r in db.q(f"SELECT id, profile FROM signals WHERE id IN ({q})", tuple(ids))}
+        out = account_metrics(rows, init, snaps, self.acc(account).snapshot(), prof)
+        out.update({"account": account, "reset_ts": reset_ts or None})
+        return out
+
     def journal_csv(self, account: str) -> str:
         rows = db.q("SELECT * FROM journal WHERE account=? ORDER BY close_ts", (account,))
         buf = io.StringIO()
@@ -191,6 +225,7 @@ class PaperEngine:
         acc.on_event = (lambda n: (lambda kind, data: self._on_event(n, kind, data)))(account)
         self.accounts[account] = acc
         db.x("DELETE FROM journal WHERE account=?", (account,))
+        db.x("DELETE FROM equity_hist WHERE account=?", (account,))
         db.set(f"paper_reset:{account}", int(time.time() * 1000))
         self.save()
         self.push(account)

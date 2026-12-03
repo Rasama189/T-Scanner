@@ -17,16 +17,17 @@ Questo modulo è puro (nessuna rete, nessun database): riceve candele [ts, o, h,
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
+from backend.backtest import strategies as lib
 from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
 
 BAR_MS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1H": 3_600_000, "4H": 14_400_000}
-EXITS = ("ema", "vwap", "atr", "pattern", "trail")
-ENTRIES = ("ema_vwap", "soldiers")
+EXITS = ("ema", "vwap", "atr", "pattern", "trail", "levels")
+ENTRIES = ("ema_vwap", "soldiers") + tuple(lib.STRATEGIES)
 CONTEXTS = ("none", "pullback")
 SIDES = ("both", "long", "short")
-MTF = ("off", "15m", "1H", "both")
+MTF = ("off", "15m", "1H", "both", "4H")
 EXIT_REASON = {"ema": "chiusura oltre EMA", "vwap": "chiusura oltre VWAP"}
 
 
@@ -59,6 +60,9 @@ class Params:
     wick_max: float = 0.35  # ombra contro la direzione al massimo questa quota del range della candela
     context: str = "none"  # "pullback": solo dopo un movimento contrario (chiusura prima del pattern vs 10 candele prima)
     r_target: float = 2.0  # uscita "pattern": stop oltre l'estremo delle tre candele, target a N volte il rischio
+    # ingressi della libreria di strategie (backend/backtest/strategies.py): parametri propri della strategia;
+    # con l'uscita "levels" valgono lo stop e il target che la strategia indica sulla candela del segnale
+    sp: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -76,6 +80,12 @@ class Params:
             raise ValueError(f"Ingresso non valido: {p.entry}")
         if p.context not in CONTEXTS:
             raise ValueError(f"Contesto non valido: {p.context}")
+        if p.entry in lib.STRATEGIES:
+            p.sp = lib.clean(p.entry, p.sp if isinstance(p.sp, dict) else {})
+        elif p.exit == "levels":
+            raise ValueError("L'uscita ai livelli della strategia vale solo per le strategie della libreria")
+        else:
+            p.sp = {}
         p.body_atr = max(0.0, min(5.0, float(p.body_atr)))
         p.wick_max = max(0.0, min(1.0, float(p.wick_max)))
         p.r_target = max(0.2, min(20.0, float(p.r_target)))
@@ -201,20 +211,15 @@ def soldiers_side(candles: list[list[float]], atr: list[float], i: int, p: Param
     return 0
 
 
-# ------------------------------------------------------------------ simulazione
-def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: int = 0) -> dict:
-    """Simula la strategia su uno strumento. Le candele prima di `start_ts` servono solo a scaldare gli indicatori."""
-    bar_ms = BAR_MS[p.bar]
-    n = len(candles)
-    funnel = {"signals": 0, "in_position": 0, "taken": 0, "blocked": {}}
-    trades: list[dict] = []
-    if n < p.ema_len + 2:
-        return {"inst": inst, "trades": trades, "funnel": funnel}
+def build_filter(candles: list[list[float]], p: Params, bar_ms: int, vw: list[float] | None = None,
+                 atr: list[float] | None = None):
+    """Filtri sui segnali (volume relativo, trend EMA, pendenza del VWAP, volatilità minima, fascia oraria,
+    allineamento multi-timeframe): ritorna f(i, lato) -> motivo dello scarto oppure None.
+    Usata dal Backtest e dai profili segnale dello scanner, così i due applicano esattamente le stesse regole."""
     cl = [c[4] for c in candles]
-    ema = ema_series(cl, p.ema_len)
-    vw = vwap_series(candles)
-    soldiers = p.entry == "soldiers"
-    atr = atr_series(candles) if (p.exit in ("atr", "trail") or p.atr_min_pct > 0 or soldiers) else None
+    vw = vw if vw is not None else vwap_series(candles)
+    if p.atr_min_pct > 0 and atr is None:
+        atr = atr_series(candles)
     rvol = rvol_series(candles) if p.rvol_min > 0 else None
     trend = ema_series(cl, p.trend_len) if p.trend_len > 1 else None
     mtf = []
@@ -222,10 +227,9 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         mtf.append(("15m", htf_alignment(candles, bar_ms, BAR_MS["15m"])))
     if p.mtf in ("1H", "both"):
         mtf.append(("1H", htf_alignment(candles, bar_ms, BAR_MS["1H"])))
+    if p.mtf == "4H":
+        mtf.append(("4H", htf_alignment(candles, bar_ms, BAR_MS["4H"])))
     mtf = [(name, arr) for name, arr in mtf if BAR_MS[name] > bar_ms]
-    fee2 = 2 * p.fee_pct
-    lev = p.leverage
-    liq_move = 1 / lev - p.mmr_pct / 100  # movimento contrario (frazione) che porta alla liquidazione
 
     def blocked(i: int, side: int) -> str | None:
         if rvol is not None and not (rvol[i] >= p.rvol_min):
@@ -245,6 +249,28 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             if arr[i] != side:
                 return f"allineamento {name}"
         return None
+    return blocked
+
+
+# ------------------------------------------------------------------ simulazione
+def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: int = 0) -> dict:
+    """Simula la strategia su uno strumento. Le candele prima di `start_ts` servono solo a scaldare gli indicatori."""
+    bar_ms = BAR_MS[p.bar]
+    n = len(candles)
+    funnel = {"signals": 0, "in_position": 0, "taken": 0, "blocked": {}}
+    trades: list[dict] = []
+    if n < p.ema_len + 2:
+        return {"inst": inst, "trades": trades, "funnel": funnel}
+    cl = [c[4] for c in candles]
+    ema = ema_series(cl, p.ema_len)
+    vw = vwap_series(candles)
+    soldiers = p.entry == "soldiers"
+    ctx = lib.prepare(p.entry, candles, p.sp, bar_ms) if p.entry in lib.STRATEGIES else None
+    atr = ctx["atr"] if ctx else atr_series(candles) if (p.exit in ("atr", "trail") or p.atr_min_pct > 0 or soldiers) else None
+    blocked = build_filter(candles, p, bar_ms, vw, atr)
+    fee2 = 2 * p.fee_pct
+    lev = p.leverage
+    liq_move = 1 / lev - p.mmr_pct / 100  # movimento contrario (frazione) che porta alla liquidazione
 
     pos = None
 
@@ -272,7 +298,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             stop_first = st is not None and lq is not None and side * (st - lq) > 0  # lo stop è più vicino della liquidazione
             if lq is not None and not stop_first and side * ((l if side == 1 else h) - lq) <= 0:
                 close(i, o if side * (o - lq) <= 0 else lq, "liquidazione")
-            elif p.exit in ("atr", "pattern", "trail"):
+            elif p.exit in ("atr", "pattern", "trail", "levels"):
                 tg = pos["target"]
                 sl_name = "stop mobile" if p.exit == "trail" else "stop"
                 if side * (o - st) <= 0:
@@ -302,7 +328,13 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         if ts < start_ts:
             continue
         e0, e1, v0, v1 = ema[i - 1], ema[i], vw[i - 1], vw[i]
-        if soldiers:
+        lv = None
+        if ctx:
+            lv = lib.signal_at(ctx, i)
+            if not lv:
+                continue
+            side = lv[0]
+        elif soldiers:
             side = soldiers_side(candles, atr, i, p)
             if not side:
                 continue
@@ -333,6 +365,8 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
         elif p.exit == "trail":
             stop = c - side * p.trail_atr * a
+        elif p.exit == "levels":
+            stop, target = lv[1], lv[2]
         elif p.exit == "pattern":
             # stop oltre l'estremo delle ultime tre candele (il pattern), target a N volte il rischio
             ext = min(x[3] for x in candles[i - 2:i + 1]) if side == 1 else max(x[2] for x in candles[i - 2:i + 1])

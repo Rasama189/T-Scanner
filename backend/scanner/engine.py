@@ -12,9 +12,9 @@ import time
 
 from backend.config import config
 from backend.hub import hub
-from backend.scanner.profiles import (H1, LEVEL_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m, aggregate_hour,
-                                      soldiers_signals, stop_target_hit, trail_stop,
-                                      trend_params, trend_signals)
+from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
+                                      aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
+                                      trail_stop, trend_params, trend_signals)
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
 from backend.news.service import news
@@ -213,7 +213,10 @@ class Scanner:
     async def _scan_15m(self, q_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura di una candela da 15 minuti: profilo 3 soldati / 3 corvi. Le candele 15m si ricavano dalle 3m che lo
         scanner tiene già in memoria (fino a 1200, cioè 240 candele da 15 minuti): niente richieste in più a OKX."""
-        if not self.enabled("soldiers_15m"):
+        lib_on = [pid for pid, d in LIB_PROFILES.items() if d["bar"] == "15m" and self.enabled(pid)]
+        so_on = self.enabled("soldiers_15m")
+        self.active_15m_ts = q_ts
+        if not so_on and not lib_on:
             return []
         params = dict(config["profiles"].get("soldiers_15m", {}))
         sts = [(i, self.ind[i]) for i in insts if self.ind[i].last_ts == q_ts + M15 - BAR]
@@ -224,22 +227,24 @@ class Scanner:
                 cs = aggregate_15m(st.candles)
                 if len(cs) < 40 or cs[-1][0] != q_ts:
                     continue
-                out += [(inst, s) for s in soldiers_signals(cs, params, only_last=True)]
+                if so_on:
+                    out += [(inst, "soldiers_15m", s) for s in soldiers_signals(cs, params, only_last=True)]
+                for pid in lib_on:
+                    out += [(inst, pid, s) for s in lib_signals(pid, cs, config["profiles"].get(pid, {}), only_last=True)]
             return out
         found = await asyncio.to_thread(evaluate)
-        out = []
-        for inst, s in found:
-            rec = {"ts": q_ts, "close_ts": q_ts + M15, "inst": inst, "side": s["side"], "confirmed": 1,
-                   "price": s["price"], "ema": None, "vwap": None, "vol24h": market.vol24h.get(inst),
-                   "news": None, "profile": "soldiers_15m", "bar": "15m", "stop": s["stop"], "target": s["target"],
-                   "mtf": None}
-            rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news,profile,bar,
-                                stop,target) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                             (q_ts, q_ts + M15, inst, s["side"], 1, s["price"], None, None, rec["vol24h"], None,
-                              "soldiers_15m", "15m", s["stop"], s["target"]))
-            out.append(rec)
-        self.active_15m_ts = q_ts
-        return out
+        return [self._insert_level_signal(inst, pid, "15m", q_ts, M15, s) for inst, pid, s in found]
+
+    def _insert_level_signal(self, inst: str, pid: str, bar: str, ts: int, bar_ms: int, s: dict) -> dict:
+        """Salva e restituisce un segnale di un profilo con stop/target (Trend 1h, 3 soldati, libreria)."""
+        rec = {"ts": ts, "close_ts": ts + bar_ms, "inst": inst, "side": s["side"], "confirmed": 1, "price": s["price"],
+               "ema": s.get("ema"), "vwap": s.get("vwap"), "vol24h": market.vol24h.get(inst), "news": None,
+               "profile": pid, "bar": bar, "stop": s["stop"], "target": s["target"], "mtf": None}
+        rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news,profile,bar,
+                            stop,target) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         (ts, ts + bar_ms, inst, s["side"], 1, s["price"], rec["ema"], rec["vwap"], rec["vol24h"], None,
+                          pid, bar, s["stop"], s["target"]))
+        return rec
 
     async def _scan_hour(self, hour_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura dell'ora: aggiorna le candele 1h di ogni strumento e, se il profilo è acceso, cerca i segnali."""
@@ -276,27 +281,24 @@ class Scanner:
                     except Exception as e:
                         log.warning("candele 1h %s: %s", inst, e)
             await asyncio.gather(*(fetch(i) for i in missing))
-        if not self.enabled("trend_1h"):
+        lib_on = [pid for pid, d in LIB_PROFILES.items() if d["bar"] == "1H" and self.enabled(pid)]
+        tr_on = self.enabled("trend_1h")
+        self.active_h1_ts = hour_ts
+        if not tr_on and not lib_on:
             return []
         params = dict(config["profiles"].get("trend_1h", {}))
         ready = [(i, self.h1[i]) for i in insts if self.h1.get(i) and self.h1[i][-1][0] == hour_ts]
 
         def evaluate():
-            return [(inst, s) for inst, h in ready for s in trend_signals(h, params, only_last=True)]
+            out = []
+            for inst, h in ready:
+                if tr_on:
+                    out += [(inst, "trend_1h", s) for s in trend_signals(h, params, only_last=True)]
+                for pid in lib_on:
+                    out += [(inst, pid, s) for s in lib_signals(pid, h, config["profiles"].get(pid, {}), only_last=True)]
+            return out
         found = await asyncio.to_thread(evaluate)
-        out = []
-        for inst, s in found:
-            rec = {"ts": hour_ts, "close_ts": hour_ts + H1, "inst": inst, "side": s["side"], "confirmed": 1,
-                   "price": s["price"], "ema": s["ema"], "vwap": s["vwap"], "vol24h": market.vol24h.get(inst),
-                   "news": None, "profile": "trend_1h", "bar": "1H", "stop": s["stop"], "target": s["target"],
-                   "mtf": None}
-            rec["id"] = db.x("""INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,ema,vwap,vol24h,news,profile,bar,
-                                stop,target) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                             (hour_ts, hour_ts + H1, inst, s["side"], 1, s["price"], s["ema"], s["vwap"],
-                              rec["vol24h"], None, "trend_1h", "1H", s["stop"], s["target"]))
-            out.append(rec)
-        self.active_h1_ts = hour_ts
-        return out
+        return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found]
 
     async def _attach_mtf(self, s: dict):
         """Allineamento del segnale con i timeframe superiori: chiusura ed EMA9 rispetto al VWAP su 15m e 1h."""
@@ -387,10 +389,13 @@ class Scanner:
         """Segnale confermato sulla stessa coppia e direzione nelle ultime candele (per collegarlo a un trade)."""
         now = now_ms()
         since = (now // BAR) * BAR - bars * BAR
-        r = db.q("""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
-                    AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?) OR (profile='trend_1h' AND close_ts>=?)
-                         OR (profile='soldiers_15m' AND close_ts>=?))
-                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, now - H1, now - M15))
+        p1 = [k for k, v in PROFILES.items() if v["bar"] == "1H"]
+        p15 = [k for k, v in PROFILES.items() if v["bar"] == "15m"]
+        r = db.q(f"""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
+                    AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?)
+                         OR (profile IN ({",".join("?" * len(p1))}) AND close_ts>=?)
+                         OR (profile IN ({",".join("?" * len(p15))}) AND close_ts>=?))
+                    ORDER BY close_ts DESC LIMIT 1""", (inst, side, since, *p1, now - H1, *p15, now - M15))
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
@@ -446,12 +451,11 @@ class Scanner:
             if "ema_vwap_3m" in on:
                 act.append("(COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts=?)")
                 args.append(self.active_ts or -1)
-            if "trend_1h" in on:
-                act.append("(profile='trend_1h' AND ts=?)")
-                args.append(self.active_h1_ts)
-            if "soldiers_15m" in on:
-                act.append("(profile='soldiers_15m' AND ts=?)")
-                args.append(self.active_15m_ts)
+            for pid in on:
+                if pid == "ema_vwap_3m":
+                    continue
+                act.append("(profile=? AND ts=?)")
+                args += [pid, self.active_h1_ts if PROFILES[pid]["bar"] == "1H" else self.active_15m_ts]
             where.append("(" + (" OR ".join(act) or "0") + ")")
         if before:
             where.append("ts<?")

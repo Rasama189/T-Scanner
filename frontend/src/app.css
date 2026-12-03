@@ -1768,3 +1768,6 @@
   height: 26px;
   text-align: right;
 }
+.prof-desc.prof-warn {
+  color: var(--sodium);
+}

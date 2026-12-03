@@ -9,6 +9,7 @@ import asyncio
 import logging
 import time
 
+from backend.backtest import strategies as lib
 from backend.backtest.engine import BAR_MS, Params, aggregate, run_instrument, summarize
 from backend.config import config
 from backend.hub import hub
@@ -106,7 +107,7 @@ class Backtester:
             src = SOURCE[p.bar]
             end = (now_ms() // BAR_MS[src]) * BAR_MS[src]  # candela in formazione esclusa
             start = (end // DAY - days) * DAY  # inizio a mezzanotte UTC: VWAP di sessione completo
-            warm_bars = max(250, p.trend_len + 50)
+            warm_bars = max(250, p.trend_len + 50, lib.warm_bars(p.entry, p.sp) if p.entry in lib.STRATEGIES else 0)
             load_from = (start - warm_bars * bar_ms) // DAY * DAY
             results = []
             for k, inst in enumerate(names):

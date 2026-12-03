@@ -217,7 +217,7 @@ function ProfileBar() {
           <button key={p.id} className={`prof-pill ${on ? 'on' : ''}`} aria-pressed={on}
             title={`${p.name}: ${on ? 'acceso, clic per spegnere' : 'spento, clic per accendere'}\n${p.desc}`}
             onClick={() => saveProfile(p.id, { enabled: !on })}>
-            <span className="prof-dot" />{p.name}
+            <span className="prof-dot" />{p.pill ?? p.name}
           </button>
         )
       })}
@@ -251,6 +251,16 @@ function ProfilesPanel() {
               </span>
             </label>
             <p className="faint prof-desc">{p.desc}</p>
+            {p.stats && (
+              <div className="prof-params">
+                <p className={`prof-desc ${p.stats.robust ? '' : 'prof-warn'}`}>
+                  {p.stats.robust ? 'Backtest' : 'Non ha retto la verifica del Backtest'} · selezione: {p.stats.is} · verifica: {p.stats.oos}
+                </p>
+                <Seg full size="sm" value={profiles?.[p.id]?.sides ?? 'both'} onChange={(v) => saveProfile(p.id, { sides: v })} options={[
+                  { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo long' }, { v: 'short', label: 'Short', title: 'Solo short' },
+                ]} />
+              </div>
+            )}
             {p.id === 'trend_1h' && tr && (
               <div className="prof-params">
                 <ParamNum label="EMA d'ingresso" value={tr.ema_len} onCommit={(v) => setTr({ ema_len: v })} />
