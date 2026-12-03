@@ -108,6 +108,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   const replay = useStore((s) => s.replay.active)
   const acc = useStore((s) => s.paper[s.replay.active ? 'replay' : 'live'])
   const tracked = useStore((s) => s.tracked)
+  const active = useStore((s) => s.active)
   const bigUsd = useStore((s) => s.settings?.orderflow.big_trade_usd ?? 50000)
   const bigRef = useRef(bigUsd)
   bigRef.current = bigUsd
@@ -299,7 +300,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const sig = JSON.stringify([d.inst, d.structVersion, replay, linesVer, tk.sl, tk.tp,
         p0 && [p0.side, p0.qty, p0.entry, p0.sl, p0.tp, p0.liq && Math.round(p0.liq / (d.instrument?.tickSz ?? 0.01))],
         acc?.orders.filter((o) => o.inst === d.inst).map((o) => [o.id, o.px, o.trigger, o.triggered, o.qty]),
-        tracked.filter((t) => t.inst === d.inst).map((t) => [t.id, t.entry_px])])
+        tracked.filter((t) => t.inst === d.inst).map((t) => [t.id, t.entry_px, t.stop, t.target]),
+        active.filter((x) => x.inst === d.inst && x.profile === 'trend_1h').map((x) => x.id)])
       if (sig === linesSig.current) return
       linesSig.current = sig
     }
@@ -475,8 +477,30 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     if (!replay) for (const t of tracked.filter((t) => t.inst === inst)) {
       staticLines.current.push(mk(t.entry_px, 'rgba(179,169,145,0.9)', LineStyle.LargeDashed, `Seguita ${t.side === 'long' ? 'L' : 'S'}`))
     }
+    // stop e target suggeriti dal profilo Trend 1h: della posizione seguita (se non c'è già la posizione paper con i
+    // suoi livelli) oppure del segnale attivo su questa coppia
+    if (!replay) {
+      const own = tracked.find((t) => t.inst === inst && t.profile === 'trend_1h' && t.stop != null && t.target != null)
+      const sig = active.find((x) => x.inst === inst && x.profile === 'trend_1h' && x.stop != null && x.target != null)
+      const src = own ?? sig
+      const show = src && !(pos && pos.sl && pos.tp)
+      if (show) {
+        const label = own ? 'seguita 1h' : `segnale 1h ${src.side === 'long' ? 'L' : 'S'}`
+        staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `SL ${label}`))
+        staticLines.current.push(mk(src.target!, 'rgba(92,201,138,0.8)', LineStyle.LargeDashed, `TP ${label}`))
+      }
+      // la scala dei prezzi si allarga per far stare in vista stop e target suggeriti
+      const lv = show ? [src.stop!, src.target!] : []
+      a.candles.applyOptions({
+        autoscaleInfoProvider: (orig: () => any) => {
+          const r = orig()
+          if (!r || !lv.length) return r
+          return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...lv), maxValue: Math.max(r.priceRange.maxValue, ...lv) } }
+        },
+      })
+    }
     dirty.current = true
-  }, [acc, tracked, replay, store.get().structVersion, tk.sl, tk.tp, linesVer])
+  }, [acc, tracked, active, replay, store.get().structVersion, tk.sl, tk.tp, linesVer])
 
   // ------------------------------------------------------------- disegno dei livelli
   useEffect(() => {
