@@ -16,7 +16,12 @@ interface Form {
   ema_len: number
   confirm: boolean
   sides: 'both' | 'long' | 'short'
-  exit: 'ema' | 'vwap' | 'atr'
+  exit: 'ema' | 'vwap' | 'atr' | 'pattern'
+  entry: 'ema_vwap' | 'soldiers'
+  body_atr: number
+  wick_max: number
+  context: 'none' | 'pullback'
+  r_target: number
   atr_stop: number
   atr_target: number
   max_bars: number
@@ -37,6 +42,7 @@ const DEFAULT: Form = {
   universe: 'chart', top: 10, list: '', days: 30, bar: '3m', ema_len: 9, confirm: true, sides: 'both', exit: 'ema',
   atr_stop: 1.5, atr_target: 3, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
   atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off', leverage: 1, margin_pct: 100,
+  entry: 'ema_vwap', body_atr: 0.5, wick_max: 0.35, context: 'none', r_target: 2,
 }
 
 function loadForm(): Form {
@@ -89,6 +95,7 @@ export function Backtest() {
       bar: f.bar, ema_len: f.ema_len, confirm: f.confirm, sides: f.sides, exit: f.exit, atr_stop: f.atr_stop,
       atr_target: f.atr_target, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
       vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf, leverage: f.leverage, margin_pct: f.margin_pct,
+      entry: f.entry, body_atr: f.body_atr, wick_max: f.wick_max, context: f.context, r_target: f.r_target,
       hour_from: f.hours ? f.hour_from : null, hour_to: f.hours ? f.hour_to : null,
     }
     setBusy(true)
@@ -145,8 +152,23 @@ export function Backtest() {
               <p className="faint bt-hint">La prima volta scarica lo storico da OKX (circa 20 s per coppia ogni 30 giorni sul 3m), poi resta in cache.</p>
             </Group>
             <Group title="Ingresso">
-              <Field label="EMA"><NumIn value={f.ema_len} onChange={(v) => set('ema_len', v)} /></Field>
-              <label className="check"><input type="checkbox" checked={f.confirm} onChange={(e) => set('confirm', e.target.checked)} />Conferma in chiusura (come lo scanner)</label>
+              <Seg full size="sm" value={f.entry} onChange={(v) => set('entry', v)} options={[
+                { v: 'ema_vwap', label: 'EMA/VWAP', title: 'Incrocio EMA/VWAP, come lo scanner' },
+                { v: 'soldiers', label: '3 soldati / 3 corvi', title: 'Three White Soldiers (long) e Three Black Crows (short)' },
+              ]} />
+              {f.entry === 'soldiers' ? (
+                <>
+                  <Field label="Corpo minimo" hint="Di ognuna delle tre candele, in ATR"><NumIn value={f.body_atr} step={0.1} suffix="×" onChange={(v) => set('body_atr', v)} /></Field>
+                  <Field label="Ombra contraria max." hint="Quota del range della candela"><NumIn value={Math.round(f.wick_max * 100)} step={5} suffix="%" onChange={(v) => set('wick_max', Math.max(0, Math.min(100, v)) / 100)} /></Field>
+                  <label className="check"><input type="checkbox" checked={f.context === 'pullback'} onChange={(e) => set('context', e.target.checked ? 'pullback' : 'none')} />Solo dopo un movimento contrario (inversione)</label>
+                  <Field label="EMA" hint="Per l'uscita su EMA"><NumIn value={f.ema_len} onChange={(v) => set('ema_len', v)} /></Field>
+                </>
+              ) : (
+                <>
+                  <Field label="EMA"><NumIn value={f.ema_len} onChange={(v) => set('ema_len', v)} /></Field>
+                  <label className="check"><input type="checkbox" checked={f.confirm} onChange={(e) => set('confirm', e.target.checked)} />Conferma in chiusura (come lo scanner)</label>
+                </>
+              )}
               <Seg full size="sm" value={f.sides} onChange={(v) => set('sides', v)} options={[{ v: 'both', label: 'Entrambi', title: 'Long e short' }, { v: 'long', label: 'Solo long' }, { v: 'short', label: 'Solo short' }]} />
             </Group>
             <Group title="Uscita (chiusura oltre la linea, o stop/target)">
@@ -154,7 +176,11 @@ export function Backtest() {
                 { v: 'ema', label: 'EMA', title: 'Regola attuale: una candela chiude oltre l’EMA' },
                 { v: 'vwap', label: 'VWAP', title: 'Una candela chiude oltre il VWAP' },
                 { v: 'atr', label: 'Stop/target', title: 'Stop e target in multipli di ATR(14)' },
+                { v: 'pattern', label: 'Pattern', title: 'Stop oltre l’estremo delle ultime tre candele, target in multipli del rischio' },
               ]} />
+              {f.exit === 'pattern' && (
+                <Field label="Target × rischio" hint="Stop oltre le tre candele del segnale"><NumIn value={f.r_target} step={0.5} onChange={(v) => set('r_target', v)} /></Field>
+              )}
               {f.exit === 'atr' && (
                 <div className="bt-two">
                   <Field label="Stop × ATR"><NumIn value={f.atr_stop} step={0.1} onChange={(v) => set('atr_stop', v)} /></Field>
@@ -224,7 +250,7 @@ function Results({ r, prev, shown, more, onPick }: { r: any; prev: any; shown: n
   return (
     <div className="bt-results">
       <div className="bt-meta faint num">
-        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · margine {num(r.params.margin_pct ?? 100, 0)}% per trade · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
+        {r.insts.length === 1 ? shortInst(r.insts[0]) : `${r.insts.length} strumenti`} · {r.params.entry === 'soldiers' ? '3 soldati / 3 corvi · ' : ''}{r.params.bar === '1H' ? '1h' : r.params.bar === '4H' ? '4h' : r.params.bar} · {r.days} giorni · leva x{num(r.params.leverage ?? 1, 0)} · margine {num(r.params.margin_pct ?? 100, 0)}% per trade · commissione {num(r.params.fee_pct, 3)}% per lato · {num(r.seconds, 1)} s
       </div>
       {Object.keys(r.errors).length > 0 && <p className="bt-err">Storico non disponibile per: {Object.keys(r.errors).map(shortInst).join(', ')}</p>}
       <div className="stats num bt-stats">

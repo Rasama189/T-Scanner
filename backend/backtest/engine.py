@@ -21,7 +21,9 @@ from dataclasses import asdict, dataclass, fields
 from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
 
 BAR_MS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1H": 3_600_000, "4H": 14_400_000}
-EXITS = ("ema", "vwap", "atr")
+EXITS = ("ema", "vwap", "atr", "pattern")
+ENTRIES = ("ema_vwap", "soldiers")
+CONTEXTS = ("none", "pullback")
 SIDES = ("both", "long", "short")
 MTF = ("off", "15m", "1H", "both")
 EXIT_REASON = {"ema": "chiusura oltre EMA", "vwap": "chiusura oltre VWAP"}
@@ -49,6 +51,12 @@ class Params:
     leverage: float = 1.0  # x1–x10, margine isolato
     margin_pct: float = 100.0  # quota del capitale impegnata come margine in ogni trade (è il massimo che si può perdere)
     mmr_pct: float = 0.5  # margine di mantenimento in % del nozionale (OKX, primo scaglione: circa 0,4–0,5%)
+    # ingresso: incrocio EMA/VWAP (scanner) oppure Three White Soldiers / Three Black Crows
+    entry: str = "ema_vwap"
+    body_atr: float = 0.5  # corpo minimo di ognuna delle tre candele, in multipli di ATR(14)
+    wick_max: float = 0.35  # ombra contro la direzione al massimo questa quota del range della candela
+    context: str = "none"  # "pullback": solo dopo un movimento contrario (chiusura prima del pattern vs 10 candele prima)
+    r_target: float = 2.0  # uscita "pattern": stop oltre l'estremo delle tre candele, target a N volte il rischio
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Params":
@@ -62,6 +70,13 @@ class Params:
             raise ValueError(f"Direzione non valida: {p.sides}")
         if p.mtf not in MTF:
             raise ValueError(f"Filtro multi-timeframe non valido: {p.mtf}")
+        if p.entry not in ENTRIES:
+            raise ValueError(f"Ingresso non valido: {p.entry}")
+        if p.context not in CONTEXTS:
+            raise ValueError(f"Contesto non valido: {p.context}")
+        p.body_atr = max(0.0, min(5.0, float(p.body_atr)))
+        p.wick_max = max(0.0, min(1.0, float(p.wick_max)))
+        p.r_target = max(0.2, min(20.0, float(p.r_target)))
         p.ema_len = max(2, min(200, int(p.ema_len)))
         p.trend_len = max(0, min(1000, int(p.trend_len or 0)))
         p.max_bars = max(0, int(p.max_bars or 0))
@@ -147,6 +162,42 @@ def htf_alignment(candles: list[list[float]], bar_ms: int, htf_ms: int) -> list[
     return out
 
 
+def soldiers_side(candles: list[list[float]], atr: list[float], i: int, p: Params) -> int:
+    """Three White Soldiers (+1) o Three Black Crows (-1) sulle candele i-2, i-1, i; 0 se non c'è.
+
+    Tre candele dello stesso colore con chiusure crescenti (decrescenti), corpo di almeno `body_atr` ATR ciascuna,
+    ombra contro la direzione al massimo `wick_max` del range, e ogni apertura dentro il corpo della candela prima.
+    L'ATR è quello della candela prima del pattern, così il pattern stesso non gonfia la soglia."""
+    if i < 3:
+        return 0
+    a = atr[i - 3]
+    if math.isnan(a) or a <= 0:
+        return 0
+    k3 = candles[i - 2:i + 1]
+    for side in (1, -1):
+        ok = True
+        for j, (_, o, h, l, c, _) in enumerate(k3):
+            body = side * (c - o)
+            rng = h - l
+            if body <= 0 or body < p.body_atr * a or rng <= 0:
+                ok = False
+                break
+            wick = (h - c) if side == 1 else (c - l)  # ombra contro la direzione: sopra per i long, sotto per gli short
+            if wick > p.wick_max * rng:
+                ok = False
+                break
+            if j:
+                po, pc = k3[j - 1][1], k3[j - 1][4]
+                if side * (c - pc) <= 0 or not (min(po, pc) <= o <= max(po, pc)):
+                    ok = False
+                    break
+        if ok:
+            if p.context == "pullback" and (i < 13 or side * (candles[i - 3][4] - candles[i - 13][4]) >= 0):
+                return 0
+            return side
+    return 0
+
+
 # ------------------------------------------------------------------ simulazione
 def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: int = 0) -> dict:
     """Simula la strategia su uno strumento. Le candele prima di `start_ts` servono solo a scaldare gli indicatori."""
@@ -159,7 +210,8 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
     cl = [c[4] for c in candles]
     ema = ema_series(cl, p.ema_len)
     vw = vwap_series(candles)
-    atr = atr_series(candles) if (p.exit == "atr" or p.atr_min_pct > 0) else None
+    soldiers = p.entry == "soldiers"
+    atr = atr_series(candles) if (p.exit == "atr" or p.atr_min_pct > 0 or soldiers) else None
     rvol = rvol_series(candles) if p.rvol_min > 0 else None
     trend = ema_series(cl, p.trend_len) if p.trend_len > 1 else None
     mtf = []
@@ -217,7 +269,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             stop_first = st is not None and lq is not None and side * (st - lq) > 0  # lo stop è più vicino della liquidazione
             if lq is not None and not stop_first and side * ((l if side == 1 else h) - lq) <= 0:
                 close(i, o if side * (o - lq) <= 0 else lq, "liquidazione")
-            elif p.exit == "atr":
+            elif p.exit in ("atr", "pattern"):
                 tg = pos["target"]
                 if side * (o - st) <= 0:
                     close(i, o, "stop (gap)")
@@ -238,11 +290,16 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
         if ts < start_ts:
             continue
         e0, e1, v0, v1 = ema[i - 1], ema[i], vw[i - 1], vw[i]
-        if any(math.isnan(x) for x in (e0, e1, v0, v1)):
-            continue
-        side = 1 if crossover(e0, e1, v0, v1) else -1 if crossunder(e0, e1, v0, v1) else 0
-        if not side or (p.confirm and side * (c - e1) <= 0):
-            continue
+        if soldiers:
+            side = soldiers_side(candles, atr, i, p)
+            if not side:
+                continue
+        else:
+            if any(math.isnan(x) for x in (e0, e1, v0, v1)):
+                continue
+            side = 1 if crossover(e0, e1, v0, v1) else -1 if crossunder(e0, e1, v0, v1) else 0
+            if not side or (p.confirm and side * (c - e1) <= 0):
+                continue
         if (p.sides == "long" and side == -1) or (p.sides == "short" and side == 1):
             continue
         funnel["signals"] += 1
@@ -259,10 +316,19 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             funnel["taken"] -= 1
             funnel["blocked"]["ATR non pronto"] = funnel["blocked"].get("ATR non pronto", 0) + 1
             continue
+        stop = target = None
+        if p.exit == "atr":
+            stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
+        elif p.exit == "pattern":
+            # stop oltre l'estremo delle ultime tre candele (il pattern), target a N volte il rischio
+            ext = min(x[3] for x in candles[i - 2:i + 1]) if side == 1 else max(x[2] for x in candles[i - 2:i + 1])
+            risk = side * (c - ext)
+            if risk <= 0:
+                funnel["taken"] -= 1
+                continue
+            stop, target = ext, c + side * p.r_target * risk
         pos = {"side": side, "entry_px": c, "i": i, "entry_ts": int(ts) + bar_ms, "mfe": 0.0, "mae": 0.0,
-               "liq": c * (1 - side * liq_move) if liq_move > 0 else None,
-               "stop": c - side * p.atr_stop * a if p.exit == "atr" else None,
-               "target": c + side * p.atr_target * a if p.exit == "atr" else None}
+               "liq": c * (1 - side * liq_move) if liq_move > 0 else None, "stop": stop, "target": target}
     if pos:
         close(n - 1, candles[-1][4], "fine periodo")
     return {"inst": inst, "trades": trades, "funnel": funnel}

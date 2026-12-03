@@ -178,3 +178,58 @@ def test_margin_fraction_scales_capital():
     full = monte_carlo([10.0] * 9 + [-100.0], sims=500)
     part = monte_carlo([10.0] * 9 + [-100.0], sims=500, margin_pct=10)
     assert part["p_ruin"] == 0 and full["p_ruin"] > 0
+
+
+def _flat(n=40, px=100.0):
+    # candele tranquille con range 1 (ATR circa 1) per scaldare l'ATR
+    return [[DAY + i * BAR, px, px + 0.5, px - 0.5, px, 1.0] for i in range(n)]
+
+
+def _soldiers(cs, side=1, body=1.0, wick=0.1, inside=True):
+    t = cs[-1][0]
+    c = cs[-1][4]
+    out = list(cs)
+    o = c
+    for k in range(3):
+        cl = o + side * body
+        hi, lo = (cl + wick, o - 0.05) if side == 1 else (o + 0.05, cl - wick)
+        out.append([t + (k + 1) * BAR, o, hi, lo, cl, 1.0])
+        o = (o + cl) / 2 if inside else cl + side * 0.3  # apertura dentro (o fuori) il corpo precedente
+    return out
+
+
+def test_three_soldiers_and_crows_detected():
+    from backend.backtest.engine import soldiers_side
+    p = Params(entry="soldiers", body_atr=0.5, wick_max=0.35)
+    for side in (1, -1):
+        cs = _soldiers(_flat(), side)
+        atr = atr_series(cs)
+        assert soldiers_side(cs, atr, len(cs) - 1, p) == side
+        assert soldiers_side(cs, atr, len(cs) - 2, p) == 0  # servono tutte e tre
+
+
+def test_three_soldiers_rules_reject():
+    from backend.backtest.engine import soldiers_side
+    p = Params(entry="soldiers", body_atr=0.5, wick_max=0.35)
+    for cs in (_soldiers(_flat(), 1, body=0.2),  # corpi troppo piccoli rispetto all'ATR
+               _soldiers(_flat(), 1, wick=3.0),  # ombra superiore lunga
+               _soldiers(_flat(), 1, inside=False)):  # aperture fuori dal corpo precedente
+        assert soldiers_side(cs, atr_series(cs), len(cs) - 1, p) == 0
+    # contesto "pullback": sui soldati serve un ribasso prima
+    cs = _soldiers(_flat(), 1)
+    assert soldiers_side(cs, atr_series(cs), len(cs) - 1, Params(entry="soldiers", context="pullback")) == 0
+    down = [[DAY + i * BAR, 120 - i, 120.5 - i, 119.5 - i, 120 - i, 1.0] for i in range(40)]
+    cs = _soldiers(down, 1)
+    assert soldiers_side(cs, atr_series(cs), len(cs) - 1, Params(entry="soldiers", context="pullback")) == 1
+
+
+def test_pattern_exit_stop_beyond_pattern_and_r_target():
+    cs = _soldiers(_flat(), 1)
+    ep = cs[-1][4]
+    low = min(c[3] for c in cs[-3:])
+    t0 = cs[-1][0]
+    cs.append([t0 + BAR, ep, ep + 10, ep - 0.1, ep + 5, 1.0])  # tocca il target
+    tr = run_instrument("X", cs, Params(entry="soldiers", exit="pattern", r_target=2, fee_pct=0))["trades"]
+    assert tr and tr[0]["entry_px"] == ep
+    assert tr[0]["reason"] == "target"
+    assert tr[0]["exit_px"] == pytest.approx(ep + 2 * (ep - low))
