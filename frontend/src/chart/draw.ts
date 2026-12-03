@@ -540,79 +540,79 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const liveFrom = d.big.length ? d.big[0].ts : Infinity
   const all = d.bigHist.length ? [...d.bigHist.filter((t) => t.ts < liveFrom), ...d.big] : d.big
   const visible = all.filter((t) => t.usd >= threshold && t.ts >= m.from - d.barMs && t.ts <= m.to + d.barMs)
-  g.font = '600 9.5px Archivo'
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
+  if (!visible.length) return
 
-  if (m.spacing >= BIG_GROUP_SPACING) {
-    // zoom avanti: un cerchio per ogni esecuzione grande
-    for (const t of visible) {
-      const x = m.xt(t.ts)
-      const y = m.y(t.px)
-      if (x == null || y == null) continue
-      const r = Math.max(4, Math.min(28, Math.sqrt(t.usd / threshold) * 5))
-      const col = t.side > 0 ? C.long : C.short
-      g.fillStyle = col + '0.16)'
-      g.strokeStyle = col + '0.9)'
-      g.lineWidth = 1.3
-      g.beginPath()
-      g.arc(x, y, r, 0, Math.PI * 2)
-      g.fill()
-      g.stroke()
-      if (r >= 11) {
-        g.fillStyle = C.bone + '0.95)'
-        g.fillText(compact(t.usd), x, y)
-      }
-    }
-    g.lineWidth = 1
-    return
-  }
-
-  // zoom indietro: un solo cerchio per candela, al prezzo medio dei big trade,
-  // grande quanto il totale, con l'anello diviso tra acquisti (verde) e vendite (rosso)
-  const groups = new Map<number, { buy: number; sell: number; pv: number; usd: number }>()
+  // Raggruppa per candela e, da vicino, per fasce di prezzo di pochi pixel: le esecuzioni vicine diventano un solo
+  // cerchio (grande quanto il totale, anello diviso tra acquisti e vendite) invece di una nuvola di cerchi sovrapposti.
+  const zoomed = m.spacing >= BIG_GROUP_SPACING
+  const BAND = 16 // px
+  const groups = new Map<string, { k: number; buy: number; sell: number; pv: number; usd: number; tv: number }>()
   for (const t of visible) {
     const k = t.ts - (t.ts % d.barMs)
-    const gr = groups.get(k) ?? { buy: 0, sell: 0, pv: 0, usd: 0 }
+    const y = m.y(t.px)
+    if (y == null) continue
+    const key = zoomed ? `${k}:${Math.round(y / BAND)}` : String(k)
+    const gr = groups.get(key) ?? { k, buy: 0, sell: 0, pv: 0, usd: 0, tv: 0 }
     if (t.side > 0) gr.buy += t.usd
     else gr.sell += t.usd
     gr.pv += t.px * t.usd
+    gr.tv += t.ts * t.usd
     gr.usd += t.usd
-    groups.set(k, gr)
+    groups.set(key, gr)
   }
-  const rMax = Math.max(5, Math.min(26, 4 + m.spacing * 1.4))
-  for (const [k, gr] of groups) {
-    const x = m.x(k)
+  const list = [...groups.values()].sort((a, b) => b.usd - a.usd)
+  // etichetta solo sui gruppi più grandi in vista
+  const labelMin = list[Math.min(list.length, 6) - 1].usd
+  const rMax = zoomed ? 16 : Math.max(5, Math.min(16, 3 + m.spacing * 0.9))
+  g.font = '600 9.5px Archivo'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  // dal più grande al più piccolo: i piccoli restano visibili sopra
+  const drawn: { x: number; y: number; r: number; usd: number }[] = []
+  for (const gr of list) {
+    const x = zoomed ? m.xt(gr.tv / gr.usd) : m.x(gr.k)
     const y = m.y(gr.pv / gr.usd)
     if (x == null || y == null) continue
-    const r = Math.max(4, Math.min(rMax, Math.sqrt(gr.usd / threshold) * 4))
+    const r = Math.max(3.5, Math.min(rMax, Math.sqrt(gr.usd / threshold) * 3.5))
     const buyShare = gr.buy / gr.usd
     const dom = buyShare >= 0.5 ? C.long : C.short
-    g.fillStyle = dom + '0.18)'
+    const strong = gr.usd >= labelMin
+    g.fillStyle = dom + (strong ? '0.16)' : '0.08)')
     g.beginPath()
     g.arc(x, y, r, 0, Math.PI * 2)
     g.fill()
-    // anello: arco verde per la quota di acquisti, rosso per le vendite (partendo dall'alto)
     const start = -Math.PI / 2
     const split = start + buyShare * Math.PI * 2
-    g.lineWidth = r >= 10 ? 2.4 : 1.6
+    g.lineWidth = r >= 10 ? 1.8 : 1.2
+    const a = strong ? '0.9)' : '0.55)'
     if (gr.buy > 0) {
-      g.strokeStyle = C.long + '0.95)'
+      g.strokeStyle = C.long + a
       g.beginPath()
       g.arc(x, y, r, start, split)
       g.stroke()
     }
     if (gr.sell > 0) {
-      g.strokeStyle = C.short + '0.95)'
+      g.strokeStyle = C.short + a
       g.beginPath()
       g.arc(x, y, r, split, start + Math.PI * 2)
       g.stroke()
     }
-    if (r >= 12) {
-      g.fillStyle = C.bone + '0.95)'
-      g.fillText(compact(gr.usd), x, y)
-    }
+    drawn.push({ x, y, r, usd: gr.usd })
   }
+  // etichette accanto al cerchio (non dentro, dove coprirebbero le candele), senza sovrapporsi tra loro
+  g.textAlign = 'left'
+  const boxes: { x0: number; x1: number; y0: number; y1: number }[] = []
+  for (const c of drawn) {
+    if (c.usd < labelMin) continue
+    const txt = compact(c.usd)
+    const w = g.measureText(txt).width
+    const bx = { x0: c.x + c.r + 3, x1: c.x + c.r + 5 + w, y0: c.y - 6, y1: c.y + 6 }
+    if (boxes.some((b) => bx.x0 < b.x1 && bx.x1 > b.x0 && bx.y0 < b.y1 && bx.y1 > b.y0)) continue
+    boxes.push(bx)
+    g.fillStyle = C.bone + '0.85)'
+    g.fillText(txt, bx.x0, c.y)
+  }
+  g.textAlign = 'center'
   g.lineWidth = 1
 }
 
