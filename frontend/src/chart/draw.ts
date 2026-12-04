@@ -3,7 +3,7 @@ import { P } from '../lib/indParams'
 import type { ChartData } from '../lib/chartData'
 import {
   aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
-  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, swingPivots, type Pivot } from '../lib/orderflow'
+  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
 import { compact, hhmm, px } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
 import type { CandleColors } from '../lib/types'
@@ -503,20 +503,34 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
         g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : inLvn(l.p) ? lc + '0.85)' : C.vwap + '0.32)'
         g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
       }
-      // linea del low volume node: dal profilo fino al bordo destro, col prezzo
+      // linee dei nodi: dal profilo fino al bordo destro, col prezzo
       const tick = d.instrument?.tickSz
-      for (const n of lvns) {
-        const y = m.y(n.p)
-        if (y == null || y < 0 || y > m.height) continue
+      const hvns = highVolumeNodesOutsideVA(pr, step, P().hvnPct)
+      const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
+      const nodeLine = (p: number, col: string, name: string) => {
+        const y = m.y(p)
+        if (y == null || y < 0 || y > m.height) return
         const yy = Math.round(y) + 0.5
-        g.strokeStyle = lc + '0.9)'
+        g.strokeStyle = col + '0.9)'
         g.lineWidth = 1
         g.beginPath()
         g.moveTo(x0, yy)
         g.lineTo(m.width, yy)
         g.stroke()
-        label(g, `LVN ${px(n.p, tick)}`, m.width - 4, yy - 4, lc + '0.95)', 'right')
+        label(g, `${name} ${px(p, tick)}`, m.width - 4, yy - 4, col + '0.95)', 'right')
       }
+      // barra del picco nel colore dell'HVN
+      for (const h of hvns) {
+        const l = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
+        const y0 = m.y(l ? l.p + step : h.p + step / 2)
+        const y1 = m.y(l ? l.p : h.p - step / 2)
+        if (l && y0 != null && y1 != null) {
+          g.fillStyle = hc + '0.9)'
+          g.fillRect(x0, y0, (l.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
+        }
+      }
+      for (const n of lvns) nodeLine(n.p, lc, 'LVN')
+      for (const h of hvns) nodeLine(h.p, hc, 'HVN')
       label(g, `profilo ancorato ${hhmm(lo)}–${hhmm(hi + d.barMs)}`, xa - m.spacing / 2 + 4, 14, C.vwap + '0.9)', 'left')
     }
   }

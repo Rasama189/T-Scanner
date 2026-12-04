@@ -332,11 +332,13 @@ export const HELP: Record<string, Help> = {
     read: [
       'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
       'Low volume node (LVN): valle del profilo fra due zone con più volume, colorata e con una linea orizzontale sul livello col volume minore. Soglia (% del POC) e colore si cambiano con “Modifica”; 0% li spegne.',
+      'High volume node (HVN) fuori dalla value area: il picco di volume più alto sopra la VAH e quello sotto la VAL, solo se staccato dalla value area da una valle. Barra e linea orizzontale in un altro colore (azzurro di default), sul livello col volume maggiore del picco.',
     ],
     use: [
       'Ancoralo dall’apertura delle 9:30 di New York per vedere dove si concentra il volume dopo un breakout dell’ORB: se il prezzo ci torna, spesso trova supporto o resistenza.',
       'Ancoralo su una fase laterale per trovarne il centro di valore prima di una rottura.',
       'Gli LVN sono prezzi rifiutati: il prezzo tende ad attraversarli in fretta, oppure a reagire sul bordo. Utili come livelli per stop e target.',
+      'Gli HVN fuori dalla value area sono zone di accettazione secondarie: il prezzo che ci arriva spesso rallenta o si ferma, quindi sono buoni target e possibili supporti o resistenze.',
     ],
     limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Si rimuove con “Rimuovi profilo ancorato”.',
   },

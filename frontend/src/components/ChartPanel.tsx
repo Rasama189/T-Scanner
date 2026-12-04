@@ -278,7 +278,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="prevDay" label="Livelli di ieri" hint="max, min, POC" />
             <div className="ind-row">
               <label className="check"><input type="checkbox" checked={anchoredOn} onChange={(e) => onAnchored(e.target.checked)} />Profilo ancorato</label>
-              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}{pp.lvnPct > 0 ? ` · LVN ${pp.lvnPct}%` : ''}</span>
+              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}{pp.lvnPct > 0 ? ` · LVN ${pp.lvnPct}%` : ''}{pp.hvnPct > 0 ? ` · HVN` : ''}</span>
               <button className="ind-edit" onClick={() => setEdit('anchored')} title="Modifica i parametri: Profilo ancorato">Modifica</button>
               <HelpButton onClick={() => setHelp('anchored')} label="Profilo ancorato" />
             </div>

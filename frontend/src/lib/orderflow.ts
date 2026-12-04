@@ -159,6 +159,57 @@ export function lowVolumeNodes(pr: Profile, step: number, pct: number): Lvn[] {
   return out
 }
 
+/** Nodo ad alto volume fuori dalla value area: il picco più alto sopra la VAH e quello sotto la VAL. */
+export interface Hvn {
+  p: number // centro del livello col volume maggiore del picco
+  above: boolean // sopra la VAH (true) o sotto la VAL
+}
+
+/**
+ * Per ogni lato della value area, il picco di volume (lisciato su 3 livelli) più alto, se:
+ * è un massimo locale, vale almeno pct% del POC ed è separato dalla value area da una valle
+ * (in mezzo il volume scende sotto l'80% del picco: altrimenti è solo il bordo della value area che digrada).
+ */
+export function highVolumeNodesOutsideVA(pr: Profile, step: number, pct: number): Hvn[] {
+  if (pct <= 0 || pr.levels.length < 5 || !pr.max || pr.val == null || pr.vah == null) return []
+  const first = pr.levels[0].p
+  const n = Math.round((pr.levels[pr.levels.length - 1].p - first) / step) + 1
+  if (n > 5000) return []
+  const raw = new Float64Array(n)
+  for (const l of pr.levels) raw[Math.round((l.p - first) / step)] += l.v
+  const sm = new Float64Array(n)
+  let smMax = 0
+  for (let i = 0; i < n; i++) {
+    sm[i] = (raw[Math.max(0, i - 1)] + raw[i] + raw[Math.min(n - 1, i + 1)]) / 3
+    smMax = Math.max(smMax, sm[i])
+  }
+  const thr = smMax * (pct / 100)
+  const vaLo = Math.round((pr.val - first) / step) // primo livello dentro la VA
+  const vaHi = Math.round((pr.vah - first) / step) - 1 // ultimo livello dentro la VA
+  const out: Hvn[] = []
+  for (const above of [true, false]) {
+    let best = -1
+    // scorre dal bordo della VA verso l'esterno, tenendo il minimo incontrato (la valle)
+    let valley = Infinity
+    const from = above ? vaHi + 1 : vaLo - 1
+    const dir = above ? 1 : -1
+    for (let i = from; i >= 0 && i < n; i += dir) {
+      valley = Math.min(valley, sm[i])
+      const prev = i - dir >= 0 && i - dir < n ? sm[i - dir] : 0
+      const next = i + dir >= 0 && i + dir < n ? sm[i + dir] : 0
+      const isPeak = sm[i] >= prev && sm[i] >= next && (sm[i] > prev || sm[i] > next)
+      if (isPeak && sm[i] >= thr && valley < sm[i] * 0.8 && (best < 0 || sm[i] > sm[best])) best = i
+    }
+    if (best >= 0) {
+      // centro del livello grezzo più carico attorno al picco lisciato
+      let k = best
+      for (const j of [best - 1, best + 1]) if (j >= 0 && j < n && raw[j] > raw[k]) k = j
+      out.push({ p: first + k * step + step / 2, above })
+    }
+  }
+  return out
+}
+
 /** Footprint per una candela del timeframe visualizzato (unisce le candele 3m registrate). */
 /** Durata dei blocchi del footprint in memoria: la candela stessa fino a 30m, blocchi da 3m oltre (solo trade dal vivo). */
 export const fpMsFor = (barMs: number) => (barMs <= 1_800_000 ? barMs : 180_000)

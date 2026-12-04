@@ -23,6 +23,8 @@ export interface IndParams {
   atSignals: number
   lvnPct: number
   lvnColor: string
+  hvnPct: number
+  hvnColor: string
   pvLeft: number
   pvRight: number
   pvLines: number
@@ -34,7 +36,7 @@ export interface IndParams {
 export const DEFAULT_PARAMS: IndParams = {
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff',
+  atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
 }
 
@@ -99,8 +101,10 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     fields: [
       { key: 'lvnPct', label: 'Low volume node', hint: 'Volume al massimo in % del POC (0 = spenti)', min: 0, max: 60, step: 1, suffix: '%', int: true },
       { key: 'lvnColor', label: 'Colore dei low volume node', min: 0, max: 0, step: 0, color: true },
+      { key: 'hvnPct', label: 'High volume node fuori VA', hint: 'Picco almeno in % del POC (0 = spenti)', min: 0, max: 100, step: 5, suffix: '%', int: true },
+      { key: 'hvnColor', label: 'Colore degli high volume node', min: 0, max: 0, step: 0, color: true },
     ],
-    note: 'Un low volume node è una valle del profilo: livelli con poco volume fra due zone con più volume (le code sopra e sotto non contano). Le barre si colorano e parte una linea orizzontale sul livello col volume minore.',
+    note: 'Low volume node: valle del profilo, livelli con poco volume fra due zone con più volume (le code non contano); linea sul livello col volume minore. High volume node: il picco di volume più alto sopra la VAH e quello sotto la VAL, solo se separato dalla value area da una valle; linea sul livello col volume maggiore.',
   },
   tpo: {
     title: 'TPO',
