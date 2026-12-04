@@ -21,12 +21,14 @@ export interface IndParams {
   atPeriod: number
   atNoVol: number
   atSignals: number
+  lvnPct: number
+  lvnColor: string
 }
 
 export const DEFAULT_PARAMS: IndParams = {
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1,
+  atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff',
 }
 
 export interface ParamField {
@@ -40,6 +42,8 @@ export interface ParamField {
   int?: boolean
   /** casella sì/no, salvata come 1/0 */
   bool?: boolean
+  /** colore, salvato come #rrggbb */
+  color?: boolean
 }
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
@@ -70,6 +74,14 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     title: 'Volume profile',
     fields: [{ key: 'vaPct', label: 'Value area', hint: 'Quota del volume attorno al POC', min: 50, max: 95, step: 5, suffix: '%', int: true }],
     note: 'Vale anche per i livelli di ieri (VAH, VAL) e per il profilo ancorato.',
+  },
+  anchored: {
+    title: 'Profilo ancorato',
+    fields: [
+      { key: 'lvnPct', label: 'Low volume node', hint: 'Volume al massimo in % del POC (0 = spenti)', min: 0, max: 60, step: 1, suffix: '%', int: true },
+      { key: 'lvnColor', label: 'Colore dei low volume node', min: 0, max: 0, step: 0, color: true },
+    ],
+    note: 'Un low volume node è una valle del profilo: livelli con poco volume fra due zone con più volume (le code sopra e sotto non contano). Le barre si colorano e parte una linea orizzontale sul livello col volume minore.',
   },
   tpo: {
     title: 'TPO',

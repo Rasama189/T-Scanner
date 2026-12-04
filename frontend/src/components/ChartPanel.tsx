@@ -277,8 +277,8 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="prevDay" label="Livelli di ieri" hint="max, min, POC" />
             <div className="ind-row">
               <label className="check"><input type="checkbox" checked={anchoredOn} onChange={(e) => onAnchored(e.target.checked)} />Profilo ancorato</label>
-              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}</span>
-              <span />
+              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}{pp.lvnPct > 0 ? ` · LVN ${pp.lvnPct}%` : ''}</span>
+              <button className="ind-edit" onClick={() => setEdit('anchored')} title="Modifica i parametri: Profilo ancorato">Modifica</button>
               <HelpButton onClick={() => setHelp('anchored')} label="Profilo ancorato" />
             </div>
           </div>
@@ -306,13 +306,18 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
       </div>
       {spec.fields.map((f) => f.bool ? (
         <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
+      ) : f.color ? (
+        <label key={f.key} className="ind-param-row">
+          <span><span>{f.label}</span><span className="faint">{String(params[f.key]).toUpperCase()}</span></span>
+          <input type="color" className="ind-color" value={String(params[f.key])} onChange={(e) => onChange({ ...params, [f.key]: e.target.value })} />
+        </label>
       ) : (
-        <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={params[f.key]}
+        <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={Number(params[f.key])}
           onCommit={(v) => onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
       ))}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
-        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
+        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool && !f.color).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
         <button className="btn sm ghost" disabled={isDefault}
           onClick={() => onChange({ ...params, ...Object.fromEntries(spec.fields.map((f) => [f.key, DEFAULT_PARAMS[f.key]])) })}>Ripristina</button>
       </div>

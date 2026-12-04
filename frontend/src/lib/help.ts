@@ -315,12 +315,14 @@ export const HELP: Record<string, Help> = {
     what: 'Un volume profile calcolato solo sull’intervallo che scegli tu. Premi “Profilo ancorato” nella barra del grafico e trascina sul grafico dall’inizio alla fine dell’intervallo.',
     read: [
       'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
+      'Low volume node (LVN): valle del profilo fra due zone con più volume, colorata e con una linea orizzontale sul livello col volume minore. Soglia (% del POC) e colore si cambiano con “Modifica”; 0% li spegne.',
     ],
     use: [
       'Ancoralo dall’apertura delle 9:30 di New York per vedere dove si concentra il volume dopo un breakout dell’ORB: se il prezzo ci torna, spesso trova supporto o resistenza.',
       'Ancoralo su una fase laterale per trovarne il centro di valore prima di una rottura.',
+      'Gli LVN sono prezzi rifiutati: il prezzo tende ad attraversarli in fretta, oppure a reagire sul bordo. Utili come livelli per stop e target.',
     ],
-    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele. Si rimuove con “Rimuovi profilo ancorato”.',
+    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Si rimuove con “Rimuovi profilo ancorato”.',
   },
   dom: {
     title: 'DOM (scala prezzi)',

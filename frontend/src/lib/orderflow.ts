@@ -112,6 +112,53 @@ export function profile(candles: Candle[], fp: Map<number, Levels>, from: number
   return { levels, poc, vah, val, max, maxDelta, estimated }
 }
 
+/** Nodo a basso volume: gruppo di livelli contigui sotto la soglia, con più volume sia sopra sia sotto. */
+export interface Lvn {
+  lo: number // prezzo inferiore del gruppo
+  hi: number // prezzo superiore (lo dell'ultimo livello + step)
+  p: number // livello col volume minore (centro del suo bucket)
+}
+
+/**
+ * Low volume node di un profilo: livelli con volume (lisciato su 3 livelli) ≤ pct% del POC,
+ * esclusi i bordi del profilo (le code sopra e sotto hanno sempre poco volume e non sono "valli").
+ */
+export function lowVolumeNodes(pr: Profile, step: number, pct: number): Lvn[] {
+  if (pct <= 0 || pr.levels.length < 5 || !pr.max) return []
+  // griglia continua: i bucket senza scambi valgono 0
+  const first = pr.levels[0].p
+  const n = Math.round((pr.levels[pr.levels.length - 1].p - first) / step) + 1
+  if (n > 5000) return []
+  const raw = new Float64Array(n)
+  for (const l of pr.levels) raw[Math.round((l.p - first) / step)] += l.v
+  const sm = new Float64Array(n)
+  let smMax = 0
+  for (let i = 0; i < n; i++) {
+    const a = raw[Math.max(0, i - 1)], b = raw[i], c = raw[Math.min(n - 1, i + 1)]
+    sm[i] = (a + b + c) / 3
+    smMax = Math.max(smMax, sm[i])
+  }
+  const thr = smMax * (pct / 100)
+  const out: Lvn[] = []
+  let i = 0
+  while (i < n) {
+    if (sm[i] > thr) {
+      i++
+      continue
+    }
+    let j = i
+    let k = i
+    while (j + 1 < n && sm[j + 1] <= thr) {
+      j++
+      if (sm[j] < sm[k]) k = j
+    }
+    // valle vera: c'è volume sopra la soglia da entrambi i lati
+    if (i > 0 && j < n - 1) out.push({ lo: first + i * step, hi: first + (j + 1) * step, p: first + k * step + step / 2 })
+    i = j + 1
+  }
+  return out
+}
+
 /** Footprint per una candela del timeframe visualizzato (unisce le candele 3m registrate). */
 export function fpFor(fp: Map<number, Levels>, ts: number, barMs: number): Levels | undefined {
   if (barMs === 180_000) return fp.get(ts)
