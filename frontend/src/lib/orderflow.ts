@@ -487,6 +487,47 @@ export function oiReading(priceCh: number, oiCh: number): { text: string; tone: 
   return { text: 'prezzo e OI scendono: escono i long (anche liquidati), ribasso che si sfoga', tone: 'flat' }
 }
 
+/** Pivot di swing (come ta.pivothigh / ta.pivotlow di TradingView): la candela i è un pivot high se il suo massimo
+ * supera i massimi delle `left` candele prima ed è almeno pari a quelli delle `right` dopo (stesso col minimo per il pivot low).
+ * Un pivot esiste solo quando le `right` candele dopo sono chiuse: si conferma con quel ritardo. `closedN` = candele chiuse. */
+export interface Pivot {
+  i: number
+  high: boolean
+  p: number
+  /** indice della candela che lo rompe (massimo sopra un pivot high, minimo sotto un pivot low); null se ancora intatto */
+  broken: number | null
+}
+export function swingPivots(cs: Candle[], left: number, right: number, closedN: number): Pivot[] {
+  const out: Pivot[] = []
+  for (let i = left; i + right < closedN; i++) {
+    const h = cs[i].h
+    const l = cs[i].l
+    let isH = true
+    let isL = true
+    for (let k = 1; k <= left && (isH || isL); k++) {
+      if (cs[i - k].h >= h) isH = false
+      if (cs[i - k].l <= l) isL = false
+    }
+    for (let k = 1; k <= right && (isH || isL); k++) {
+      if (cs[i + k].h > h) isH = false
+      if (cs[i + k].l < l) isL = false
+    }
+    for (const high of [true, false]) {
+      if (high ? !isH : !isL) continue
+      const p = high ? h : l
+      let broken: number | null = null
+      for (let j = i + right + 1; j < cs.length; j++) {
+        if (high ? cs[j].h > p : cs[j].l < p) {
+          broken = j
+          break
+        }
+      }
+      out.push({ i, high, p, broken })
+    }
+  }
+  return out
+}
+
 /** AlphaTrend (KivancOzbilgic, TradingView): linea e segnali (+1 BUY, -1 SELL) come lo script Pine originale.
  * Stessa formula di backend/backtest/strategies.py (alphatrend): ATR = media semplice del true range, momentum MFI(hlc3)
  * oppure RSI della chiusura senza volumi; la linea sale solo con momentum >= 50 e scende solo sotto. */

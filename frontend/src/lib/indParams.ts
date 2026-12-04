@@ -23,12 +23,19 @@ export interface IndParams {
   atSignals: number
   lvnPct: number
   lvnColor: string
+  pvLeft: number
+  pvRight: number
+  pvLines: number
+  pvPrice: number
+  pvHighColor: string
+  pvLowColor: string
 }
 
 export const DEFAULT_PARAMS: IndParams = {
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff',
+  pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
 }
 
 export interface ParamField {
@@ -57,6 +64,18 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
       { key: 'atSignals', label: 'Mostra i segnali BUY e SELL', min: 0, max: 1, step: 1, bool: true },
     ],
     note: 'Predefiniti come il tuo TradingView: Multiplier 0,2, Common Period 28, sorgente la chiusura (usata solo con l’RSI).',
+  },
+  pivots: {
+    title: 'Pivot swing',
+    fields: [
+      { key: 'pvLeft', label: 'Candele a sinistra', hint: 'Più basse (o più alte) prima del pivot', min: 1, max: 50, step: 1, int: true },
+      { key: 'pvRight', label: 'Candele a destra', hint: 'Dopo il pivot: è anche il ritardo di conferma', min: 1, max: 50, step: 1, int: true },
+      { key: 'pvLines', label: 'Linea orizzontale fino alla rottura', min: 0, max: 1, step: 1, bool: true },
+      { key: 'pvPrice', label: 'Mostra il prezzo del pivot', min: 0, max: 1, step: 1, bool: true },
+      { key: 'pvHighColor', label: 'Colore swing high', min: 0, max: 0, step: 0, color: true },
+      { key: 'pvLowColor', label: 'Colore swing low', min: 0, max: 0, step: 0, color: true },
+    ],
+    note: 'Come ta.pivothigh e ta.pivotlow di TradingView. Un pivot compare solo quando sono chiuse le candele a destra: con 5 arriva 5 candele dopo il massimo o il minimo.',
   },
   ema: {
     title: 'EMA',

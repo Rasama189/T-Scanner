@@ -3,7 +3,7 @@ import { P } from '../lib/indParams'
 import type { ChartData } from '../lib/chartData'
 import {
   aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
-  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes } from '../lib/orderflow'
+  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, swingPivots, type Pivot } from '../lib/orderflow'
 import { compact, hhmm, px } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
 import type { CandleColors } from '../lib/types'
@@ -42,6 +42,7 @@ export interface Layers {
   vwapBands: boolean
   prevDay: boolean
   alphaTrend: boolean
+  pivots: boolean
   anchored: [number, number] | null
 }
 
@@ -946,5 +947,71 @@ export function drawAlphaTrend(g: CanvasRenderingContext2D, d: ChartData, m: Map
     g.fill()
     g.fillStyle = '#0b0a09'
     g.fillText(buy ? 'BUY' : 'SELL', x, y + 0.5)
+  }
+}
+
+/** Pivot swing: triangolo sopra la candela dello swing high e sotto quella dello swing low, prezzo e linea
+ * orizzontale fino alla candela che lo rompe (o fino al bordo destro se è ancora intatto). */
+let pvCache: { key: string; pv: Pivot[] } | null = null
+const hexOk = (c: string, dflt: string) => rgbaPrefix(/^#[0-9a-f]{6}$/i.test(c) ? c : dflt)
+export function drawPivots(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const p = P()
+  const cs = d.candles
+  if (cs.length < p.pvLeft + p.pvRight + 1) return
+  const last = cs[cs.length - 1]
+  const key = `${d.inst}|${d.barMs}|${cs.length}|${cs[0].ts}|${last.h}|${last.l}|${last.confirm}|${p.pvLeft}|${p.pvRight}`
+  if (!pvCache || pvCache.key !== key) {
+    pvCache = { key, pv: swingPivots(cs, p.pvLeft, p.pvRight, last.confirm ? cs.length : cs.length - 1) }
+  }
+  const hc = hexOk(p.pvHighColor, '#f05d46')
+  const lc = hexOk(p.pvLowColor, '#5cc98a')
+  const tick = d.instrument?.tickSz
+  const s = Math.max(3.5, Math.min(6, m.spacing * 0.35))
+  for (const pv of pvCache.pv) {
+    const c = cs[pv.i]
+    const endTs = pv.broken != null ? cs[pv.broken].ts : null
+    // fuori vista: salta, ma tieni le linee che attraversano lo schermo
+    if (c.ts > m.to + d.barMs) continue
+    if (c.ts < m.from - d.barMs && (!p.pvLines || (endTs != null && endTs < m.from))) continue
+    const col = pv.high ? hc : lc
+    const y = m.y(pv.p)
+    if (y == null) continue
+    const x = m.x(c.ts)
+    if (p.pvLines) {
+      const xs = x ?? 0
+      const xe = endTs != null ? (m.x(endTs) ?? m.width) : m.width
+      const yy = Math.round(y) + 0.5
+      g.strokeStyle = col + (endTs != null ? '0.35)' : '0.75)')
+      g.lineWidth = 1
+      g.setLineDash(endTs != null ? [2, 3] : [5, 3])
+      g.beginPath()
+      g.moveTo(xs, yy)
+      g.lineTo(xe, yy)
+      g.stroke()
+      g.setLineDash([])
+    }
+    if (x == null) continue
+    // triangolo: punta verso la candela
+    const ty = pv.high ? y - 4 : y + 4
+    g.fillStyle = col + '0.95)'
+    g.beginPath()
+    if (pv.high) {
+      g.moveTo(x, ty)
+      g.lineTo(x - s, ty - s * 1.6)
+      g.lineTo(x + s, ty - s * 1.6)
+    } else {
+      g.moveTo(x, ty)
+      g.lineTo(x - s, ty + s * 1.6)
+      g.lineTo(x + s, ty + s * 1.6)
+    }
+    g.closePath()
+    g.fill()
+    if (p.pvPrice && m.spacing >= 3) {
+      g.font = '600 9.5px Archivo'
+      g.textAlign = 'center'
+      g.textBaseline = pv.high ? 'bottom' : 'top'
+      g.fillStyle = col + '0.9)'
+      g.fillText(px(pv.p, tick), x, pv.high ? ty - s * 1.6 - 2 : ty + s * 1.6 + 2)
+    }
   }
 }

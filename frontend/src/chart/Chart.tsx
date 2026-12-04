@@ -13,7 +13,7 @@ import { link } from '../lib/ws'
 import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
-  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawVolumeFootprint, VFP_MIN_SPACING,
+  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
   type Layers, type Mapper,
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
@@ -626,6 +626,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (L.vwapBands) drawVwapBands(gu, d, m)
       if (L.prevDay) drawPrevDay(gu, d, m)
       if (L.alphaTrend) drawAlphaTrend(gu, d, m)
+      if (L.pivots) drawPivots(go, d, m)
       if (L.liquidations) drawLiquidations(go, d, m)
     }
     frame()

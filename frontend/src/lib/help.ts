@@ -103,6 +103,22 @@ export const HELP: Record<string, Help> = {
     ],
     limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR), non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
   },
+  pivots: {
+    title: 'Pivot swing',
+    kind: 'prezzo',
+    what: 'Segna le candele pivot degli swing: uno swing high è una candela col massimo più alto delle 5 candele prima e delle 5 dopo, uno swing low quella col minimo più basso. Funziona come ta.pivothigh e ta.pivotlow di TradingView; le candele a sinistra e a destra si cambiano con “Modifica”.',
+    read: [
+      'Triangolo rosso sopra la candela = swing high (massimo locale). Triangolo verde sotto = swing low (minimo locale). Accanto il prezzo del pivot.',
+      'Linea tratteggiata piena: livello ancora intatto, arriva fino al bordo destro. Linea più tenue a puntini: livello già rotto, si ferma sulla candela che l’ha superato.',
+      'Massimi e minimi via via più alti = struttura rialzista; più bassi = ribassista. La rottura dell’ultimo swing contrario segnala che la struttura sta cambiando.',
+    ],
+    use: [
+      'Gli swing intatti sono livelli naturali per stop (sotto l’ultimo swing low per un long, sopra l’ultimo swing high per uno short) e per i target.',
+      'Più candele a sinistra e a destra = solo gli swing importanti; meno = anche quelli piccoli.',
+      'Nessun profilo dello scanner usa ancora i pivot: è uno strumento di lettura.',
+    ],
+    limits: 'Un pivot si conferma solo quando sono chiuse le candele a destra (5 di default): non compare sulla candela del massimo o del minimo ma qualche candela dopo, e non viene mai ridisegnato. Calcolato sulle candele caricate del timeframe del grafico.',
+  },
   footprint: {
     title: 'Footprint',
     kind: 'registrato',

@@ -15,7 +15,7 @@ const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
-  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, params: DEFAULT_PARAMS,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, pivots: false, params: DEFAULT_PARAMS,
 }
 
 function useChart() {
@@ -247,6 +247,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="volume" label="Volume" />
             <C k="markers" label="Segnali, ingressi e uscite" />
             <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
+            <C k="pivots" label="Pivot swing" hint={`${pp.pvLeft} · ${pp.pvRight}`} />
           </div>
           <div className="ind-group">
             <div className="label">Order flow</div>
