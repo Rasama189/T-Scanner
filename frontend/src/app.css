@@ -1947,7 +1947,7 @@ body.acct-real::after {
 }
 .real-banner {
   position: fixed;
-  top: 0;
+  bottom: 0;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10000;
@@ -1957,7 +1957,7 @@ body.acct-real::after {
   font-size: 10.5px;
   font-weight: 750;
   letter-spacing: 0.08em;
-  border-radius: 0 0 var(--r-2) var(--r-2);
+  border-radius: var(--r-2) var(--r-2) 0 0;
   pointer-events: none;
   white-space: nowrap;
 }

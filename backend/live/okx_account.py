@@ -496,7 +496,9 @@ class OkxAccount:
         while True:
             url = urls[i % len(urls)]
             try:
-                async with websockets.connect(url, ping_interval=None, open_timeout=15) as ws:
+                # happy eyeballs: su questo PC IPv6 verso OKX non risponde e senza si aspettano ~16 s per connessione
+                async with websockets.connect(url, ping_interval=None, open_timeout=20,
+                                              happy_eyeballs_delay=0.25) as ws:
                     await ws.send(json.dumps({"op": "login", "args": [ws_login_args(creds)]}))
                     ok = await self._await_login(ws)
                     if not ok:
@@ -515,6 +517,8 @@ class OkxAccount:
                 raise
             except Exception as e:
                 log.warning("canale privato OKX (%s): %s", url, type(e).__name__)
+                if not self.connected:
+                    i += 1  # host successivo, se ce n'è più d'uno
             if self.connected:
                 self.connected = False
                 self._changed()

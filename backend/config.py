@@ -19,8 +19,8 @@ OKX_WS_PUBLIC = "wss://ws.okx.com:443/ws/v5/public"  # la porta 8443 viene disme
 OKX_WS_BUSINESS = "wss://ws.okx.com:443/ws/v5/business"
 # conto reale (EEA, OKX Europa): le chiamate con chiave devono andare sull'host europeo
 OKX_PRIV_REST = "https://eea.okx.com"
-# canale privato EEA: le fonti danno due host, si usa il primo che accetta il login
-OKX_WS_PRIVATE = ["wss://wseea.okx.com:8443/ws/v5/private", "wss://ws.my.okx.com:8443/ws/v5/private"]
+# canale privato EEA (documentazione my.okx.com): porta 443, la 8443 è dismessa da OKX
+OKX_WS_PRIVATE = ["wss://wseea.okx.com/ws/v5/private"]
 
 DEFAULTS: dict = {
     "cryptopanic_token": "",
