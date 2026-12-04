@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import time
 
@@ -17,6 +18,10 @@ from backend.storage.db import db
 
 BOOK_SNAPSHOT_MS = 5000
 CANDLE_MS = 180_000
+MIN_MS = 60_000
+ORDER_MIN_USD = 50.0  # ordini più piccoli non servono né ai big trades né alla soglia automatica (minimo 250 USDT)
+log = logging.getLogger("orderflow")
+AGG_KEY = "of_agg"  # kv: {"t0": inizio dell'aggregazione dal vivo, "done": storico precedente già aggregato}
 _COUNT_CACHE: dict[str, tuple[float, int]] = {}
 
 
@@ -31,6 +36,24 @@ def nice_step(mid: float, tick: float) -> float:
         if step >= raw:
             break
     return max(tick, round(step / tick) * tick)
+
+
+def fp_step(px: float, tick: float) -> float:
+    """Fascia di prezzo degli aggregati del footprint: circa lo 0,001% del prezzo (BTC 0,5), multiplo del tick.
+    Il grafico raggruppa comunque i livelli in righe di almeno 14 pixel, molto più larghe."""
+    raw = px * 1e-5
+    if raw <= tick:
+        return tick
+    mag = 10 ** math.floor(math.log10(raw))
+    for m in (1, 2, 2.5, 5, 10):
+        step = m * mag
+        if step >= raw:
+            break
+    return max(tick, round(step / tick) * tick)
+
+
+def bucket(px: float, step: float) -> float:
+    return round(math.floor(px / step + 1e-9) * step, 10)
 
 
 def bin_book(bk: dict, step: float, depth_pct: float = 0.03) -> dict:
@@ -56,6 +79,13 @@ class Recorder:
         self.last_book_push = 0.0
         self.last_snapshot = 0
         self.step: dict[str, float] = {}
+        self.fstep: dict[str, float] = {}
+        agg = db.get(AGG_KEY)
+        if not agg:
+            agg = {"t0": int(time.time() * 1000), "done": False}
+            db.set(AGG_KEY, agg)
+        self.agg_t0: int = agg["t0"]
+        self.agg_done: bool = bool(agg["done"])
         market.listeners_trades.append(self._on_trades)
         market.listeners_book.append(self._on_book)
         market.listeners_liq.append(self._on_liq)
@@ -105,33 +135,171 @@ class Recorder:
                 self.push_trades = []
             if len(self.buf) and (len(self.buf) > 500 or int(time.time() * 4) % 4 == 0):
                 rows, self.buf = self.buf, []
-                await asyncio.to_thread(db.many, "INSERT INTO of_trades(inst,ts,px,sz,side) VALUES(?,?,?,?,?)", rows)
+                await asyncio.to_thread(self._write, rows)
+
+    def _fstep(self, inst: str, px: float) -> float:
+        st = self.fstep.get(inst)
+        if st is None:
+            tick = float(market.instruments.get(inst, {}).get("tickSz", 0) or 0) or px * 1e-6
+            st = self.fstep[inst] = fp_step(px, tick)
+        return st
+
+    def _write(self, rows: list[tuple]):
+        """Salva i trade e aggiorna gli aggregati nella stessa transazione."""
+        fp: dict[tuple, list[float]] = {}
+        orders: dict[tuple, list[float]] = {}
+        mins: dict[tuple, list[int]] = {}
+        for inst, ts, px, sz, side in rows:
+            if ts < self.agg_t0:  # prima dell'avvio dell'aggregazione: ci pensa il recupero dello storico
+                continue
+            t = ts - ts % MIN_MS
+            k = (inst, t, bucket(px, self._fstep(inst, px)))
+            a = fp.get(k)
+            if a is None:
+                a = fp[k] = [0.0, 0.0]
+            a[0 if side > 0 else 1] += sz
+            o = orders.get((inst, ts, side))
+            if o is None:
+                o = orders[(inst, ts, side)] = [0.0, 0.0]
+                m = mins.setdefault((inst, t), [0, 0])
+                m[1] += 1
+            o[0] += px * sz
+            o[1] += sz
+            mins.setdefault((inst, t), [0, 0])[0] += 1
+        with db.lock:
+            db.conn.execute("BEGIN")
+            try:
+                db.conn.executemany("INSERT INTO of_trades(inst,ts,px,sz,side) VALUES(?,?,?,?,?)", rows)
+                db.conn.executemany(
+                    "INSERT INTO of_fp1m(inst,t,px,b,s) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(inst,t,px) DO UPDATE SET b=b+excluded.b, s=s+excluded.s",
+                    [(k[0], k[1], k[2], v[0], v[1]) for k, v in fp.items()])
+                db.conn.executemany(
+                    "INSERT INTO of_orders(inst,ts,side,usd,sz) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(inst,ts,side) DO UPDATE SET usd=usd+excluded.usd, sz=sz+excluded.sz",
+                    [(k[0], k[1], k[2], v[0], v[1]) for k, v in orders.items() if v[0] >= ORDER_MIN_USD])
+                db.conn.executemany(
+                    "INSERT INTO of_min(inst,t,trades,orders) VALUES(?,?,?,?) "
+                    "ON CONFLICT(inst,t) DO UPDATE SET trades=trades+excluded.trades, orders=orders+excluded.orders",
+                    [(k[0], k[1], v[0], v[1]) for k, v in mins.items()])
+                db.conn.execute("COMMIT")
+            except Exception:
+                db.conn.execute("ROLLBACK")
+                raise
+
+    async def backfill(self):
+        """Una volta sola: aggrega i trade registrati prima dell'avvio dell'aggregazione dal vivo, a blocchi di 3 ore.
+        Ogni blocco è una transazione breve che salva anche fin dove è arrivato: se il programma si chiude a metà,
+        al riavvio riprende da lì senza contare due volte."""
+        try:
+            if self.agg_done:
+                return
+            await asyncio.sleep(15)  # i trade con ts appena prima di t0 arrivano entro pochi secondi
+            for _ in range(120):
+                if market.instruments:
+                    break
+                await asyncio.sleep(1)
+            agg = db.get(AGG_KEY) or {}
+            t0 = self.agg_t0
+            cur = agg.get("until")
+            if cur is None:
+                first = db.conn.execute("SELECT MIN(ts) FROM of_trades").fetchone()[0]
+                cur = (first // MIN_MS) * MIN_MS if first is not None else t0
+            chunk = 3 * 3_600_000
+            t_start = time.monotonic()
+            while cur < t0:
+                end = min(t0, cur + chunk)
+                await asyncio.to_thread(self._backfill_chunk, cur, end, t0)
+                cur = end
+            self.agg_done = True
+            db.set(AGG_KEY, {"t0": t0, "done": True, "until": t0})
+            log.info("aggregati order flow pronti (storico recuperato in %.0f s)", time.monotonic() - t_start)
+        except Exception:
+            log.exception("aggregati order flow: recupero dello storico fallito (il grafico usa i trade singoli)")
+
+    def _backfill_chunk(self, a: int, b: int, t0: int):
+        insts = [r[0] for r in db.conn.execute(
+            "SELECT DISTINCT inst FROM of_trades WHERE ts>=? AND ts<?", (a, b)).fetchall()]
+        steps = {}
+        for inst in insts:
+            px0 = db.conn.execute("SELECT px FROM of_trades WHERE inst=? AND ts>=? LIMIT 1", (inst, a)).fetchone()
+            if px0:
+                steps[inst] = self._fstep(inst, px0[0])
+        with db.lock:
+            db.conn.execute("BEGIN")
+            try:
+                for inst, st in steps.items():
+                    db.conn.execute(
+                        f"""INSERT INTO of_fp1m(inst,t,px,b,s)
+                            SELECT inst, ts - ts % {MIN_MS} AS t, ROUND(CAST(px / ? + 1e-9 AS INTEGER) * ?, 10) AS p,
+                                   SUM(CASE WHEN side > 0 THEN sz ELSE 0 END), SUM(CASE WHEN side > 0 THEN 0 ELSE sz END)
+                            FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, p
+                            ON CONFLICT(inst,t,px) DO UPDATE SET b=b+excluded.b, s=s+excluded.s""",
+                        (st, st, inst, a, b))
+                    db.conn.execute(
+                        """INSERT INTO of_orders(inst,ts,side,usd,sz)
+                           SELECT inst, ts, side, SUM(px*sz) AS usd, SUM(sz) FROM of_trades
+                           WHERE inst=? AND ts>=? AND ts<? GROUP BY ts, side HAVING usd >= ?
+                           ON CONFLICT(inst,ts,side) DO UPDATE SET usd=usd+excluded.usd, sz=sz+excluded.sz""",
+                        (inst, a, b, ORDER_MIN_USD))
+                    db.conn.execute(
+                        f"""INSERT INTO of_min(inst,t,trades,orders)
+                            SELECT inst, ts - ts % {MIN_MS} AS t, COUNT(*), COUNT(DISTINCT ts * 2 + (side > 0))
+                            FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t
+                            ON CONFLICT(inst,t) DO UPDATE SET trades=trades+excluded.trades, orders=orders+excluded.orders""",
+                        (inst, a, b))
+                db.conn.execute("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                                (AGG_KEY, json.dumps({"t0": t0, "done": False, "until": b})))
+                db.conn.execute("COMMIT")
+            except Exception:
+                db.conn.execute("ROLLBACK")
+                raise
 
     # ---------- storico ----------
-    @staticmethod
-    def footprint(inst: str, start: int, end: int, bar_ms: int = CANDLE_MS) -> list[dict]:
-        """Footprint per candela del timeframe (3m di default), ricostruito dai trade registrati. Le somme si fanno in
-        SQLite (raggruppate per candela, prezzo e lato): con milioni di trade registrati rileggerli uno per uno in
-        Python bloccava il grafico. Le candele OKX fino a 30m iniziano a multipli esatti della loro durata (UTC)."""
+    def footprint(self, inst: str, start: int, end: int, bar_ms: int = CANDLE_MS) -> list[dict]:
+        """Footprint per candela del timeframe (3m di default) dagli aggregati per minuto. Le candele OKX fino a 30m
+        iniziano a multipli esatti della loro durata (UTC), quindi ogni minuto cade in una sola candela."""
         bar_ms = int(bar_ms)
+        if not self.agg_done:
+            return self._footprint_raw(inst, start, end, bar_ms)
         rows = db.conn.execute(
-            f"""SELECT ts - ts % {bar_ms} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
-                       SUM(CASE WHEN side > 0 THEN 0 ELSE sz END), MIN(ts), MAX(ts)
-                FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, px ORDER BY t, px""", (inst, start, end)
-        ).fetchall()
+            f"""SELECT t - t % {bar_ms} AS c, px, SUM(b), SUM(s) FROM of_fp1m
+                WHERE inst=? AND t>=? AND t<? GROUP BY c, px ORDER BY c, px""",
+            (inst, start - start % MIN_MS, end)).fetchall()
         out: list[dict] = []
-        for t, px, b, sl, first, last in rows:
-            if not out or out[-1]["t"] != t:
-                out.append({"t": t, "first": first, "last": last, "levels": []})
-            c = out[-1]
-            c["first"], c["last"] = min(c["first"], first), max(c["last"], last)
-            c["levels"].append([px, round(b, 8), round(sl, 8)])
+        for c, px, b, sl in rows:
+            if not out or out[-1]["t"] != c:
+                out.append({"t": c, "levels": []})
+            out[-1]["levels"].append([px, round(b, 8), round(sl, 8)])
         return out
 
     @staticmethod
-    def auto_big_threshold(inst: str, vol24h: float | None, now: int) -> float:
+    def _footprint_raw(inst: str, start: int, end: int, bar_ms: int) -> list[dict]:
+        """Come footprint, ma dai singoli trade (finché gli aggregati non sono pronti)."""
+        rows = db.conn.execute(
+            f"""SELECT ts - ts % {bar_ms} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
+                       SUM(CASE WHEN side > 0 THEN 0 ELSE sz END)
+                FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, px ORDER BY t, px""", (inst, start, end)
+        ).fetchall()
+        out: list[dict] = []
+        for t, px, b, sl in rows:
+            if not out or out[-1]["t"] != t:
+                out.append({"t": t, "levels": []})
+            out[-1]["levels"].append([px, round(b, 8), round(sl, 8)])
+        return out
+
+    def auto_big_threshold(self, inst: str, vol24h: float | None, now: int) -> float:
         """Soglia big trade per la coppia: l’1% più grande delle esecuzioni delle ultime 3 ore.
         Con pochi dati: stima dal volume delle 24 ore. Arrotondata a 1, 2 o 5 × 10^n, minimo 250 USDT."""
+        if self.agg_done:
+            since = now - 3 * 3_600_000
+            n = db.conn.execute("SELECT COALESCE(SUM(orders),0) FROM of_min WHERE inst=? AND t>=?",
+                                (inst, since - since % MIN_MS)).fetchone()[0]
+            k = min(1999, max(0, int(n * 0.01)))
+            rows = db.conn.execute("SELECT usd FROM of_orders WHERE inst=? AND ts>=? ORDER BY usd DESC LIMIT ?",
+                                   (inst, since, k + 1)).fetchall()
+            raw = rows[-1][0] if n >= 300 and len(rows) == k + 1 else (vol24h or 0) * 1e-5
+            return self._round_thr(raw)
         rows = db.conn.execute(
             """SELECT SUM(px*sz) AS usd FROM of_trades WHERE inst=? AND ts>=?
                GROUP BY ts, side ORDER BY usd DESC LIMIT 2000""", (inst, now - 3 * 3_600_000)).fetchall()
@@ -142,6 +310,10 @@ class Recorder:
             raw = rows[k][0]
         else:
             raw = (vol24h or 0) * 1e-5
+        return self._round_thr(raw)
+
+    @staticmethod
+    def _round_thr(raw: float) -> float:
         raw = max(250.0, raw)
         mag = 10 ** math.floor(math.log10(raw))
         for m in (1, 2, 5, 10):
@@ -149,9 +321,13 @@ class Recorder:
                 return float(m * mag)
         return float(raw)
 
-    @staticmethod
-    def big_trades(inst: str, start: int, end: int, min_usd: float) -> list[dict]:
+    def big_trades(self, inst: str, start: int, end: int, min_usd: float) -> list[dict]:
         """Esecuzioni aggregate (stesso millisecondo e stesso lato = un ordine a mercato) sopra una soglia, da tutto il registrato."""
+        if self.agg_done and min_usd >= ORDER_MIN_USD:
+            rows = db.conn.execute(
+                """SELECT ts, side, usd, sz, usd / sz FROM of_orders INDEXED BY ix_ord_usd
+                   WHERE inst=? AND usd>=? AND ts>=? AND ts<? ORDER BY ts""", (inst, min_usd, start, end)).fetchall()
+            return [{"ts": r[0], "side": r[1], "usd": r[2], "sz": r[3], "px": r[4]} for r in rows]
         rows = db.conn.execute(
             """SELECT ts, side, SUM(px*sz) AS usd, SUM(sz) AS sz, SUM(px*sz)/SUM(sz) AS px FROM of_trades
                WHERE inst=? AND ts>=? AND ts<? GROUP BY ts, side HAVING SUM(px*sz) >= ? ORDER BY ts""",
@@ -173,14 +349,18 @@ class Recorder:
             rows = rows[::k]
         return [{"ts": ts, "step": step, **json.loads(data)} for ts, step, data in rows]
 
-    @staticmethod
-    def coverage(inst: str) -> dict:
+    def coverage(self, inst: str) -> dict:
         """Periodo registrato (esatto) e numero di trade (in cache per un minuto: contarli costa secondi su BTC)."""
-        r = db.conn.execute("SELECT MIN(ts), MAX(ts) FROM of_trades WHERE inst=?", (inst,)).fetchone()
+        # MIN e MAX in due query: insieme SQLite non usa l'indice e scorre tutti i trade della coppia
+        lo = db.conn.execute("SELECT MIN(ts) FROM of_trades WHERE inst=?", (inst,)).fetchone()[0]
+        hi = db.conn.execute("SELECT MAX(ts) FROM of_trades WHERE inst=?", (inst,)).fetchone()[0]
+        r = (lo, hi)
         now = time.monotonic()
         hit = _COUNT_CACHE.get(inst)
         if not hit or now - hit[0] > 60:
-            n = db.conn.execute("SELECT COUNT(*) FROM of_trades WHERE inst=?", (inst,)).fetchone()[0]
+            n = (db.conn.execute("SELECT COALESCE(SUM(trades),0) FROM of_min WHERE inst=?", (inst,)).fetchone()[0]
+                 if self.agg_done else
+                 db.conn.execute("SELECT COUNT(*) FROM of_trades WHERE inst=?", (inst,)).fetchone()[0])
             hit = _COUNT_CACHE[inst] = (now, n)
         return {"from": r[0], "to": r[1], "trades": hit[1]}
 

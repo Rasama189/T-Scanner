@@ -63,6 +63,7 @@ async def boot():
     market.listeners_state.append(lambda ok: hub.push("connection", {"connected": ok, "ts": now_ms()}))
     await paper.start()
     forever("registrazione order flow", recorder.run)
+    keep(recorder.backfill())  # una volta sola: aggregati dello storico già registrato
     forever("stato", status_loop)
     forever("registrazione trade preferiti", trade_watch_loop)
     forever("manutenzione oraria", housekeeping)
@@ -251,6 +252,9 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     if focus:
         await market.set_focus(inst)
         await market.set_chart_bar(inst, bar, okx_bar)
+    # open interest e liquidazioni da OKX non dipendono dalle candele: partono subito, in parallelo
+    oi_task = asyncio.create_task(_oi_history(inst))
+    liq_task = asyncio.create_task(_fetch_liquidations(inst))
     cs = await rest.candles_range(inst, okx_bar, count)
     closed = [c for c in cs if c["confirm"]]
     rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
@@ -294,20 +298,21 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         "instrument": market.instruments[inst], "ticker": tk, "footprint": fp, "heatmap": heat,
         "trades": await asyncio.to_thread(recorder.recent_trades, inst, 400),
         "coverage": await asyncio.to_thread(recorder.coverage, inst),
-        "liquidations": await _liquidations(inst, start),
-        "oi_history": await _oi_history(inst),
+        "liquidations": await _liquidations(inst, start, liq_task),
+        "oi_history": await oi_task,
         # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
         "tracked": [t for t in scanner.tracked(include_closed=True)
                     if t["inst"] == inst and t["entry_ts"] >= start],
         "big_threshold": big_thr,
         "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
+        # il grafico disegna solo i big trade sopra la soglia: quelli più piccoli erano MB di dati inutili
         "big": await asyncio.to_thread(recorder.big_trades, inst, start, now_ms() + 1,
-                                       max(100.0, big_thr / 4)) if bar == "3m" else [],
+                                       max(100.0, big_thr)) if bar == "3m" else [],
     }
 
 
-async def _liquidations(inst: str, start: int) -> list[list]:
-    """Liquidazioni registrate + le ultime 100 da OKX (che coprono anche i periodi a programma spento)."""
+async def _fetch_liquidations(inst: str) -> None:
+    """Le ultime 100 liquidazioni da OKX (coprono anche i periodi a programma spento), salvate con le registrate."""
     try:
         ct = market.instruments[inst]["ctVal"]
         fresh = await rest.liquidations(inst)
@@ -315,6 +320,11 @@ async def _liquidations(inst: str, start: int) -> list[list]:
                                 [(inst, r[0], r[1], r[2] * ct, r[3]) for r in fresh])
     except Exception as e:
         log.warning("liquidazioni %s: %s", inst, e)
+
+
+async def _liquidations(inst: str, start: int, fetch: asyncio.Task | None = None) -> list[list]:
+    """Liquidazioni registrate + le ultime 100 da OKX."""
+    await (fetch if fetch is not None else _fetch_liquidations(inst))
     return await asyncio.to_thread(recorder.liquidations, inst, start)
 
 

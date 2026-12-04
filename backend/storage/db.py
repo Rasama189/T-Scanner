@@ -52,6 +52,24 @@ CREATE TABLE IF NOT EXISTS of_trades (
 -- (con milioni di trade registrati su BTC l'indice solo su (inst, ts) faceva superare i 20 s al grafico)
 DROP INDEX IF EXISTS ix_oft;
 CREATE INDEX IF NOT EXISTS ix_oft_cover ON of_trades(inst, ts, px, sz, side);
+-- aggregati dei trade registrati, aggiornati a ogni salvataggio: il grafico li legge al posto dei singoli trade
+-- (raggruppare milioni di trade a ogni apertura del grafico costava 5-10 s su BTC)
+-- footprint per minuto e fascia di prezzo (fascia ~0,001% del prezzo, multiplo del tick)
+CREATE TABLE IF NOT EXISTS of_fp1m (
+  inst TEXT NOT NULL, t INTEGER NOT NULL, px REAL NOT NULL, b REAL NOT NULL, s REAL NOT NULL,
+  PRIMARY KEY (inst, t, px)
+) WITHOUT ROWID;
+-- ordini a mercato (fill con stesso millisecondo e lato), solo da 50 USDT in su: big trades e soglia automatica
+CREATE TABLE IF NOT EXISTS of_orders (
+  inst TEXT NOT NULL, ts INTEGER NOT NULL, side INTEGER NOT NULL, usd REAL NOT NULL, sz REAL NOT NULL,
+  PRIMARY KEY (inst, ts, side)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_ord_usd ON of_orders(inst, usd);
+-- trade e ordini per minuto (conteggi senza rileggere i trade)
+CREATE TABLE IF NOT EXISTS of_min (
+  inst TEXT NOT NULL, t INTEGER NOT NULL, trades INTEGER NOT NULL, orders INTEGER NOT NULL,
+  PRIMARY KEY (inst, t)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS of_book (
   inst TEXT NOT NULL, ts INTEGER NOT NULL, step REAL NOT NULL, data TEXT NOT NULL
 );
@@ -125,6 +143,9 @@ class DB:
     def prune_orderflow(self, days: int) -> None:
         cutoff = int(time.time() * 1000) - days * 86_400_000
         self.x("DELETE FROM of_trades WHERE ts < ?", (cutoff,))
+        self.x("DELETE FROM of_fp1m WHERE t < ?", (cutoff,))
+        self.x("DELETE FROM of_orders WHERE ts < ?", (cutoff,))
+        self.x("DELETE FROM of_min WHERE t < ?", (cutoff,))
         self.x("DELETE FROM of_book WHERE ts < ?", (cutoff,))
         self.x("DELETE FROM liquidations WHERE ts < ?", (cutoff,))
 
