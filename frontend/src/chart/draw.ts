@@ -3,8 +3,7 @@ import { P } from '../lib/indParams'
 import type { ChartData } from '../lib/chartData'
 import {
   aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
-  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile,
-} from '../lib/orderflow'
+  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend } from '../lib/orderflow'
 import { compact, hhmm } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
 import type { CandleColors } from '../lib/types'
@@ -42,6 +41,7 @@ export interface Layers {
   liquidations: boolean
   vwapBands: boolean
   prevDay: boolean
+  alphaTrend: boolean
   anchored: [number, number] | null
 }
 
@@ -835,5 +835,90 @@ export function drawPrevDay(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
     g.stroke()
     g.setLineDash([])
     label(g, name, xs + 4, y - 3, col + '0.85)', 'left')
+  }
+}
+
+/** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,
+ * etichette BUY e SELL sulle candele chiuse. Calcolato sulle candele del timeframe del grafico. */
+let atCache: { key: string; at: number[]; sig: number[] } | null = null
+export function drawAlphaTrend(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const p = P()
+  const cs = d.candles
+  if (cs.length < 5) return
+  const last = cs[cs.length - 1]
+  const key = `${d.inst}|${d.barMs}|${cs.length}|${cs[0].ts}|${last.c}|${last.h}|${last.l}|${p.atMult}|${p.atPeriod}|${p.atNoVol}`
+  if (!atCache || atCache.key !== key) {
+    // i segnali si contano solo sulle candele chiuse; la linea include la candela in formazione
+    const closed = last.confirm ? cs : cs.slice(0, -1)
+    const r = alphaTrend(cs, p.atMult, p.atPeriod, !!p.atNoVol)
+    const rc = closed === cs ? r : alphaTrend(closed, p.atMult, p.atPeriod, !!p.atNoVol)
+    atCache = { key, at: r.at, sig: [...rc.sig, 0] }
+  }
+  const { at, sig } = atCache
+  const first = Math.max(3, p.atPeriod)
+  const vis: number[] = []
+  for (let i = first; i < cs.length; i++) if (cs[i].ts >= m.from - d.barMs * 2 && cs[i].ts <= m.to + d.barMs) vis.push(i)
+  if (vis.length < 2) return
+  const pt = (i: number, v: number) => [m.x(cs[i].ts), m.y(v)] as const
+  // riempimento tra AT e AT[2], colore come lo script (rialzo se AT > AT[2], altrimenti si guarda la candela prima)
+  for (let k = 1; k < vis.length; k++) {
+    const i = vis[k]
+    const j = vis[k - 1]
+    const [x0, y0] = pt(j, at[j])
+    const [x1, y1] = pt(i, at[i])
+    const [, z0] = pt(j, at[j - 2])
+    const [, z1] = pt(i, at[i - 2])
+    if (x0 == null || x1 == null || y0 == null || y1 == null || z0 == null || z1 == null) continue
+    const up = at[i] > at[i - 2] || (!(at[i] < at[i - 2]) && at[i - 1] > at[i - 3])
+    g.fillStyle = (up ? C.long : C.short) + '0.16)'
+    g.beginPath()
+    g.moveTo(x0, y0)
+    g.lineTo(x1, y1)
+    g.lineTo(x1, z1)
+    g.lineTo(x0, z0)
+    g.closePath()
+    g.fill()
+  }
+  const line = (off: number, col: string, w: number) => {
+    g.strokeStyle = col
+    g.lineWidth = w
+    g.beginPath()
+    let pen = false
+    for (const i of vis) {
+      const [x, y] = pt(i, at[i - off])
+      if (x == null || y == null) {
+        pen = false
+        continue
+      }
+      if (pen) g.lineTo(x, y)
+      else g.moveTo(x, y)
+      pen = true
+    }
+    g.stroke()
+  }
+  line(2, C.short + '0.85)', 1.6)
+  line(0, C.vwap + '0.95)', 2)
+  if (!p.atSignals) return
+  g.font = '700 9.5px Archivo'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  for (const i of vis) {
+    if (!sig[i]) continue
+    const buy = sig[i] > 0
+    const [x, y0] = pt(i, at[i - 2])
+    if (x == null || y0 == null) continue
+    const y = y0 + (buy ? 14 : -14)
+    const w = buy ? 28 : 30
+    g.fillStyle = buy ? C.long + '0.95)' : C.short + '0.95)'
+    g.beginPath()
+    g.roundRect(x - w / 2, y - 7, w, 14, 3)
+    g.fill()
+    g.beginPath()
+    g.moveTo(x - 4, buy ? y - 7 : y + 7)
+    g.lineTo(x, buy ? y - 11 : y + 11)
+    g.lineTo(x + 4, buy ? y - 7 : y + 7)
+    g.fill()
+    g.fillStyle = '#0b0a09'
+    g.fillText(buy ? 'BUY' : 'SELL', x, y + 0.5)
   }
 }

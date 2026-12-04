@@ -144,3 +144,22 @@ def test_account_metrics():
     assert sum(b["count"] for b in m["hist"]) == 4
     empty = account_metrics([], 1000.0, [], {"balance": 1000, "equity": 1000, "positions": []})
     assert empty["count"] == 0 and empty["win_rate"] is None and empty["max_drawdown"] == 0
+
+
+def test_alphatrend_signals_alternate_and_line_ratchets():
+    cs = walk(2000, seed=21)
+    at, sig = lib.alphatrend(cs, 0.2, 28)
+    s = [x for x in sig if x]
+    assert len(s) > 10 and all(a != b for a, b in zip(s, s[1:]))  # BUY e SELL sempre alternati
+    p = Params.from_dict({"bar": "15m", "entry": "alphatrend", "exit": "strategy", "fee_pct": 0.05, "sp": {"exit_mode": "reverse"}})
+    r = run_instrument("X", cs, p)
+    assert r["trades"] and all(t["reason"] in ("segnale opposto", "fine periodo") for t in r["trades"])
+    # uscita al tocco: il prezzo d'uscita è la linea più vicina all'ultima chiusura (o l'apertura in gap)
+    p = Params.from_dict({"bar": "15m", "entry": "alphatrend", "exit": "strategy", "fee_pct": 0.05})
+    r = run_instrument("X", cs, p)
+    ts = {int(c[0]): k for k, c in enumerate(cs)}
+    for t in r["trades"]:
+        if t["reason"] == "AlphaTrend toccato":
+            i = ts[t["exit_ts"] - M15]
+            lvl = max(at[i - 1], at[i - 3]) if t["side"] == "long" else min(at[i - 1], at[i - 3])
+            assert t["exit_px"] == lvl and cs[i][3] <= lvl <= cs[i][2]

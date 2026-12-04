@@ -23,7 +23,7 @@ from backend.backtest import strategies as lib
 from backend.indicators.core import crossover, crossunder, ema_series, vwap_series
 
 BAR_MS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1H": 3_600_000, "4H": 14_400_000}
-EXITS = ("ema", "vwap", "atr", "pattern", "trail", "levels")
+EXITS = ("ema", "vwap", "atr", "pattern", "trail", "levels", "strategy")
 ENTRIES = ("ema_vwap", "soldiers") + tuple(lib.STRATEGIES)
 CONTEXTS = ("none", "pullback")
 SIDES = ("both", "long", "short")
@@ -82,8 +82,8 @@ class Params:
             raise ValueError(f"Contesto non valido: {p.context}")
         if p.entry in lib.STRATEGIES:
             p.sp = lib.clean(p.entry, p.sp if isinstance(p.sp, dict) else {})
-        elif p.exit == "levels":
-            raise ValueError("L'uscita ai livelli della strategia vale solo per le strategie della libreria")
+        elif p.exit in ("levels", "strategy"):
+            raise ValueError("Le uscite della strategia valgono solo per le strategie della libreria")
         else:
             p.sp = {}
         p.body_atr = max(0.0, min(5.0, float(p.body_atr)))
@@ -325,7 +325,10 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
                         if side * (ns - pos["stop"]) > 0:
                             pos["stop"] = ns
                 line = ema[i] if p.exit == "ema" else vw[i] if p.exit == "vwap" else None
-                if line is not None and not math.isnan(line) and side * (c - line) < 0:
+                why_out = lib.exit_at(ctx, i, side) if (ctx and p.exit == "strategy" and i > pos["i"]) else None
+                if why_out:
+                    close(i, why_out[1], why_out[0])
+                elif line is not None and not math.isnan(line) and side * (c - line) < 0:
                     close(i, c, EXIT_REASON[p.exit])
                 elif p.max_bars and i - pos["i"] >= p.max_bars:
                     close(i, c, "tempo massimo")

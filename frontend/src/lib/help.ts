@@ -83,6 +83,25 @@ export const HELP: Record<string, Help> = {
     ],
     limits: 'Le frecce compaiono solo sul timeframe del profilo (15m, 1h o 1D) e solo per i profili accesi. Sul 3m non ci sono più segnali.',
   },
+  alphaTrend: {
+    title: 'AlphaTrend',
+    kind: 'prezzo',
+    what: 'Indicatore di KivancOzbilgic (TradingView): una linea che fa da stop mobile. Con il momentum rialzista (MFI a 28 candele, calcolato su (massimo + minimo + chiusura) / 3 e pesato per i volumi, sopra 50) la linea sta sotto le candele, a 0,2 × ATR dal minimo, e può solo salire o restare ferma. Con il momentum ribassista sta sopra, a 0,2 × ATR dal massimo, e può solo scendere. L’ATR qui è la media semplice del true range, come nello script originale. Parametri predefiniti come il tuo TradingView; si cambiano con “Modifica”.',
+    read: [
+      'Linea azzurra = AlphaTrend; linea rossa = la stessa linea 2 candele prima. Riempimento verde quando AlphaTrend sale rispetto a 2 candele fa, rosso quando scende.',
+      'BUY: la linea ricomincia a salire (supera il suo valore di 2 candele prima). SELL: ricomincia a scendere. I segnali si alternano sempre: dopo un BUY il prossimo è un SELL.',
+      'Tratti piatti: il momentum ha girato ma il prezzo non ha ancora confermato (la linea non salta dall’altra parte del prezzo, aspetta). Sono le fasi di incertezza.',
+      'I segnali sul grafico compaiono solo a candela chiusa: su TradingView quelli della candela in corso possono comparire e sparire (sono gli alert “Potential”).',
+    ],
+    use: [
+      'Regola del backtest: ingresso al BUY (long) o al SELL (short) a candela chiusa; uscita quando una candela tocca le linee, cioè per un long il minimo arriva alla più alta tra AlphaTrend e AlphaTrend di 2 candele prima (valori all’ultima chiusura), per uno short il massimo arriva alla più bassa. Commissioni 0,05% per lato.',
+      'Con i tuoi parametri (0,2 e 28) funziona solo sul giornaliero: BTC 1D dal 2020, solo long, profit factor 2,70 su 41 trade, drawdown del capitale 13,5% (long e short: 1,49). Su BTC 4h perde (0,77 solo long) e così sotto: con il moltiplicatore 0,2 le linee stanno così vicine alle candele che il trade viene chiuso quasi subito.',
+      'Su BTC 4h rende di più uscire al segnale opposto invece che al tocco: profit factor 1,52 solo long. Sul 4h al tocco serve un moltiplicatore più largo: con 1,0 il profit factor sale a 1,15–1,20.',
+      'Su QQQ (perpetual OKX, solo 9 mesi di storico) all’uscita al tocco perde su 1h e 4h; il campione è troppo piccolo per conclusioni.',
+      'Come filtro per gli altri profili: prendi i long del Trend 1h o dell’ORB New York quando AlphaTrend sul giornaliero è verde.',
+    ],
+    limits: 'Non è ancora un profilo dello scanner: è sul grafico e nel Backtest (ingresso “AlphaTrend”). Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
+  },
   footprint: {
     title: 'Footprint',
     kind: 'registrato',

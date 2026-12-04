@@ -17,11 +17,16 @@ export interface IndParams {
   zonesMult: number
   iceMult: number
   iceSec: number
+  atMult: number
+  atPeriod: number
+  atNoVol: number
+  atSignals: number
 }
 
 export const DEFAULT_PARAMS: IndParams = {
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
+  atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1,
 }
 
 export interface ParamField {
@@ -33,10 +38,22 @@ export interface ParamField {
   step: number
   suffix?: string
   int?: boolean
+  /** casella sì/no, salvata come 1/0 */
+  bool?: boolean
 }
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
 export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; note?: string }> = {
+  alphaTrend: {
+    title: 'AlphaTrend',
+    fields: [
+      { key: 'atMult', label: 'Multiplier', hint: 'Distanza dalla candela in ATR', min: 0.01, max: 10, step: 0.1 },
+      { key: 'atPeriod', label: 'Common Period', hint: 'Candele di ATR e MFI', min: 2, max: 500, step: 1, int: true },
+      { key: 'atNoVol', label: 'Senza volumi: RSI al posto dell’MFI', min: 0, max: 1, step: 1, bool: true },
+      { key: 'atSignals', label: 'Mostra i segnali BUY e SELL', min: 0, max: 1, step: 1, bool: true },
+    ],
+    note: 'Predefiniti come il tuo TradingView: Multiplier 0,2, Common Period 28, sorgente la chiusura (usata solo con l’RSI).',
+  },
   ema: {
     title: 'EMA',
     fields: [{ key: 'emaLen', label: 'Periodi', hint: 'Candele della media', min: 2, max: 500, step: 1, int: true }],

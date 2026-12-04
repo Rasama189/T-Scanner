@@ -1,6 +1,6 @@
 // Libreria di strategie del Backtest (le regole vere sono in backend/backtest/strategies.py).
 
-export type StrategyId = 'vwap_pullback' | 'breakout' | 'vwap_revert' | 'ema_ribbon' | 'orb' | 'cvd_divergence' | 'absorption' | 'big_trades' | 'va_reentry' | 'ib_breakout'
+export type StrategyId = 'vwap_pullback' | 'breakout' | 'vwap_revert' | 'ema_ribbon' | 'orb' | 'cvd_divergence' | 'absorption' | 'big_trades' | 'va_reentry' | 'ib_breakout' | 'alphatrend'
 
 export interface StratField {
   key: string
@@ -142,13 +142,24 @@ export const STRATEGIES: StrategyMeta[] = [
       { key: 'delta_confirm', label: 'Delta della candela a favore (order flow)', kind: 'bool' },
     ],
   },
+  {
+    id: 'alphatrend', name: 'AlphaTrend',
+    desc: 'Indicatore AlphaTrend (KivancOzbilgic): ingresso ai segnali BUY e SELL a candela chiusa (la linea che cambia verso rispetto a 2 candele prima, segnali alternati). Uscita predefinita: quando una candela tocca le linee (per un long il minimo arriva alla più alta tra AlphaTrend e AlphaTrend di 2 candele prima, all’ultima chiusura; per uno short il massimo alla più bassa), al prezzo della linea. In alternativa al segnale opposto o alla chiusura oltre la linea.',
+    defaults: { mult: 0.2, period: 28, novolume: false, exit_mode: 'touch' },
+    fields: [
+      { key: 'mult', label: 'Multiplier', hint: 'Distanza in ATR', step: 0.1 },
+      { key: 'period', label: 'Common Period', hint: 'Candele di ATR e MFI' },
+      { key: 'exit_mode', label: 'Uscita', kind: 'choice', choices: [{ v: 'touch', label: 'Candela tocca le linee' }, { v: 'reverse', label: 'Segnale opposto' }, { v: 'line', label: 'Chiusura oltre la linea' }] },
+      { key: 'novolume', label: 'Senza volumi: RSI al posto dell’MFI', kind: 'bool' },
+    ],
+  },
 ]
 
 export const strategyName = (id?: string) => STRATEGIES.find((s) => s.id === id)?.name
 export const isStrategy = (id?: string): id is StrategyId => !!STRATEGIES.find((s) => s.id === id)
 
 /** Parametri dei profili segnale della libreria, da caricare nel Backtest (stessi di backend/scanner/profiles.py). */
-export const PROFILE_PRESETS: Record<StrategyId, { profile: string; bar: string; exit?: 'levels' | 'trail'; trail_atr?: number; filters: { rvol_min?: number; trend_len?: number; mtf?: 'off' | '4H' }; sp: Record<string, number | string | boolean> }> = {
+export const PROFILE_PRESETS: Record<StrategyId, { profile: string; bar: string; exit?: 'levels' | 'trail' | 'strategy'; trail_atr?: number; filters: { rvol_min?: number; trend_len?: number; mtf?: 'off' | '4H' }; sp: Record<string, number | string | boolean> }> = {
   orb: { profile: 'ORB New York 15m', bar: '15m', filters: { rvol_min: 1.5 }, sp: { session: 'us', or_bars: 2, window_h: 2, stop_mode: 'range', r_target: 2, vwap_filter: true } },
   vwap_revert: { profile: 'Ritorno al VWAP 1h', bar: '1H', filters: { trend_len: 200 }, sp: { band_atr: 2, stop_atr: 0.5, min_rr: 1 } },
   ema_ribbon: { profile: 'Ventaglio EMA 1h', bar: '1H', filters: { rvol_min: 1.2, mtf: '4H' }, sp: { fast: 12, mid: 26, slow: 100, stop_atr: 2, r_target: 2 } },
@@ -158,5 +169,6 @@ export const PROFILE_PRESETS: Record<StrategyId, { profile: string; bar: string;
   cvd_divergence: { profile: 'Divergenza CVD 15m', bar: '15m', filters: {}, sp: { k: 5, band_sd: 0, stop_atr: 0.2, min_rr: 0.5 } },
   absorption: { profile: 'Assorbimento 15m', bar: '15m', filters: {}, sp: { vol_mult: 1.5, range_mult: 1, delta_frac: 0.15, level: 'none', r_target: 3 } },
   va_reentry: { profile: 'Rientro value area 15m', bar: '15m', filters: {}, sp: { va_pct: 60, hold_bars: 4, window_h: 8, stop_atr: 1, min_rr: 1.5 } },
+  alphatrend: { profile: 'AlphaTrend (parametri TradingView)', bar: '4H', exit: 'strategy', filters: {}, sp: { mult: 0.2, period: 28, novolume: false, exit_mode: 'touch' } },
   vwap_pullback: { profile: 'Pullback al VWAP 1h', bar: '1H', filters: {}, sp: { trend_len: 200, touch_atr: 0.2, stop_atr: 0.5, r_target: 3 } },
 }

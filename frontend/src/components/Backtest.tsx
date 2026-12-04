@@ -17,7 +17,7 @@ interface Form {
   ema_len: number
   confirm: boolean
   sides: 'both' | 'long' | 'short'
-  exit: 'ema' | 'vwap' | 'atr' | 'pattern' | 'trail' | 'levels'
+  exit: 'ema' | 'vwap' | 'atr' | 'pattern' | 'trail' | 'levels' | 'strategy'
   entry: 'ema_vwap' | 'soldiers' | StrategyId
   sp: Record<string, Record<string, number | string | boolean>>
   body_atr: number
@@ -158,7 +158,7 @@ export function Backtest() {
             <Group title="Ingresso">
               <select className="select" value={f.entry} aria-label="Regola d'ingresso" onChange={(e) => {
                 const v = e.target.value as Form['entry']
-                setF((x) => ({ ...x, entry: v, exit: isStrategy(v) ? 'levels' : x.exit === 'levels' ? 'ema' : x.exit, mtf: x.mtf === '4H' && !isStrategy(v) ? 'off' : x.mtf }))
+                setF((x) => ({ ...x, entry: v, exit: v === 'alphatrend' ? 'strategy' : isStrategy(v) ? 'levels' : x.exit === 'levels' || x.exit === 'strategy' ? 'ema' : x.exit, mtf: x.mtf === '4H' && !isStrategy(v) ? 'off' : x.mtf }))
               }}>
                 <option value="ema_vwap">Incrocio EMA/VWAP (scanner)</option>
                 <option value="soldiers">3 soldati / 3 corvi</option>
@@ -197,7 +197,8 @@ export function Backtest() {
                 { v: 'atr', label: 'Stop/target', title: 'Stop e target in multipli di ATR(14)' },
                 { v: 'trail', label: 'Stop mobile', title: 'Chandelier (uscita del profilo Trend 1h): stop a N×ATR(14) dall’estremo raggiunto, aggiornato a ogni chiusura e mai all’indietro' },
                 { v: 'pattern', label: 'Pattern', title: 'Stop oltre l’estremo delle ultime tre candele, target in multipli del rischio' },
-                ...(isStrategy(f.entry) ? [{ v: 'levels' as const, label: 'Livelli', title: 'Stop e target indicati dalla strategia sulla candela del segnale' }] : []),
+                ...(isStrategy(f.entry) && f.entry !== 'alphatrend' ? [{ v: 'levels' as const, label: 'Livelli', title: 'Stop e target indicati dalla strategia sulla candela del segnale' }] : []),
+                ...(f.entry === 'alphatrend' ? [{ v: 'strategy' as const, label: 'AlphaTrend', title: 'Uscita di AlphaTrend: segnale opposto o chiusura oltre la linea (scegli sopra)' }] : []),
               ]} />
               {f.exit === 'levels' && <p className="faint bt-hint">Stop e target della strategia, come nel profilo segnale.</p>}
               {f.exit === 'pattern' && (

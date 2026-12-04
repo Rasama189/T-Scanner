@@ -1,6 +1,7 @@
 // Schemi illustrati per la guida degli indicatori: situazioni d'esempio disegnate (dati sintetici),
 // nello stesso linguaggio visivo della dashboard. Le etichette indicano cosa guardare.
 import type { ReactNode } from 'react'
+import { alphaTrend } from '../lib/orderflow'
 
 const W = 400
 const H = 200
@@ -765,7 +766,36 @@ function PrevDayDia() {
   )
 }
 
+function AlphaTrendDia() {
+  const cl = [50, 49.2, 48.5, 49, 48, 47.5, 48.2, 49.5, 51, 52.6, 54, 55.5, 56, 57.4, 58.6, 58, 59.2, 60, 59.4, 58.4, 57, 57.6, 56.2, 54.8, 53.6, 52.4, 53, 51.6]
+  const ks = mk(cl, 1.1)
+  const cs = ks.map((k, i) => ({ ts: i, ...k, vol: 1 + ((i * 7) % 4), confirm: true }))
+  const { at, sig } = alphaTrend(cs, 0.2, 4, false)
+  const y = scale(43, 64)
+  const step = 13.6
+  const x = (i: number) => 22 + i * step
+  const from = 6
+  const seg = (off: number) => at.map((_, i) => i).filter((i) => i >= from).map((i) => [x(i), y(at[i - off])] as [number, number])
+  const buy = sig.findIndex((s) => s > 0)
+  const sell = sig.findIndex((s) => s < 0)
+  return (
+    <Frame caption="AlphaTrend: la linea segue il prezzo dal basso nel rialzo e dall’alto nel ribasso; BUY e SELL quando cambia verso.">
+      <Candles ks={ks} y={y} step={step} />
+      {at.map((_, i) => i).filter((i) => i > from).map((i) => {
+        const up = at[i] > at[i - 2] || (!(at[i] < at[i - 2]) && at[i - 1] > at[i - 3])
+        return <path key={i} d={`M${x(i - 1)} ${y(at[i - 1])} L${x(i)} ${y(at[i])} L${x(i)} ${y(at[i - 2])} L${x(i - 1)} ${y(at[i - 3])} Z`} fill={up ? LONG : SHORT} opacity={0.18} />
+      })}
+      <Path pts={seg(2)} color={SHORT} width={1.4} />
+      <Path pts={seg(0)} color={VW} width={2} />
+      {buy > 0 && <Note x={x(buy)} y={y(at[buy - 2]) + 4} tx={x(buy) - 10} ty={182} text="BUY: la linea risale" />}
+      {sell > 0 && <Note x={x(sell)} y={y(at[sell - 2]) - 4} tx={x(sell) - 60} ty={22} text="SELL: la linea riscende" />}
+      <Legend items={[[VW, 'AlphaTrend'], [SHORT, '2 candele prima']]} />
+    </Frame>
+  )
+}
+
 export const DIAGRAMS: Record<string, () => ReactNode> = {
+  alphaTrend: AlphaTrendDia,
   ema: Ema,
   vwap: Vwap,
   volume: Volume,

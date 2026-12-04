@@ -15,7 +15,7 @@ const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
-  liquidations: true, vwapBands: false, prevDay: true, oi: true, params: DEFAULT_PARAMS,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, params: DEFAULT_PARAMS,
 }
 
 function useChart() {
@@ -246,6 +246,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="vwap" label="VWAP di sessione" />
             <C k="volume" label="Volume" />
             <C k="markers" label="Segnali, ingressi e uscite" />
+            <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
           </div>
           <div className="ind-group">
             <div className="label">Order flow</div>
@@ -303,13 +304,15 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
         <button className="btn ghost sm" onClick={onBack}>‹ Indicatori</button>
         <span className="strong">{spec.title}</span>
       </div>
-      {spec.fields.map((f) => (
+      {spec.fields.map((f) => f.bool ? (
+        <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
+      ) : (
         <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={params[f.key]}
           onCommit={(v) => onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
       ))}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
-        <span className="faint">Predefiniti: {spec.fields.map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
+        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
         <button className="btn sm ghost" disabled={isDefault}
           onClick={() => onChange({ ...params, ...Object.fromEntries(spec.fields.map((f) => [f.key, DEFAULT_PARAMS[f.key]])) })}>Ripristina</button>
       </div>

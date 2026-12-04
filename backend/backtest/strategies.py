@@ -78,6 +78,14 @@ STRATEGIES: dict[str, dict] = {
         "defaults": {"session": "us", "ib_min": 60, "window_h": 3.0, "delta_confirm": False, "vwap_filter": True,
                      "stop_mode": "mid", "r_target": 1.5},
     },
+    # AlphaTrend (KivancOzbilgic, TradingView): linea che sale solo con MFI(hlc3) >= 50 (o RSI >= 50 senza volumi) e
+    # scende solo sotto, a mult x ATR (media semplice del true range) dal minimo/massimo. BUY quando la linea supera il suo
+    # valore di 2 candele prima, SELL quando scende sotto, alternati (filtro barssince dell'originale). Uscita al segnale
+    # opposto (stop and reverse) oppure alla chiusura oltre la linea; stop iniziale sulla linea.
+    "alphatrend": {
+        "name": "AlphaTrend",
+        "defaults": {"mult": 0.2, "period": 28, "novolume": False, "exit_mode": "touch"},
+    },
 }
 ORDERFLOW_COLS = 10  # candela con order flow: 6 colonne OHLCV + acquisti, vendite, big buy, big sell
 LEVELS = ("none", "prevday")
@@ -93,6 +101,7 @@ LIMITS = {
     "k": (1, 20, True), "band_sd": (0.0, 5.0, False), "vol_mult": (1.0, 10.0, False), "range_mult": (0.1, 3.0, False),
     "delta_frac": (0.0, 1.0, False), "level_atr": (0.0, 5.0, False), "net_mult": (0.0, 5.0, False),
     "close_pos": (0.0, 1.0, False), "va_pct": (50, 95, True), "hold_bars": (1, 12, True), "ib_min": (15, 240, True),
+    "mult": (0.01, 10.0, False), "period": (2, 500, True),
 }
 
 
@@ -112,7 +121,11 @@ def clean(sid: str, sp: dict | None) -> dict:
             if v not in STOP_MODES:
                 raise ValueError("Stop non valido")
             out[k] = v
-        elif k in ("vwap_filter", "delta_confirm"):
+        elif k == "exit_mode":
+            if v not in ("touch", "reverse", "line"):
+                raise ValueError("Uscita AlphaTrend non valida")
+            out[k] = v
+        elif k in ("vwap_filter", "delta_confirm", "novolume"):
             out[k] = bool(v)
         elif k == "level":
             if v not in LEVELS:
@@ -194,6 +207,8 @@ def prepare(sid: str, candles: list[list[float]], sp: dict, bar_ms: int) -> dict
         ctx["hh"], ctx["ll"] = hh, ll
     elif sid == "orb":
         ctx["orb"] = _orb_levels(candles, sp, bar_ms)
+    elif sid == "alphatrend":
+        ctx["at"], ctx["at_sig"] = alphatrend(candles, sp["mult"], sp["period"], sp["novolume"])
     elif sid == "ib_breakout":
         ctx["orb"] = _orb_levels(candles, {"session": sp["session"], "or_bars": max(1, sp["ib_min"] * 60_000 // bar_ms),
                                             "window_h": sp["window_h"]}, bar_ms)
@@ -500,6 +515,14 @@ def signal_at(ctx: dict, i: int) -> tuple[int, float, float | None] | None:
         if risk <= 0 or reward < sp["min_rr"] * risk:
             return None
         return side, stop, target
+    if sid == "alphatrend":
+        side = ctx["at_sig"][i]
+        if not side:
+            return None
+        stop = ctx["at"][i]
+        if side * (c - stop) <= 0:
+            stop = c - side * a  # la linea è dal lato sbagliato (succede solo all'avvio): stop a 1 ATR
+        return side, stop, None
     if sid == "ib_breakout":
         lv = ctx["orb"][i]
         if lv is None:
@@ -546,3 +569,100 @@ def signals(sid: str, candles: list[list[float]], sp: dict, bar_ms: int, only_la
             out.append({"ts": int(candles[i][0]), "side": "long" if side == 1 else "short", "price": candles[i][4],
                         "stop": stop, "target": target, "atr": ctx["atr"][i], "vwap": ctx["vw"][i]})
     return out
+
+
+# ------------------------------------------------------------------ AlphaTrend
+def _rsi_tv(src: list[float], n: int) -> list[float]:
+    """ta.rsi di TradingView (RMA dei guadagni e delle perdite)."""
+    out, up, dn = [math.nan] * len(src), math.nan, math.nan
+    for i in range(1, len(src)):
+        ch = src[i] - src[i - 1]
+        g, l_ = max(ch, 0.0), max(-ch, 0.0)
+        if i < n:
+            continue
+        if math.isnan(up):
+            up = sum(max(src[k] - src[k - 1], 0.0) for k in range(i - n + 1, i + 1)) / n
+            dn = sum(max(src[k - 1] - src[k], 0.0) for k in range(i - n + 1, i + 1)) / n
+        else:
+            up, dn = (up * (n - 1) + g) / n, (dn * (n - 1) + l_) / n
+        out[i] = 100.0 if dn == 0 else 0.0 if up == 0 else 100 - 100 / (1 + up / dn)
+    return out
+
+
+def _mfi_tv(candles: list[list[float]], n: int) -> list[float]:
+    """ta.mfi(hlc3, n) di TradingView: flusso di denaro positivo e negativo sommato sulle ultime n candele."""
+    src = [(c[2] + c[3] + c[4]) / 3 for c in candles]
+    pos, neg = [0.0] * len(src), [0.0] * len(src)
+    for i in range(1, len(src)):
+        ch = src[i] - src[i - 1]
+        pos[i] = candles[i][5] * src[i] if ch > 0 else 0.0
+        neg[i] = candles[i][5] * src[i] if ch < 0 else 0.0
+    out = [math.nan] * len(src)
+    for i in range(n, len(src)):
+        up, dn = sum(pos[i - n + 1:i + 1]), sum(neg[i - n + 1:i + 1])
+        out[i] = 100.0 if dn == 0 else 0.0 if up == 0 else 100 - 100 / (1 + up / dn)
+    return out
+
+
+def alphatrend(candles: list[list[float]], mult: float, period: int, novolume: bool = False) -> tuple[list[float], list[int]]:
+    """Linea AlphaTrend e segnali (+1 BUY, -1 SELL, 0) per ogni candela chiusa, come lo script Pine originale."""
+    n = len(candles)
+    tr = [math.nan] + [max(candles[i][2] - candles[i][3], abs(candles[i][2] - candles[i - 1][4]),
+                           abs(candles[i][3] - candles[i - 1][4])) for i in range(1, n)]
+    atr = [math.nan] * n
+    for i in range(period, n):  # ta.sma(ta.tr, period): il primo true range non esiste
+        atr[i] = sum(tr[i - period + 1:i + 1]) / period
+    mom = _rsi_tv([c[4] for c in candles], period) if novolume else _mfi_tv(candles, period)
+    at = [0.0] * n
+    for i in range(n):
+        prev = at[i - 1] if i else 0.0
+        if math.isnan(atr[i]):
+            at[i] = prev
+            continue
+        if not math.isnan(mom[i]) and mom[i] >= 50:
+            at[i] = max(candles[i][3] - atr[i] * mult, prev)
+        else:
+            up_ = candles[i][2] + atr[i] * mult
+            at[i] = prev if up_ > prev else up_
+    sig = [0] * n
+    last_buy = last_sell = None
+    for i in range(3, n):
+        buy = at[i] > at[i - 2] and at[i - 1] <= at[i - 3]
+        sell = at[i] < at[i - 2] and at[i - 1] >= at[i - 3]
+        # filtro dell'originale: BUY solo se dopo il BUY precedente c'è stato un SELL (e viceversa)
+        if buy and last_buy is not None and last_sell is not None and last_sell >= last_buy + 2:
+            sig[i] = 1
+        if sell and last_sell is not None and last_buy is not None and last_buy >= last_sell + 2:
+            sig[i] = -1
+        if buy:
+            last_buy = i
+        if sell:
+            last_sell = i
+    return at, sig
+
+
+def exit_at(ctx: dict, i: int, side: int) -> tuple[str, float] | None:
+    """Uscita propria della strategia sulla candela i (uscita "strategy" del Backtest): (motivo, prezzo) oppure None.
+    AlphaTrend:
+    - touch (predefinita): la candela tocca le linee. Si usano le due linee all'ultima chiusura (AlphaTrend e
+      AlphaTrend di 2 candele prima, note prima che la candela si muova): per un long si esce quando il minimo arriva
+      alla più alta delle due, per uno short quando il massimo arriva alla più bassa; prezzo = la linea, o l'apertura
+      se la candela apre già oltre;
+    - reverse: al segnale opposto, in chiusura;
+    - line: alla prima chiusura oltre la linea AlphaTrend."""
+    if ctx["sid"] == "alphatrend":
+        at, c = ctx["at"], ctx["c"][i]
+        mode = ctx["sp"]["exit_mode"]
+        if mode == "touch":
+            if i < 3:
+                return None
+            lvl = max(at[i - 1], at[i - 3]) if side == 1 else min(at[i - 1], at[i - 3])
+            if side * (c[1] - lvl) <= 0:
+                return "AlphaTrend toccato (gap)", c[1]
+            if side * ((c[3] if side == 1 else c[2]) - lvl) <= 0:
+                return "AlphaTrend toccato", lvl
+            return None
+        if mode == "reverse":
+            return ("segnale opposto", c[4]) if ctx["at_sig"][i] == -side else None
+        return ("chiusura oltre AlphaTrend", c[4]) if side * (c[4] - at[i]) < 0 else None
+    return None

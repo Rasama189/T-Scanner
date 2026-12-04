@@ -439,3 +439,82 @@ export function oiReading(priceCh: number, oiCh: number): { text: string; tone: 
   if (priceCh < 0 && oiCh > 0) return { text: 'prezzo giù, OI su: entrano nuovi short, pressione in vendita', tone: 'down' }
   return { text: 'prezzo e OI scendono: escono i long (anche liquidati), ribasso che si sfoga', tone: 'flat' }
 }
+
+/** AlphaTrend (KivancOzbilgic, TradingView): linea e segnali (+1 BUY, -1 SELL) come lo script Pine originale.
+ * Stessa formula di backend/backtest/strategies.py (alphatrend): ATR = media semplice del true range, momentum MFI(hlc3)
+ * oppure RSI della chiusura senza volumi; la linea sale solo con momentum >= 50 e scende solo sotto. */
+export function alphaTrend(cs: Candle[], mult: number, period: number, noVolume: boolean): { at: number[]; sig: number[] } {
+  const n = cs.length
+  const tr: number[] = cs.map((c, i) => (i ? Math.max(c.h - c.l, Math.abs(c.h - cs[i - 1].c), Math.abs(c.l - cs[i - 1].c)) : NaN))
+  const atr: number[] = new Array(n).fill(NaN)
+  for (let i = period; i < n; i++) {
+    let s = 0
+    for (let k = i - period + 1; k <= i; k++) s += tr[k]
+    atr[i] = s / period
+  }
+  const mom: number[] = new Array(n).fill(NaN)
+  if (noVolume) {
+    let up = NaN
+    let dn = NaN
+    for (let i = 1; i < n; i++) {
+      const ch = cs[i].c - cs[i - 1].c
+      if (i < period) continue
+      if (isNaN(up)) {
+        up = 0
+        dn = 0
+        for (let k = i - period + 1; k <= i; k++) {
+          const d = cs[k].c - cs[k - 1].c
+          up += Math.max(d, 0) / period
+          dn += Math.max(-d, 0) / period
+        }
+      } else {
+        up = (up * (period - 1) + Math.max(ch, 0)) / period
+        dn = (dn * (period - 1) + Math.max(-ch, 0)) / period
+      }
+      mom[i] = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn)
+    }
+  } else {
+    const src = cs.map((c) => (c.h + c.l + c.c) / 3)
+    const pos: number[] = new Array(n).fill(0)
+    const neg: number[] = new Array(n).fill(0)
+    for (let i = 1; i < n; i++) {
+      const ch = src[i] - src[i - 1]
+      if (ch > 0) pos[i] = cs[i].vol * src[i]
+      else if (ch < 0) neg[i] = cs[i].vol * src[i]
+    }
+    for (let i = period; i < n; i++) {
+      let up = 0
+      let dn = 0
+      for (let k = i - period + 1; k <= i; k++) {
+        up += pos[k]
+        dn += neg[k]
+      }
+      mom[i] = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn)
+    }
+  }
+  const at: number[] = new Array(n).fill(0)
+  for (let i = 0; i < n; i++) {
+    const prev = i ? at[i - 1] : 0
+    if (isNaN(atr[i])) {
+      at[i] = prev
+    } else if (!isNaN(mom[i]) && mom[i] >= 50) {
+      at[i] = Math.max(cs[i].l - atr[i] * mult, prev)
+    } else {
+      const t = cs[i].h + atr[i] * mult
+      at[i] = t > prev ? prev : t
+    }
+  }
+  const sig: number[] = new Array(n).fill(0)
+  let lastBuy = -1
+  let lastSell = -1
+  for (let i = 3; i < n; i++) {
+    const buy = at[i] > at[i - 2] && at[i - 1] <= at[i - 3]
+    const sell = at[i] < at[i - 2] && at[i - 1] >= at[i - 3]
+    // segnali alternati, come il filtro barssince dello script: BUY solo se dopo il BUY precedente c'è stato un SELL
+    if (buy && lastBuy >= 0 && lastSell >= lastBuy + 2) sig[i] = 1
+    if (sell && lastSell >= 0 && lastBuy >= lastSell + 2) sig[i] = -1
+    if (buy) lastBuy = i
+    if (sell) lastSell = i
+  }
+  return { at, sig }
+}
