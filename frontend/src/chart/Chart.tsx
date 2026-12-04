@@ -567,8 +567,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         pMax: Math.max(pTop, pBot),
       }
       // footprint visibili: le candele di Lightweight Charts si nascondono e le ridisegna il canvas, strette a sinistra
-      const fpOn = indRef.current.footprint && spacing >= FP_MIN_SPACING && d.barMs <= 900_000
-      const vfpOn = !fpOn && indRef.current.volFootprint && spacing >= VFP_MIN_SPACING && d.barMs <= 900_000
+      const fpOn = indRef.current.footprint && spacing >= FP_MIN_SPACING && d.barMs <= 1_800_000
+      const vfpOn = !fpOn && indRef.current.volFootprint && spacing >= VFP_MIN_SPACING && d.barMs <= 1_800_000
       const hide = fpOn || vfpOn
       if (`${hide}|${ccSig}` !== candleSig.current) {
         candleSig.current = `${hide}|${ccSig}`
@@ -618,8 +618,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (L.zones || L.walls) drawZonesAndWalls(gu, d, m, L)
       if (L.profile || L.deltaProfile || L.tpo || L.anchored) drawProfiles(gu, d, m, L)
       if (L.sessionStats) drawSessionLines(gu, d, m)
-      if (L.footprint && d.barMs <= 900_000) drawFootprint(go, d, m, L.fpMode, cc)
-      else if (L.volFootprint && d.barMs <= 900_000) drawVolumeFootprint(go, d, m, cc)
+      if (L.footprint && d.barMs <= 1_800_000) drawFootprint(go, d, m, L.fpMode, cc)
+      else if (L.volFootprint && d.barMs <= 1_800_000) drawVolumeFootprint(go, d, m, cc)
       if (L.bigTrades) drawBigTrades(go, d, m, d.bigThreshold || bigRef.current)
       if (L.icebergs) drawIcebergs(go, d, m)
       if (L.divergences || L.effort) drawDivergencesAndEffort(go, d, m, L)

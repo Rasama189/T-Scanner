@@ -109,11 +109,13 @@ class Recorder:
 
     # ---------- storico ----------
     @staticmethod
-    def footprint(inst: str, start: int, end: int) -> list[dict]:
-        """Footprint per candela 3m, ricostruito dai trade registrati. Le somme si fanno in SQLite (raggruppate per
-        candela, prezzo e lato): con milioni di trade registrati rileggerli uno per uno in Python bloccava il grafico."""
+    def footprint(inst: str, start: int, end: int, bar_ms: int = CANDLE_MS) -> list[dict]:
+        """Footprint per candela del timeframe (3m di default), ricostruito dai trade registrati. Le somme si fanno in
+        SQLite (raggruppate per candela, prezzo e lato): con milioni di trade registrati rileggerli uno per uno in
+        Python bloccava il grafico. Le candele OKX fino a 30m iniziano a multipli esatti della loro durata (UTC)."""
+        bar_ms = int(bar_ms)
         rows = db.conn.execute(
-            f"""SELECT ts - ts % {CANDLE_MS} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
+            f"""SELECT ts - ts % {bar_ms} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
                        SUM(CASE WHEN side > 0 THEN 0 ELSE sz END), MIN(ts), MAX(ts)
                 FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, px ORDER BY t, px""", (inst, start, end)
         ).fetchall()

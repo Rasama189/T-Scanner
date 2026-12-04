@@ -280,7 +280,9 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     marks.sort(key=lambda m: m["ts"])
     forming = [c for c in cs if not c["confirm"]]
     start = closed[0]["ts"] if closed else now_ms() - 86_400_000
-    fp = await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1) if bar == "3m" else []
+    # footprint storico per candela del grafico, fino a 30m (oltre le celle non si leggono)
+    fp = (await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1, BAR_MS[bar])
+          if bar in ("3m", "5m", "15m", "30m") else [])
     heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
     tk = market.tickers.get(inst)
     if config["orderflow"].get("big_trade_auto", True):

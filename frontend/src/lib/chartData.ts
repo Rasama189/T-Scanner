@@ -1,6 +1,6 @@
 // Dati del grafico per lo strumento aperto: candele, EMA9, VWAP, footprint, book, nastro. Aggiornati in tempo reale.
 import { link } from './ws'
-import { IcebergDetector, aggregateTrades, sessionOf, type BigTrade, type Levels } from './orderflow'
+import { IcebergDetector, aggregateTrades, fpMsFor, sessionOf, type BigTrade, type Levels } from './orderflow'
 import type { Candle, FootprintCandle, HeatCol, Instrument, Ticker, Trade } from './types'
 import { getState } from './store'
 
@@ -180,7 +180,7 @@ export async function loadChart(inst: string, bar = '3m') {
   try {
     const r: any = await Promise.race([
       link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : bar === '1W' ? 400 : 600 }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('il programma non ha risposto in tempo')), 20_000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('il programma non ha risposto in tempo')), 45_000)),
     ])
     if (id !== reqSeq) return
     data.instrument = r.instrument
@@ -268,7 +268,8 @@ link.on('of_book', (b) => {
 link.on('of_trades', ({ inst, trades }: { inst: string; trades: Trade[] }) => {
   if (data.mode !== 'live' || inst !== data.inst) return
   for (const [ts, p, sz, side] of trades) {
-    const ct = ts - (ts % 180_000)
+    const fpMs = fpMsFor(data.barMs)
+    const ct = ts - (ts % fpMs)
     let lv = data.fp.get(ct)
     if (!lv) {
       lv = new Map()

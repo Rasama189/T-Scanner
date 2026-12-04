@@ -160,10 +160,14 @@ export function lowVolumeNodes(pr: Profile, step: number, pct: number): Lvn[] {
 }
 
 /** Footprint per una candela del timeframe visualizzato (unisce le candele 3m registrate). */
+/** Durata dei blocchi del footprint in memoria: la candela stessa fino a 30m, blocchi da 3m oltre (solo trade dal vivo). */
+export const fpMsFor = (barMs: number) => (barMs <= 1_800_000 ? barMs : 180_000)
+
 export function fpFor(fp: Map<number, Levels>, ts: number, barMs: number): Levels | undefined {
-  if (barMs === 180_000) return fp.get(ts)
+  const k = fpMsFor(barMs)
+  if (k === barMs) return fp.get(ts)
   let out: Levels | undefined
-  for (let t = ts; t < ts + barMs; t += 180_000) {
+  for (let t = ts; t < ts + barMs; t += k) {
     const lv = fp.get(t)
     if (!lv) continue
     if (!out) out = new Map()

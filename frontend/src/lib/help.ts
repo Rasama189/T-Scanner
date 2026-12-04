@@ -135,7 +135,7 @@ export const HELP: Record<string, Help> = {
       'Sulla candela di un breakout dell’ORB New York o di un 3 soldati, squilibri in acquisto in fila (per un long) confermano che i compratori hanno spinto davvero; squilibri in vendita al massimo avvertono che qualcuno sta assorbendo.',
       'Nessun profilo usa il footprint in automatico: è un controllo visivo prima di premere “Entrato”.',
     ],
-    limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3 e 15 minuti.',
+    limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom.',
   },
   volFootprint: {
     title: 'Volume footprint',
@@ -152,7 +152,7 @@ export const HELP: Record<string, Help> = {
       'Molto volume al massimo di una candela long, con barre del colore ribassista: qualcuno vende in forza lì; spesso quel prezzo fa da resistenza e può essere un target più vicino di quello del profilo.',
       'È un controllo visivo: nessun profilo lo usa in automatico.',
     ],
-    limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3 e 15 minuti.',
+    limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom.',
   },
   cvd: {
     title: 'Delta per candela e CVD',
