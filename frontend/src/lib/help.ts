@@ -328,7 +328,7 @@ export const HELP: Record<string, Help> = {
   anchored: {
     title: 'Profilo ancorato',
     kind: 'sessione',
-    what: 'Un volume profile calcolato solo sull’intervallo che scegli tu. Premi “Profilo ancorato” nella barra del grafico e trascina sul grafico dall’inizio alla fine dell’intervallo.',
+    what: 'Un volume profile calcolato solo sull’intervallo che scegli tu. Premi “Profilo ancorato” nella barra del grafico e trascina sul grafico dall’inizio alla fine dell’intervallo. Il profilo sta fisso sul bordo sinistro del grafico, sempre visibile anche quando scorri; l’intervallo resta evidenziato dove si trova. Resta su tutti i timeframe e per ogni coppia (anche dopo un riavvio), finché non lo rimuovi.',
     read: [
       'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
       'Low volume node (LVN): valle del profilo fra due zone con più volume, colorata e con una linea orizzontale sul livello col volume minore. Soglia (% del POC) e colore si cambiano con “Modifica”; 0% li spegne.',

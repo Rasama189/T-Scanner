@@ -204,8 +204,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         a.delta?.priceScale().applyOptions({ autoScale: true })
         a.cvd?.priceScale().applyOptions({ autoScale: true })
         if (d.candles.length) a.chart.timeScale().scrollToRealTime()
-        if (anchored.current) onAnchoredChangeRef.current(null) // nuova coppia: il profilo ancorato non vale più
-        anchored.current = null
+        // il profilo ancorato resta: l'intervallo è in orari assoluti e lo sceglie il pannello per ogni coppia
         dirty.current = true
       } else if (d.candles.length) {
         const n = d.candles.length
@@ -700,7 +699,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         const t = tsAt(x)
         if (t != null) {
           anchorDrag.current = t
-          anchored.current = [t, t]
+          anchored.current = [t, t + store.get().barMs] // intervallo in orari assoluti: [inizio, fine)
           api.current!.chart.applyOptions({ handleScroll: false, handleScale: false })
           e.preventDefault()
           e.stopPropagation()
@@ -723,7 +722,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const { x, y } = rel(e)
       if (anchorDrag.current != null) {
         const t = tsAt(x)
-        if (t != null) anchored.current = [anchorDrag.current, t]
+        if (t != null) anchored.current = [Math.min(anchorDrag.current, t), Math.max(anchorDrag.current, t) + store.get().barMs]
         dirty.current = true
         return
       }

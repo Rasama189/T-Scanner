@@ -4,7 +4,7 @@ import type { ChartData } from '../lib/chartData'
 import {
   aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
   sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
-import { compact, hhmm, px } from '../lib/format'
+import { compact, ddhhmm, hhmm, px } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
 import type { CandleColors } from '../lib/types'
 
@@ -468,71 +468,77 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
     }
   }
   if (L.anchored) {
-    const [a, b] = L.anchored
-    const lo = Math.min(a, b)
-    const hi = Math.max(a, b)
-    const pr = profile(d.candles, d.fp, lo, hi, step, d.barMs)
-    const xa = m.x(lo)
-    const xb = m.x(hi)
-    if (xa != null && xb != null) {
-      g.fillStyle = C.vwap + '0.05)'
-      g.fillRect(xa - m.spacing / 2, 0, xb - xa + m.spacing, m.height)
-      g.strokeStyle = C.vwap + '0.4)'
-      g.setLineDash([2, 3])
-      g.strokeRect(xa - m.spacing / 2 + 0.5, 0.5, xb - xa + m.spacing - 1, m.height - 1)
-      g.setLineDash([])
-      const w = Math.max(40, Math.min(160, xb - xa + m.spacing))
-      const x0 = xa - m.spacing / 2
-      const lvns = lowVolumeNodes(pr, step, P().lvnPct)
-      const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
-      const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
-      // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
-      for (const n of lvns) {
-        const y0 = m.y(n.hi)
-        const y1 = m.y(n.lo)
-        if (y0 == null || y1 == null) continue
-        g.fillStyle = lc + '0.14)'
-        g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
+    // intervallo in orari assoluti [inizio, fine): vale su ogni timeframe (candele che lo toccano)
+    const [lo, end] = L.anchored
+    const inside = d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end)
+    if (!inside.length) return
+    const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
+    // zona dell'intervallo sul grafico, dove si vede
+    const xa = m.xt(lo)
+    const xb = m.xt(end)
+    if (xa != null || xb != null) {
+      const l = Math.max(0, xa ?? 0)
+      const r = Math.min(m.width, xb ?? m.width)
+      if (r > l) {
+        g.fillStyle = C.vwap + '0.05)'
+        g.fillRect(l, 0, r - l, m.height)
+        g.strokeStyle = C.vwap + '0.4)'
+        g.setLineDash([2, 3])
+        g.strokeRect(l + 0.5, 0.5, r - l - 1, m.height - 1)
+        g.setLineDash([])
       }
-      // profilo che cresce da sinistra dentro l'intervallo
-      for (const l of pr.levels) {
-        const y0 = m.y(l.p + step)
-        const y1 = m.y(l.p)
-        if (y0 == null || y1 == null) continue
-        const ww = (l.v / (pr.max || 1)) * w
-        g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : inLvn(l.p) ? lc + '0.85)' : C.vwap + '0.32)'
-        g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
-      }
-      // linee dei nodi: dal profilo fino al bordo destro, col prezzo
-      const tick = d.instrument?.tickSz
-      const hvns = highVolumeNodesOutsideVA(pr, step, P().hvnPct)
-      const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
-      const nodeLine = (p: number, col: string, name: string) => {
-        const y = m.y(p)
-        if (y == null || y < 0 || y > m.height) return
-        const yy = Math.round(y) + 0.5
-        g.strokeStyle = col + '0.9)'
-        g.lineWidth = 1
-        g.beginPath()
-        g.moveTo(x0, yy)
-        g.lineTo(m.width, yy)
-        g.stroke()
-        label(g, `${name} ${px(p, tick)}`, m.width - 4, yy - 4, col + '0.95)', 'right')
-      }
-      // barra del picco nel colore dell'HVN
-      for (const h of hvns) {
-        const l = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
-        const y0 = m.y(l ? l.p + step : h.p + step / 2)
-        const y1 = m.y(l ? l.p : h.p - step / 2)
-        if (l && y0 != null && y1 != null) {
-          g.fillStyle = hc + '0.9)'
-          g.fillRect(x0, y0, (l.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
-        }
-      }
-      for (const n of lvns) nodeLine(n.p, lc, 'LVN')
-      for (const h of hvns) nodeLine(h.p, hc, 'HVN')
-      label(g, `profilo ancorato ${hhmm(lo)}–${hhmm(hi + d.barMs)}`, xa - m.spacing / 2 + 4, 14, C.vwap + '0.9)', 'left')
     }
+    // il profilo sta fisso sul bordo sinistro del grafico, sempre visibile
+    const x0 = 0
+    const w = Math.max(60, Math.min(170, m.width * 0.15))
+    const lvns = lowVolumeNodes(pr, step, P().lvnPct)
+    const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
+    const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
+    // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
+    for (const n of lvns) {
+      const y0 = m.y(n.hi)
+      const y1 = m.y(n.lo)
+      if (y0 == null || y1 == null) continue
+      g.fillStyle = lc + '0.14)'
+      g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
+    }
+    for (const l of pr.levels) {
+      const y0 = m.y(l.p + step)
+      const y1 = m.y(l.p)
+      if (y0 == null || y1 == null) continue
+      const ww = (l.v / (pr.max || 1)) * w
+      g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : inLvn(l.p) ? lc + '0.85)' : C.vwap + '0.32)'
+      g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
+    }
+    // linee dei nodi: dal profilo fino al bordo destro, col prezzo
+    const tick = d.instrument?.tickSz
+    const hvns = highVolumeNodesOutsideVA(pr, step, P().hvnPct)
+    const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
+    const nodeLine = (p: number, col: string, name: string) => {
+      const y = m.y(p)
+      if (y == null || y < 0 || y > m.height) return
+      const yy = Math.round(y) + 0.5
+      g.strokeStyle = col + '0.9)'
+      g.lineWidth = 1
+      g.beginPath()
+      g.moveTo(x0, yy)
+      g.lineTo(m.width, yy)
+      g.stroke()
+      label(g, `${name} ${px(p, tick)}`, m.width - 4, yy - 4, col + '0.95)', 'right')
+    }
+    // barra del picco nel colore dell'HVN
+    for (const h of hvns) {
+      const l = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
+      const y0 = m.y(l ? l.p + step : h.p + step / 2)
+      const y1 = m.y(l ? l.p : h.p - step / 2)
+      if (l && y0 != null && y1 != null) {
+        g.fillStyle = hc + '0.9)'
+        g.fillRect(x0, y0, (l.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
+      }
+    }
+    for (const n of lvns) nodeLine(n.p, lc, 'LVN')
+    for (const h of hvns) nodeLine(h.p, hc, 'HVN')
+    label(g, `profilo ancorato ${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, C.vwap + '0.9)', 'left')
   }
 }
 

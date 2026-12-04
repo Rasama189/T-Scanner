@@ -37,7 +37,20 @@ export function ChartPanel() {
   setParams(ind.params)
   useEffect(() => setEmaLen(ind.params.emaLen), [ind.params.emaLen])
   const [anchorTool, setAnchorTool] = useState(false)
-  const [anchoredRange, setAnchoredRange] = useState<[number, number] | null>(null)
+  // profilo ancorato per coppia, in orari assoluti [inizio, fine): resta su ogni timeframe e dopo un riavvio
+  const [anchMap, setAnchMap] = useState<Record<string, [number, number]>>(() => JSON.parse(localStorage.getItem('anchored') || '{}'))
+  useEffect(() => localStorage.setItem('anchored', JSON.stringify(anchMap)), [anchMap])
+  const anchInst = replay.active ? replay.inst : selected
+  const anchoredRange = (anchInst && anchMap[anchInst]) || null
+  const setAnchoredRange = (r: [number, number] | null) => {
+    if (!anchInst) return
+    setAnchMap((m) => {
+      const next = { ...m }
+      if (r) next[anchInst] = r
+      else delete next[anchInst]
+      return next
+    })
+  }
   useEffect(() => {
     if (!anchorTool) return
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setAnchorTool(false)
