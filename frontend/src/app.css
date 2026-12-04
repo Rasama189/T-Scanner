@@ -469,6 +469,55 @@
   font-size: 11.5px;
   pointer-events: none;
 }
+/* barra della linea disegnata selezionata: avviso, colore, elimina */
+.draw-bar {
+  position: absolute;
+  top: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--r-2);
+  background: var(--soot-3);
+  border: 1px solid var(--seam-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.draw-bar .draw-name {
+  color: var(--bone);
+  font-weight: 600;
+  margin-right: 2px;
+}
+.draw-bar .draw-fired {
+  font-size: 10.5px;
+}
+.draw-colors {
+  display: flex;
+  gap: 4px;
+  padding: 0 4px;
+  border-left: 1px solid var(--seam);
+  border-right: 1px solid var(--seam);
+}
+.draw-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.draw-swatch.on {
+  border-color: var(--bone);
+}
+.draw-swatch:focus-visible {
+  outline: 2px solid var(--sodium);
+  outline-offset: 1px;
+}
 .chart-clear-anchor {
   position: absolute;
   top: 30px;

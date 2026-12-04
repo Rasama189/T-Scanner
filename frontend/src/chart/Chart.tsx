@@ -1,5 +1,5 @@
 import { P, type IndParams } from '../lib/indParams'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { profileShort } from '../lib/profiles'
 import {
   CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
@@ -18,6 +18,8 @@ import {
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
 import { Popover } from '../components/ui'
+import { Bell, BellOff, Trash2 } from 'lucide-react'
+import { DRAW_COLORS, deleteDrawing, drawings, linePrice, loadDrawings, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
 
 export interface Indicators extends Omit<Layers, 'anchored'> {
   ema: boolean
@@ -67,8 +69,15 @@ function avgRange(n = 14) {
   return cs.reduce((a, c) => a + (c.h - c.l), 0) / cs.length
 }
 
-export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchoredChange }: {
+/** Trendline in costruzione (primo punto messo, il secondo segue il mouse). */
+interface Pending { p1: [number, number]; p2: [number, number]; x0: number; y0: number; click: boolean }
+/** Disegno trascinato: tutta la linea o uno dei due punti della trendline. */
+interface DrawDrag { id: string; part: 'move' | 'p1' | 'p2'; ts: number; price: number; orig: Drawing; moved: boolean; x0: number; y0: number }
+
+export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchoredChange, drawTool, onDrawDone }: {
   ind: Indicators
+  drawTool: DrawKind | null
+  onDrawDone: () => void
   anchorTool: boolean
   onAnchorDone: () => void
   anchoredRange: [number, number] | null
@@ -119,6 +128,14 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   const colorsRef = useRef(candleColors(chartColors))
   colorsRef.current = candleColors(chartColors)
   const candleSig = useRef('')
+  const pending = useRef<Pending | null>(null)
+  const drawDrag = useRef<DrawDrag | null>(null)
+  const drawTags = useRef<IPriceLine[]>([])
+  const drawToolRef = useRef(drawTool)
+  drawToolRef.current = drawTool
+  const onDrawDoneRef = useRef(onDrawDone)
+  onDrawDoneRef.current = onDrawDone
+  const dw = useSyncExternalStore(drawings.subscribe, drawings.get)
 
   // ------------------------------------------------------------- creazione
   useEffect(() => {
@@ -186,6 +203,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const d = store.get()
       const ind = indRef.current
       const tick = d.instrument?.tickSz ?? 0.01
+      if (d.inst && d.inst !== drawings.get().inst) loadDrawings(d.inst)
       if (d.structVersion !== lastStruct) {
         lastStruct = d.structVersion
         const prec = decimalsFor(tick)
@@ -538,7 +556,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const y1 = a.candles.priceToCoordinate(d.candles[d.candles.length - 1].c)
       const cc = colorsRef.current
       const ccSig = JSON.stringify(cc)
-      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}|${ccSig}`
+      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}|${ccSig}|${drawings.get().version}`
       if (s === sig && !dirty.current) return
       sig = s
       dirty.current = false
@@ -627,6 +645,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (L.alphaTrend) drawAlphaTrend(gu, d, m)
       if (L.pivots) drawPivots(go, d, m)
       if (L.liquidations) drawLiquidations(go, d, m)
+      drawDrawings(go, m, drawings.get(), pending.current, d.instrument?.tickSz)
     }
     frame()
     return () => cancelAnimationFrame(raf)
@@ -654,7 +673,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const a = api.current!
       const tick = store.get().instrument?.tickSz ?? 0.01
       const p = a.candles.coordinateToPrice(y) as number
-      return Math.round(p / tick) * tick
+      // arrotondato al tick e ai suoi decimali (niente 49455.100000000006)
+      return Number((Math.round(p / tick) * tick).toFixed(decimalsFor(tick)))
     }
     const tsAt = (x: number) => {
       const a = api.current!
@@ -666,6 +686,53 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     const rel = (e: MouseEvent) => {
       const r = host.current!.getBoundingClientRect()
       return { x: e.clientX - r.left, y: e.clientY - r.top }
+    }
+    // --- disegni: tempo e prezzo del punto sotto il mouse (il tempo cade sull'apertura di una candela)
+    const pointAt = (x: number, y: number): [number, number] | null => {
+      const t = tsAt(x)
+      return t == null ? null : [t, priceAt(y)]
+    }
+    const lock = (on: boolean) => api.current?.chart.applyOptions({ handleScroll: !on, handleScale: !on })
+    const hitDrawing = (x: number, y: number): { id: string; part: DrawDrag['part'] } | null => {
+      const a = api.current
+      if (!a) return null
+      const items = drawings.get().items
+      const width = a.chart.timeScale().width()
+      for (let i = items.length - 1; i >= 0; i--) {
+        const dr = items[i]
+        if (dr.kind === 'hline') {
+          const ly = a.candles.priceToCoordinate(dr.price!)
+          if (ly != null && Math.abs(ly - y) < 6 && x <= width) return { id: dr.id, part: 'move' }
+          continue
+        }
+        const P1 = xy(a, dr.p1!)
+        const P2 = xy(a, dr.p2!)
+        if (!P1 || !P2) continue
+        if (Math.hypot(P1[0] - x, P1[1] - y) < 8) return { id: dr.id, part: 'p1' }
+        if (Math.hypot(P2[0] - x, P2[1] - y) < 8) return { id: dr.id, part: 'p2' }
+        const [L, R] = P1[0] <= P2[0] ? [P1, P2] : [P2, P1]
+        const end = R[0] === L[0] ? R : [Math.max(width, R[0]), L[1] + ((R[1] - L[1]) * (Math.max(width, R[0]) - L[0])) / (R[0] - L[0])]
+        if (segDist(x, y, L[0], L[1], end[0], end[1]) < 6) return { id: dr.id, part: 'move' }
+      }
+      return null
+    }
+    const finishTrend = async () => {
+      const p = pending.current
+      pending.current = null
+      lock(false)
+      dirty.current = true
+      if (!p) return
+      onDrawDoneRef.current()
+      if (p.p1[0] === p.p2[0]) {
+        toast({ kind: 'error', title: 'Trendline non creata', body: 'I due punti devono stare su candele diverse.' }, 3500)
+        return
+      }
+      try {
+        const saved = await saveDrawing({ kind: 'trend', p1: p.p1, p2: p.p2, color: lastColor(), alert: true })
+        drawings.select(saved.id)
+      } catch (err: any) {
+        toast({ kind: 'error', title: 'Trendline non salvata', body: err.message })
+      }
     }
     const position = () => {
       const s = getState()
@@ -693,7 +760,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     }
     const down = (e: MouseEvent) => {
       if (e.button !== 0) return
-      if ((e.target as HTMLElement).closest?.('.otag')) return // le etichette gestiscono da sole clic e trascinamento
+      if ((e.target as HTMLElement).closest?.('.otag, .draw-bar')) return // etichette e barra della linea gestiscono da sole i clic
       const { x, y } = rel(e)
       if (anchorToolRef.current) {
         const t = tsAt(x)
@@ -706,7 +773,46 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         }
         return
       }
+      const tool = drawToolRef.current
+      if (tool) {
+        const pt = pointAt(x, y)
+        e.preventDefault()
+        e.stopPropagation()
+        if (!pt) return
+        if (tool === 'hline') {
+          onDrawDoneRef.current()
+          saveDrawing({ kind: 'hline', price: pt[1], color: lastColor(), alert: true })
+            .then((saved) => drawings.select(saved.id))
+            .catch((err) => toast({ kind: 'error', title: 'Linea non salvata', body: err.message }))
+          return
+        }
+        if (pending.current?.click) {
+          pending.current.p2 = pt
+          finishTrend()
+          return
+        }
+        pending.current = { p1: pt, p2: pt, x0: x, y0: y, click: false }
+        lock(true)
+        dirty.current = true
+        return
+      }
       const l = near(y)
+      if (!l) {
+        const hit = hitDrawing(x, y)
+        if (hit) {
+          const orig = drawings.get().items.find((q) => q.id === hit.id)!
+          const pt = pointAt(x, y)
+          drawings.select(hit.id)
+          if (pt) {
+            drawDrag.current = { id: hit.id, part: hit.part, ts: pt[0], price: (api.current!.candles.coordinateToPrice(y) as number), orig, moved: false, x0: x, y0: y }
+            lock(true)
+          }
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
+        drawings.select(null)
+      }
       if (l) {
         drag = l
         startY = e.clientY
@@ -720,6 +826,32 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     }
     const move = (e: MouseEvent) => {
       const { x, y } = rel(e)
+      if (pending.current) {
+        const pt = pointAt(x, y)
+        if (pt) pending.current.p2 = pt
+        dirty.current = true
+        return
+      }
+      const dd = drawDrag.current
+      if (dd) {
+        if (!dd.moved && Math.hypot(x - dd.x0, y - dd.y0) < 4) return
+        dd.moved = true
+        const pt = pointAt(x, y)
+        if (!pt) return
+        const o = dd.orig
+        let next: Drawing
+        if (o.kind === 'hline') next = { ...o, price: pt[1] }
+        else if (dd.part === 'move') {
+          const tick = store.get().instrument?.tickSz ?? 0.01
+          const dt = pt[0] - dd.ts
+          const dp = (api.current!.candles.coordinateToPrice(y) as number) - dd.price
+          const sh = (q: [number, number]): [number, number] => [q[0] + dt, Number((Math.round((q[1] + dp) / tick) * tick).toFixed(decimalsFor(tick)))]
+          next = { ...o, p1: sh(o.p1!), p2: sh(o.p2!) }
+        } else next = { ...o, [dd.part]: pt }
+        drawings.local(next)
+        dirty.current = true
+        return
+      }
       if (anchorDrag.current != null) {
         const t = tsAt(x)
         if (t != null) anchored.current = [Math.min(anchorDrag.current, t), Math.max(anchorDrag.current, t) + store.get().barMs]
@@ -759,14 +891,38 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         dirty.current = true
         return
       }
-      if ((e.target as HTMLElement).closest?.('.otag')) {
+      if ((e.target as HTMLElement).closest?.('.otag, .draw-bar')) {
         el.style.cursor = ''
         return
       }
       const hit = near(y)
-      el.style.cursor = anchorToolRef.current ? 'crosshair' : hit ? (hit.kind === 'entry' ? 'row-resize' : 'ns-resize') : ''
+      const dh = hit || drawToolRef.current ? null : hitDrawing(x, y)
+      el.style.cursor = anchorToolRef.current || drawToolRef.current ? 'crosshair' : hit ? (hit.kind === 'entry' ? 'row-resize' : 'ns-resize')
+        : dh ? (dh.part === 'move' ? (drawings.get().items.find((q) => q.id === dh.id)?.kind === 'hline' ? 'ns-resize' : 'move') : 'grab') : ''
     }
-    const up = async () => {
+    const up = async (e: MouseEvent) => {
+      if (pending.current) {
+        const { x, y } = rel(e)
+        // trascinato: la trendline finisce qui; solo un clic: il secondo punto si mette con un altro clic
+        if (Math.hypot(x - pending.current.x0, y - pending.current.y0) > 5) finishTrend()
+        else pending.current.click = true
+        return
+      }
+      const dd = drawDrag.current
+      if (dd) {
+        drawDrag.current = null
+        lock(false)
+        if (!dd.moved) return
+        const cur = drawings.get().items.find((q) => q.id === dd.id)
+        if (!cur) return
+        try {
+          await saveDrawing(cur)
+        } catch (err: any) {
+          drawings.local(dd.orig)
+          toast({ kind: 'error', title: 'Linea non spostata', body: err.message })
+        }
+        return
+      }
       if (anchorDrag.current != null) {
         anchorDrag.current = null
         api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
@@ -817,6 +973,24 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const { y } = rel(e)
       setMenu({ x: e.clientX, y: e.clientY, price: priceAt(y) })
     }
+    const key = (e: KeyboardEvent) => {
+      const tgt = e.target as HTMLElement
+      if (tgt?.closest?.('input, textarea, select, [contenteditable]')) return
+      if (e.key === 'Escape') {
+        if (pending.current) {
+          pending.current = null
+          lock(false)
+          dirty.current = true
+        }
+        drawings.select(null)
+      }
+      const sel = drawings.get().selected
+      if (sel && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        deleteDrawing(sel).catch((err) => toast({ kind: 'error', title: 'Linea non eliminata', body: err.message }))
+      }
+    }
+    window.addEventListener('keydown', key)
     el.addEventListener('mousedown', down, true)
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
@@ -825,9 +999,28 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       el.removeEventListener('mousedown', down, true)
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
+      window.removeEventListener('keydown', key)
       el.removeEventListener('contextmenu', ctx)
     }
   }, [])
+
+  // etichette sull'asse dei prezzi per le linee orizzontali (la linea la disegna il canvas)
+  useEffect(() => {
+    const a = api.current
+    if (!a) return
+    for (const l of drawTags.current) a.candles.removePriceLine(l)
+    drawTags.current = dw.items.filter((x) => x.kind === 'hline').map((x) => a.candles.createPriceLine({
+      price: x.price!, color: x.color, lineVisible: false, axisLabelVisible: true, axisLabelColor: x.color, axisLabelTextColor: '#11100e', title: '',
+    }))
+    dirty.current = true
+  }, [dw.items])
+  useEffect(() => {
+    // strumento spento a metà trendline (Esc o pulsante): si annulla
+    if (drawTool || !pending.current) return
+    pending.current = null
+    api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
+    dirty.current = true
+  }, [drawTool])
 
   const anchorToolRef = useRef(anchorTool)
   anchorToolRef.current = anchorTool
@@ -862,8 +1055,158 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         </div>
       )}
       {menu && <ChartMenu {...menu} onClose={() => setMenu(null)} />}
+      <DrawBar item={dw.items.find((x) => x.id === dw.selected) ?? null} tick={tick} />
     </div>
   )
+}
+
+/** Barra della linea selezionata: avviso sì/no, colore, elimina. */
+function DrawBar({ item, tick }: { item: Drawing | null; tick?: number }) {
+  if (!item) return null
+  const save = (patch: Partial<Drawing>) =>
+    saveDrawing({ ...item, ...patch }).catch((e) => toast({ kind: 'error', title: 'Linea non aggiornata', body: e.message }))
+  const name = item.kind === 'hline' ? `Linea ${fmtPx(item.price!, tick)}` : 'Trendline'
+  const fired = !item.alert && item.fired_ts
+  return (
+    <div className="draw-bar" role="toolbar" aria-label="Linea selezionata" onMouseDown={(e) => e.stopPropagation()}>
+      <span className="draw-name">{name}</span>
+      <button className={`btn ghost sm ${item.alert ? 'on' : ''}`} onClick={() => save({ alert: !item.alert })}
+        title={item.alert ? 'Avviso attivo: notifica e suono quando il prezzo tocca la linea (una volta sola). Clic per spegnerlo' : 'Attiva l’avviso: notifica quando il prezzo tocca la linea'}>
+        {item.alert ? <Bell size={13} /> : <BellOff size={13} />}
+        <span>{item.alert ? 'Avviso attivo' : fired ? 'Riattiva avviso' : 'Avviso spento'}</span>
+      </button>
+      {fired && <span className="faint draw-fired num">scattato {romeFull.format(item.fired_ts!)} a {fmtPx(item.fired_px!, tick)}</span>}
+      <span className="draw-colors">
+        {DRAW_COLORS.map((c) => (
+          <button key={c} className={`draw-swatch ${c === item.color ? 'on' : ''}`} style={{ background: c }} aria-label={`Colore ${c}`}
+            onClick={() => {
+              localStorage.setItem('drawColor', c)
+              save({ color: c })
+            }} />
+        ))}
+      </span>
+      <button className="btn ghost sm" title="Elimina la linea (tasto Canc)" aria-label="Elimina la linea"
+        onClick={() => deleteDrawing(item.id).catch((e) => toast({ kind: 'error', title: 'Linea non eliminata', body: e.message }))}>
+        <Trash2 size={13} />
+      </button>
+    </div>
+  )
+}
+
+function lastColor() {
+  const c = localStorage.getItem('drawColor')
+  return c && DRAW_COLORS.includes(c) ? c : DRAW_COLORS[0]
+}
+
+/** Coordinate sullo schermo di un punto [ts, prezzo] (anche tra due candele o oltre l'ultima). */
+function xy(a: { chart: IChartApi; candles: ISeriesApi<'Candlestick'> }, [ts, price]: [number, number]): [number, number] | null {
+  const d = store.get()
+  if (!d.candles.length) return null
+  const ts0 = a.chart.timeScale()
+  const l = (ts - d.candles[0].ts) / d.barMs
+  const f = Math.floor(l)
+  const x0 = ts0.logicalToCoordinate(f as Logical)
+  const y = a.candles.priceToCoordinate(price)
+  return x0 == null || y == null ? null : [x0 + (l - f) * ts0.options().barSpacing, y]
+}
+
+function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len = dx * dx + dy * dy
+  const t = len ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len)) : 0
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+}
+
+/** Linee disegnate: orizzontali da bordo a bordo, trendline dal primo punto verso destra. */
+function drawDrawings(g: CanvasRenderingContext2D, m: Mapper, st: ReturnType<typeof drawings.get>, pend: Pending | null, tick?: number) {
+  const P = (q: [number, number]) => {
+    const x = m.x(q[0])
+    const y = m.y(q[1])
+    return x == null || y == null ? null : [x, y] as [number, number]
+  }
+  const dot = (x: number, y: number, color: string) => {
+    g.beginPath()
+    g.arc(x, y, 4, 0, Math.PI * 2)
+    g.fillStyle = '#11100e'
+    g.fill()
+    g.lineWidth = 1.5
+    g.strokeStyle = color
+    g.stroke()
+  }
+  g.save()
+  g.font = '600 10px Archivo, system-ui, sans-serif'
+  for (const d of st.items) {
+    const sel = d.id === st.selected
+    const fired = !d.alert && d.fired_ts != null
+    g.globalAlpha = fired ? 0.55 : 1
+    g.strokeStyle = d.color
+    g.lineWidth = sel ? 2 : 1.5
+    g.setLineDash(fired ? [5, 4] : [])
+    let tagY: number | null = null
+    if (d.kind === 'hline') {
+      const y = m.y(d.price!)
+      if (y == null) continue
+      g.beginPath()
+      g.moveTo(0, Math.round(y) + 0.5)
+      g.lineTo(m.width, Math.round(y) + 0.5)
+      g.stroke()
+      tagY = y
+      if (sel) dot(m.width / 2, y, d.color)
+    } else {
+      const A = P(d.p1!)
+      const B = P(d.p2!)
+      if (!A || !B) continue
+      const [L, R] = A[0] <= B[0] ? [A, B] : [B, A]
+      const xe = Math.max(m.width, R[0])
+      const slope = R[0] === L[0] ? 0 : (R[1] - L[1]) / (R[0] - L[0])
+      g.beginPath()
+      g.moveTo(L[0], L[1])
+      g.lineTo(xe, L[1] + slope * (xe - L[0]))
+      g.stroke()
+      const xt = m.width - 8
+      if (xt > L[0]) tagY = L[1] + slope * (xt - L[0])
+      if (sel) {
+        g.setLineDash([])
+        dot(A[0], A[1], d.color)
+        dot(B[0], B[1], d.color)
+      }
+    }
+    // etichetta a destra: stato dell'avviso
+    if (tagY != null && tagY > 8 && tagY < m.height - 8 && (d.alert || fired)) {
+      const txt = d.alert ? `Avviso${d.kind === 'trend' ? ' ' + fmtPx(linePrice(d, Date.now())!, tick) : ''}` : 'Scattato'
+      const w = g.measureText(txt).width + 10
+      const x = m.width - 8 - w
+      g.setLineDash([])
+      g.globalAlpha = fired ? 0.7 : 1
+      g.fillStyle = d.color
+      g.beginPath()
+      g.roundRect(x, tagY - 16, w, 13, 3)
+      g.fill()
+      g.fillStyle = '#11100e'
+      g.textBaseline = 'middle'
+      g.fillText(txt, x + 5, tagY - 9.5)
+    }
+  }
+  if (pend) {
+    const A = P(pend.p1)
+    const B = P(pend.p2)
+    if (A && B) {
+      const c = lastColor()
+      g.globalAlpha = 1
+      g.setLineDash([4, 3])
+      g.strokeStyle = c
+      g.lineWidth = 1.5
+      g.beginPath()
+      g.moveTo(A[0], A[1])
+      g.lineTo(B[0], B[1])
+      g.stroke()
+      g.setLineDash([])
+      dot(A[0], A[1], c)
+      dot(B[0], B[1], c)
+    }
+  }
+  g.restore()
 }
 
 function compactUsd(v: number) {

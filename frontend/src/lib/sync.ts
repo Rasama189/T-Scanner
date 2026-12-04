@@ -6,6 +6,7 @@ import { notify } from './alerts'
 import { px, shortInst, signed } from './format'
 import type { Signal, Tracked } from './types'
 import { exitText } from './profiles'
+import { startDrawingsSync, type Drawing } from './drawings'
 
 export async function loadState() {
   const s = await link.call('state')
@@ -92,6 +93,13 @@ export function startSync() {
     }
   })
   link.on('favorites', (favorites) => setState({ favorites }))
+  startDrawingsSync()
+  link.on('drawing_alert', ({ inst, drawing, px: price }: { inst: string; drawing: Drawing & { line_px: number }; px: number }) => {
+    const what = drawing.kind === 'hline' ? 'la linea' : 'la trendline'
+    const body = `Il prezzo ha toccato ${what} a ${px(drawing.line_px)} (ultimo ${px(price)})`
+    notify('line_alert', `${shortInst(inst)} sulla linea`, body)
+    toast({ kind: 'signal', title: `${shortInst(inst)}: prezzo sulla linea`, body, inst }, 15000)
+  })
   link.on('shutdown', () => setState({ stopped: true }))
   link.on('replay_state', (replay) => setState({ replay }))
   link.connect()

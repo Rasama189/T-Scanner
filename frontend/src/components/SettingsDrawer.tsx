@@ -85,6 +85,7 @@ export function SettingsDrawer() {
             <Toggle label="Nuovo segnale" on={s.notifications.new_signal} set={(v) => N('new_signal', v)} />
             <Toggle label="Segnale di uscita su posizione seguita" on={s.notifications.exit_signal} set={(v) => N('exit_signal', v)} />
             <Toggle label="Stop o target paper eseguito" on={s.notifications.paper_fill} set={(v) => N('paper_fill', v)} />
+            <Toggle label="Prezzo su una linea disegnata" on={s.notifications.line_alert ?? true} set={(v) => N('line_alert', v)} />
             <Toggle label="Disconnessione da OKX" on={s.notifications.disconnect} set={(v) => N('disconnect', v)} />
             <Toggle label="Suono" on={s.notifications.sound} set={(v) => N('sound', v)} />
             <div className="row-actions" style={{ paddingTop: 6 }}>

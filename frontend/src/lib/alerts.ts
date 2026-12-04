@@ -1,7 +1,7 @@
 // Notifiche del browser e suoni sintetizzati (nessun file audio esterno).
 import { getState } from './store'
 
-type Kind = 'new_signal' | 'exit_signal' | 'paper_fill' | 'disconnect'
+type Kind = 'new_signal' | 'exit_signal' | 'paper_fill' | 'disconnect' | 'line_alert'
 
 let ctx: AudioContext | null = null
 function audio() {
@@ -17,6 +17,7 @@ const TONES: Record<Kind, number[][]> = {
   exit_signal: [[660, 0, 0.12], [440, 0.14, 0.12], [660, 0.28, 0.16]],
   paper_fill: [[1046, 0, 0.07]],
   disconnect: [[220, 0, 0.3]],
+  line_alert: [[988, 0, 0.1], [988, 0.16, 0.1], [1318, 0.32, 0.18]], // tre rintocchi: prezzo sulla linea
 }
 
 export function beep(kind: Kind) {
@@ -43,7 +44,7 @@ export function beep(kind: Kind) {
 
 export function enabled(kind: Kind) {
   const s = getState().settings
-  return !s || s.notifications[kind]
+  return !s || (s.notifications[kind] ?? true)
 }
 
 export function notify(kind: Kind, title: string, body: string) {

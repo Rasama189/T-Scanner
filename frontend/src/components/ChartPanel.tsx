@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, FastForward, History, Layers, Pause, Play, Ruler, Search, SkipForward, X } from 'lucide-react'
+import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
+import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { chart as store, loadChart, loadReplayHistory, setEmaLen } from '../lib/chartData'
 import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, setParams, type IndParams } from '../lib/indParams'
@@ -51,12 +52,21 @@ export function ChartPanel() {
       return next
     })
   }
+  const [drawTool, setDrawTool] = useState<DrawKind | null>(null)
   useEffect(() => {
-    if (!anchorTool) return
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setAnchorTool(false)
+    if (!anchorTool && !drawTool) return
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setAnchorTool(false)
+      setDrawTool(null)
+    }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
-  }, [anchorTool])
+  }, [anchorTool, drawTool])
+  const pickTool = (t: DrawKind) => {
+    setAnchorTool(false)
+    setDrawTool((x) => (x === t ? null : t))
+  }
   const [menu, setMenu] = useState<DOMRect | null>(null)
   const [pick, setPick] = useState<DOMRect | null>(null)
   const [rp, setRp] = useState<DOMRect | null>(null)
@@ -94,7 +104,15 @@ export function ChartPanel() {
         <button className={`btn ghost sm ${menu ? 'on' : ''}`} onClick={(e) => setMenu(e.currentTarget.getBoundingClientRect())} title="Indicatori e livelli di order flow">
           <Layers size={13} /> <span className="tb-label">Indicatori</span>
         </button>
-        <button className={`btn ghost sm ${anchorTool ? 'on' : ''}`} onClick={() => setAnchorTool((x) => !x)} title="Trascina sul grafico per un profilo di volume su quell'intervallo">
+        <button className={`btn ghost sm ${drawTool === 'hline' ? 'on' : ''}`} onClick={() => pickTool('hline')} disabled={!selected}
+          title="Linea orizzontale: clic sul prezzo. Con l'avviso attivo ti avviso quando il prezzo la tocca">
+          <Minus size={13} /> <span className="tb-label">Linea</span>
+        </button>
+        <button className={`btn ghost sm ${drawTool === 'trend' ? 'on' : ''}`} onClick={() => pickTool('trend')} disabled={!selected}
+          title="Trendline: clic sul primo punto e sul secondo (o trascina). Si estende verso destra">
+          <Spline size={13} /> <span className="tb-label">Trendline</span>
+        </button>
+        <button className={`btn ghost sm ${anchorTool ? 'on' : ''}`} onClick={() => { setDrawTool(null); setAnchorTool((x) => !x) }} title="Trascina sul grafico per un profilo di volume su quell'intervallo">
           <Ruler size={13} /> <span className="tb-label">Profilo ancorato</span>
         </button>
         {!replay.active && (
@@ -112,7 +130,7 @@ export function ChartPanel() {
             <button className="btn" onClick={() => selected && loadChart(selected, bar)}>Riprova</button>
           </div>
         )}
-        <Chart ind={ind} anchorTool={anchorTool} onAnchorDone={() => setAnchorTool(false)}
+        <Chart ind={ind} anchorTool={anchorTool} onAnchorDone={() => setAnchorTool(false)} drawTool={drawTool} onDrawDone={() => setDrawTool(null)}
           anchoredRange={anchoredRange} onAnchoredChange={setAnchoredRange} />
         {anchoredRange && !anchorTool && (
           <button className="btn sm chart-clear-anchor" onClick={() => setAnchoredRange(null)}>Rimuovi profilo ancorato</button>
@@ -120,6 +138,7 @@ export function ChartPanel() {
         {ind.sessionStats && <SessionBox />}
         {ind.oi && <OiBox />}
         <Coverage />
+        {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
         {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del profilo · Esc per annullare</div>}
         {replay.active && <ReplayBar />}
       </div>

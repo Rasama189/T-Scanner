@@ -151,7 +151,7 @@ export interface Settings {
     market_at_book: boolean
     maint_margin: number
   }
-  notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; sound: boolean }
+  notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; line_alert?: boolean; sound: boolean }
   orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
   chart?: CandleColors
   profiles?: {

@@ -24,6 +24,7 @@ from backend.paper.account import PaperError
 from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
+from backend.drawings import drawings  # comandi "drawing_*": linee sul grafico e avvisi
 from backend.scanner.engine import scanner
 from backend.scanner.triple_rsi import TRSI_PROFILES, daily_rows, signals as trsi_signals
 from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
@@ -83,6 +84,7 @@ async def boot():
     for inst in config["favorites"]:
         if inst in market.instruments:
             await market.need_ticker(inst, "favorite", True)
+    drawings.start()  # avvisi sulle linee disegnate: ticker in diretta per le coppie con un avviso attivo
     forever("scanner", scanner.run)
     await scanner.warm(insts)
     log.info("riscaldamento completato: %d strumenti pronti", len(scanner.ind))

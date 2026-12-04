@@ -38,6 +38,7 @@ DEFAULTS: dict = {
         "exit_signal": True,
         "paper_fill": True,
         "disconnect": True,
+        "line_alert": True,  # il prezzo ha toccato una linea disegnata sul grafico
         "sound": True,
     },
     "orderflow": {
