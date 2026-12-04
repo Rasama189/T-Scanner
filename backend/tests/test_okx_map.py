@@ -31,7 +31,8 @@ def test_market_with_sltp():
     assert path == "/api/v5/trade/order"
     assert b["sz"] == "2" and b["tdMode"] == "isolated" and b["ordType"] == "market" and b["side"] == "buy"
     assert "posSide" not in b and "px" not in b and b["clOrdId"] == "sc1" and b["instId"] == "BTC-USDT-SWAP"
-    assert b["attachAlgoOrds"] == [{"slTriggerPx": "90000", "slOrdPx": "-1", "tpTriggerPx": "110000", "tpOrdPx": "-1"}]
+    assert b["attachAlgoOrds"] == [{"slTriggerPx": "90000", "slOrdPx": "-1", "tpTriggerPx": "110000", "tpOrdPx": "-1",
+                                    "attachAlgoClOrdId": "sc1a"}]
 
 
 def test_limit_body():
@@ -54,7 +55,7 @@ def test_stop_limit_body():
 
 def test_stop_market_body():
     _, b = order_body(BTC, "sell", "stop_market", 0.01, None, False, 99000, None, "isolated", "sc4", trigger=95000)
-    assert b["orderPx"] == "-1" and b["attachAlgoOrds"] == [{"slTriggerPx": "99000", "slOrdPx": "-1"}]
+    assert b["orderPx"] == "-1" and b["attachAlgoOrds"] == [{"slTriggerPx": "99000", "slOrdPx": "-1", "attachAlgoClOrdId": "sc4a"}]
 
 
 def test_reduce_only_flag():

@@ -77,6 +77,8 @@ def order_body(inst: dict, side: str, type_: str, qty: float, price: float | Non
         b["reduceOnly"] = True
     att = _attach(inst, sl, tp)
     if att:
+        # dopo l'esecuzione l'SL/TP agganciato diventa un algo con questo algoClOrdId: così lo scanner lo ritrova
+        att[0]["attachAlgoClOrdId"] = cl_ord_id + "a"
         b["attachAlgoOrds"] = att
     if type_ in ("market", "limit"):
         b["ordType"] = type_
@@ -131,7 +133,7 @@ def parse_algo(a: dict, inst: dict) -> dict:
     base = {"id": "a:" + a["algoId"], "inst": a["instId"], "side": a["side"], "ts": int(_f(a.get("cTime"))),
             "reduce_only": str(a.get("reduceOnly")).lower() == "true", "triggered": False,
             "scanner": str(a.get("algoClOrdId") or "").startswith(SCANNER_PREFIX),
-            "position_sltp": False, "sl": _fn(a.get("slTriggerPx")), "tp": _fn(a.get("tpTriggerPx")),
+            "position_sltp": False, "kind": kind, "cl_id": a.get("algoClOrdId") or "", "sl": _fn(a.get("slTriggerPx")), "tp": _fn(a.get("tpTriggerPx")),
             "qty": to_base(a.get("sz"), inst) if a.get("sz") else 0.0}
     if kind == "trigger":
         opx = _fn(a.get("orderPx"))

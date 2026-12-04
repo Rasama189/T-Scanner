@@ -1,0 +1,550 @@
+"""Conto OKX reale: stato in tempo reale dal WebSocket privato, ordini via REST firmato.
+
+Risponde agli stessi comandi del paper (place, cancel, modify, set_sltp, position_action) e produce lo stesso snapshot,
+così ticket, grafico e pannelli non cambiano. Barriere: conferma obbligatoria, tetto per ordine, sola lettura.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import logging
+import time
+from typing import Callable
+
+from backend.live.okx_map import (account_totals, err_text, order_body, parse_algo, parse_order, parse_position,
+                                  position_sltp_body, to_contracts)
+from backend.live.okx_map import px as fmt_px
+from backend.okx.private import Creds, OkxApiError, PrivateRest, ws_login_args
+
+log = logging.getLogger("okx.account")
+
+_seq = itertools.count(int(time.time()) % 1_000_000)
+READ_ONLY_CODES = ("50120", "50121")
+ALGO_KINDS = ("trigger", "conditional", "oco")
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _cl() -> str:
+    return f"sc{next(_seq)}"
+
+
+class OkxAccount:
+    def __init__(self, name: str = "okx_real", rest=None, instrument: Callable[[str], dict | None] | None = None,
+                 settings: Callable[[], dict] | None = None, cap: Callable[[], float] | None = None,
+                 price: Callable[[str], float | None] | None = None, ws_urls: list[str] | None = None):
+        self.name = name
+        self.rest = rest
+        self._instrument = instrument
+        self._settings = settings
+        self._cap = cap
+        self._price = price
+        self.ws_urls = ws_urls
+        self.on_event: Callable[[str, dict], None] | None = None
+        self.on_change: Callable[[], None] | None = None
+        self.positions: dict[str, dict] = {}
+        self.orders: dict[str, dict] = {}
+        self.algos: dict[str, dict] = {}
+        self.totals = {"balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
+        self.lev_cache: dict[str, tuple[str, str]] = {}
+        self.attached: dict[str, tuple[float | None, float | None]] = {}  # clOrdId -> SL/TP agganciati
+        self.last_fill: dict[str, tuple[float, str]] = {}
+        self.can_trade = False
+        self.connected = False
+        self.tested = False
+        self.error: str | None = None
+        self.acct_ok: bool | None = None
+        self.pos_mode: str | None = None
+        self.day = 0
+        self.day_start_equity = 0.0
+        self._task: asyncio.Task | None = None
+
+    # ---------- dipendenze (predefinite: quelle del programma) ----------
+    def inst(self, inst_id: str) -> dict:
+        if self._instrument:
+            d = self._instrument(inst_id)
+        else:
+            from backend.okx.market import market
+            d = market.instruments.get(inst_id)
+        if not d:
+            raise ValueError(f"Strumento non disponibile: {inst_id}")
+        return d
+
+    def settings(self) -> dict:
+        if self._settings:
+            return self._settings()
+        from backend.config import config
+        return config["paper"]
+
+    def cap(self) -> float:
+        if self._cap:
+            return float(self._cap())
+        from backend.config import config
+        return float(config["okx"]["max_order_usdt"])
+
+    def price(self, inst_id: str) -> float | None:
+        if self._price:
+            return self._price(inst_id)
+        from backend.okx.market import market
+        t = market.tickers.get(inst_id)
+        return t["last"] if t else None
+
+    def _changed(self):
+        if self.on_change:
+            self.on_change()
+
+    def _emit(self, kind: str, data: dict):
+        if self.on_event:
+            self.on_event(kind, data)
+
+    # ---------- chiamate ----------
+    async def _call(self, method: str, path: str, body=None, params=None) -> list:
+        if not self.rest:
+            raise ValueError("Conto OKX non collegato")
+        try:
+            if method == "GET":
+                return await self.rest.get(path, params)
+            return await self.rest.post(path, body)
+        except OkxApiError as e:
+            if e.code in READ_ONLY_CODES:
+                self.can_trade = False
+                self._changed()
+            raise ValueError(err_text(e.code, e.msg)) from None
+
+    def _need_trade(self):
+        if not self.can_trade:
+            raise ValueError("Chiave in sola lettura: abilita il permesso Trade su OKX")
+
+    # ---------- stato ----------
+    async def test(self) -> dict:
+        try:
+            cfg = (await self._call("GET", "/api/v5/account/config"))[0]
+        except (ValueError, IndexError) as e:
+            self.error = str(e) or "Risposta vuota da OKX"
+            self.tested = False
+            self._changed()
+            return self.status()
+        self.tested = True
+        self.error = None
+        self.can_trade = "trade" in str(cfg.get("perm", "")).split(",")
+        self.acct_ok = str(cfg.get("acctLv")) != "1"
+        self.pos_mode = cfg.get("posMode")
+        if not self.acct_ok:
+            self.error = "Il conto OKX è in modalità spot: per i perpetual serve almeno la modalità a margine"
+        elif self.pos_mode != "net_mode":
+            self.error = "Il conto OKX è in modalità long/short: passa alla modalità net"
+        self._changed()
+        return self.status()
+
+    def status(self) -> dict:
+        return {"set": self.rest is not None, "connected": self.connected, "tested": self.tested,
+                "can_trade": self.can_trade, "error": self.error, "acct_ok": self.acct_ok, "pos_mode": self.pos_mode}
+
+    async def resync(self):
+        bal = await self._call("GET", "/api/v5/account/balance", params={"ccy": "USDT"})
+        poss = await self._call("GET", "/api/v5/account/positions", params={"instType": "SWAP"})
+        ords = await self._call("GET", "/api/v5/trade/orders-pending", params={"instType": "SWAP"})
+        algos = []
+        for k in ALGO_KINDS:
+            algos += await self._call("GET", "/api/v5/trade/orders-algo-pending", params={"instType": "SWAP", "ordType": k})
+        if bal:
+            self.totals = account_totals(bal[0])
+        self.positions = {}
+        for p in poss:
+            self._set_position(p)
+        self.orders = {}
+        for o in ords:
+            self._set_order(o)
+        self.algos = {}
+        for a in algos:
+            self._set_algo(a)
+        self._changed()
+
+    def _set_position(self, p: dict) -> dict | None:
+        try:
+            if float(p.get("pos") or 0) == 0:
+                return self.positions.pop(p["instId"], None)
+            self.positions[p["instId"]] = parse_position(p, self.inst(p["instId"]))
+        except ValueError:
+            log.info("posizione su strumento non seguito: %s", p.get("instId"))
+        return None
+
+    def _set_order(self, o: dict):
+        try:
+            self.orders["o:" + o["ordId"]] = parse_order(o, self.inst(o["instId"]))
+        except ValueError:
+            pass
+
+    def _set_algo(self, a: dict):
+        try:
+            self.algos["a:" + a["algoId"]] = parse_algo(a, self.inst(a["instId"]))
+        except ValueError:
+            pass
+
+    def pos_sltp(self, inst_id: str) -> list[dict]:
+        return [a for a in self.algos.values() if a["inst"] == inst_id and a["position_sltp"]]
+
+    def snapshot(self) -> dict:
+        eq = self.totals["equity"]
+        d = _now_ms() // 86_400_000
+        if d != self.day and eq:
+            self.day, self.day_start_equity = d, eq
+        pos = []
+        for p in self.positions.values():
+            q = dict(p)
+            for a in self.pos_sltp(p["inst"]):
+                q["sl"] = q["sl"] or a["sl"]
+                q["tp"] = q["tp"] or a["tp"]
+            pos.append(q)
+        orders = list(self.orders.values()) + [a for a in self.algos.values() if not a["position_sltp"]]
+        orders.sort(key=lambda o: o["ts"])
+        return {"name": self.name, **self.totals, "day_pnl": eq - self.day_start_equity if self.day_start_equity else 0.0,
+                "positions": pos, "orders": orders, "can_trade": self.can_trade, "real": True}
+
+    # ---------- ordini ----------
+    def _opens(self, inst_id: str, side: str, qty: float, reduce_only: bool) -> bool:
+        if reduce_only:
+            return False
+        p = self.positions.get(inst_id)
+        dir_ = "long" if side == "buy" else "short"
+        return not (p and p["side"] != dir_ and qty <= p["qty"] * (1 + 1e-9))
+
+    async def _sync_leverage(self, inst_id: str):
+        s = self.settings()
+        want = (str(int(s["leverage"])), s["margin_mode"])
+        if self.lev_cache.get(inst_id) == want:
+            return
+        await self._call("POST", "/api/v5/account/set-leverage",
+                         {"instId": inst_id, "lever": want[0], "mgnMode": want[1]})
+        self.lev_cache[inst_id] = want
+
+    async def place(self, inst: str, side: str, type: str, qty: float, px: float | None = None,
+                    trigger: float | None = None, reduce_only: bool = False, sl: float | None = None,
+                    tp: float | None = None, confirmed: bool = False) -> dict:
+        if not confirmed:
+            raise ValueError("Conferma richiesta per un ordine sul conto reale")
+        self._need_trade()
+        ins = self.inst(inst)
+        qty = float(qty)
+        if qty <= 0:
+            raise ValueError("Quantità non valida")
+        if self._opens(inst, side, qty, reduce_only):
+            ref = px or trigger or self.price(inst)
+            if not ref:
+                raise ValueError("Prezzo non disponibile: attendi il primo ticker")
+            cap = self.cap()
+            if qty * ref > cap + 1e-9:
+                raise ValueError(f"Ordine di {qty * ref:.2f} USDT oltre il tetto di {cap:.2f} USDT (Impostazioni)")
+            await self._sync_leverage(inst)
+        cl = _cl()
+        path, body = order_body(ins, side, type, qty, px, reduce_only, sl, tp, self.settings()["margin_mode"], cl,
+                                trigger=trigger)
+        res = await self._call("POST", path, body)
+        if sl or tp:
+            self.attached[cl] = (sl, tp)
+        r = res[0] if res else {}
+        return {"order": ("a:" + r["algoId"]) if path.endswith("order-algo") and r.get("algoId") else
+                ("o:" + r["ordId"]) if r.get("ordId") else cl}
+
+    async def cancel(self, order_id: str | None = None, inst: str | None = None) -> int:
+        self._need_trade()
+        if order_id:
+            o = self.orders.get(order_id) or self.algos.get(order_id)
+            if not o:
+                raise ValueError("Ordine non trovato")
+            if order_id.startswith("o:"):
+                await self._call("POST", "/api/v5/trade/cancel-order", {"instId": o["inst"], "ordId": order_id[2:]})
+            else:
+                await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": o["inst"], "algoId": order_id[2:]}])
+            return 1
+        if not inst:
+            return 0
+        ords = [{"instId": inst, "ordId": k[2:]} for k, o in self.orders.items() if o["inst"] == inst]
+        algos = [{"instId": inst, "algoId": k[2:]} for k, a in self.algos.items()
+                 if a["inst"] == inst and not a["position_sltp"]]
+        for i in range(0, len(ords), 20):
+            await self._call("POST", "/api/v5/trade/cancel-batch-orders", ords[i:i + 20])
+        for i in range(0, len(algos), 10):
+            await self._call("POST", "/api/v5/trade/cancel-algos", algos[i:i + 10])
+        return len(ords) + len(algos)
+
+    async def modify(self, order_id: str, px: float | None = None, trigger: float | None = None):
+        self._need_trade()
+        new_px = px
+        if order_id.startswith("o:"):
+            o = self.orders.get(order_id)
+            if not o or new_px is None:
+                raise ValueError("Ordine non trovato")
+            ins = self.inst(o["inst"])
+            await self._call("POST", "/api/v5/trade/amend-order",
+                             {"instId": o["inst"], "ordId": order_id[2:], "newPx": fmt_px(new_px, ins)})
+            return
+        a = self.algos.get(order_id)
+        if not a:
+            raise ValueError("Ordine non trovato")
+        ins = self.inst(a["inst"])
+        fmt = fmt_px
+        body = {"instId": a["inst"], "algoId": order_id[2:]}
+        if a["kind"] == "trigger":
+            if trigger is not None:
+                body["newTriggerPx"] = fmt(trigger, ins)
+            if new_px is not None:
+                body["newOrdPx"] = fmt(new_px, ins)
+        else:  # SL/TP parziale: si sposta il suo prezzo di attivazione
+            val = trigger if trigger is not None else new_px
+            body["newTpTriggerPx" if a["tp"] and not a["sl"] else "newSlTriggerPx"] = fmt(val, ins)
+        await self._call("POST", "/api/v5/trade/amend-algos", body)
+
+    async def _replace_position_sltp(self, inst_id: str, sl: float | None, tp: float | None,
+                                     also_cancel: list[str] | None = None):
+        """Sostituisce lo SL/TP di posizione: amend se possibile, altrimenti prima il nuovo e solo dopo i vecchi."""
+        p = self.positions.get(inst_id)
+        if not p:
+            raise ValueError("Nessuna posizione aperta")
+        ins = self.inst(inst_id)
+        old = self.pos_sltp(inst_id)
+        extra = [k for k in (also_cancel or [])]
+        if not sl and not tp:
+            ids = [a["id"] for a in old] + extra
+            if ids:
+                await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": inst_id, "algoId": i[2:]} for i in ids])
+            return
+        kind = "oco" if (sl and tp) else "conditional"
+        if len(old) == 1 and not extra and old[0]["kind"] == kind and bool(old[0]["sl"]) == bool(sl) \
+                and bool(old[0]["tp"]) == bool(tp):
+            body = {"instId": inst_id, "algoId": old[0]["id"][2:]}
+            if sl and sl != old[0]["sl"]:
+                body["newSlTriggerPx"] = fmt_px(sl, ins)
+            if tp and tp != old[0]["tp"]:
+                body["newTpTriggerPx"] = fmt_px(tp, ins)
+            if len(body) > 2:
+                await self._call("POST", "/api/v5/trade/amend-algos", body)
+            return
+        await self._call("POST", "/api/v5/trade/order-algo",
+                         position_sltp_body(ins, p["mode"], p["side"], sl, tp, _cl()))
+        ids = [a["id"] for a in old] + extra
+        if ids:
+            await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": inst_id, "algoId": i[2:]} for i in ids])
+
+    def _current_sltp(self, inst_id: str) -> tuple[float | None, float | None]:
+        sl = tp = None
+        for a in self.pos_sltp(inst_id):
+            sl = sl or a["sl"]
+            tp = tp or a["tp"]
+        return sl, tp
+
+    async def set_sltp(self, inst: str, sl: float | None = None, tp: float | None = None, clear_sl: bool = False,
+                       clear_tp: bool = False):
+        self._need_trade()
+        p = self.positions.get(inst)
+        if not p:
+            raise ValueError("Nessuna posizione aperta")
+        mark = self.price(inst) or p["mark"]
+        if sl is not None and ((p["side"] == "long" and sl >= mark) or (p["side"] == "short" and sl <= mark)):
+            raise ValueError("Lo stop deve stare dal lato della perdita rispetto al prezzo attuale")
+        if tp is not None and ((p["side"] == "long" and tp <= mark) or (p["side"] == "short" and tp >= mark)):
+            raise ValueError("Il target deve stare dal lato del guadagno rispetto al prezzo attuale")
+        cur_sl, cur_tp = self._current_sltp(inst)
+        new_sl = None if clear_sl else (sl if sl is not None else cur_sl)
+        new_tp = None if clear_tp else (tp if tp is not None else cur_tp)
+        await self._replace_position_sltp(inst, new_sl, new_tp)
+
+    async def position_action(self, inst: str, action: str):
+        self._need_trade()
+        if action == "cancel_orders":
+            await self.cancel(inst=inst)
+            return
+        p = self.positions.get(inst)
+        if not p:
+            raise ValueError("Nessuna posizione aperta")
+        if action == "breakeven":
+            _, tp = self._current_sltp(inst)
+            await self._replace_position_sltp(inst, p["entry"], tp)
+        elif action == "half":
+            ins = self.inst(inst)
+            sz = to_contracts(p["qty"] / 2, ins)
+            await self._call("POST", "/api/v5/trade/order",
+                             {"instId": inst, "tdMode": p["mode"], "side": "sell" if p["side"] == "long" else "buy",
+                              "ordType": "market", "sz": sz, "reduceOnly": True, "clOrdId": _cl()})
+        elif action == "close":
+            await self._call("POST", "/api/v5/trade/close-position", {"instId": inst, "mgnMode": p["mode"]})
+        else:
+            raise ValueError("Azione sconosciuta")
+
+    async def set_position_mode_net(self):
+        if self.positions or self.orders or self.algos:
+            raise ValueError("Chiudi posizioni e ordini prima di cambiare modalità")
+        await self._call("POST", "/api/v5/account/set-position-mode", {"posMode": "net_mode"})
+        return await self.test()
+
+    # ---------- messaggi in tempo reale ----------
+    async def on_order_msg(self, o: dict):
+        key = "o:" + o["ordId"]
+        state = o.get("state")
+        if state in ("live", "partially_filled"):
+            self._set_order(o)
+        else:
+            self.orders.pop(key, None)
+        fill_sz = float(o.get("fillSz") or 0)
+        if fill_sz > 0 and state in ("filled", "partially_filled"):
+            fpx = float(o.get("fillPx") or o.get("avgPx") or 0)
+            reason = self._fill_reason(o, fpx)
+            self.last_fill[o["instId"]] = (fpx, reason)
+            try:
+                qty = fill_sz * float(self.inst(o["instId"])["ctVal"])
+            except ValueError:
+                qty = fill_sz
+            self._emit("fill", {"inst": o["instId"], "side": o.get("side"), "qty": qty, "px": fpx, "reason": reason})
+        cl = o.get("clOrdId") or o.get("algoClOrdId") or ""
+        if state == "filled" and cl in self.attached:
+            sl, tp = self.attached.pop(cl)
+            await self._promote(o["instId"], sl, tp, cl + "a")
+        self._changed()
+
+    def _fill_reason(self, o: dict, fpx: float) -> str:
+        cat = o.get("category") or ""
+        if "liquidation" in cat:
+            return "liquidazione"
+        a = self.algos.get("a:" + (o.get("algoId") or ""))
+        if a and (a["sl"] or a["tp"]):
+            if a["sl"] and a["tp"]:
+                return "stop loss" if abs(fpx - a["sl"]) < abs(fpx - a["tp"]) else "take profit"
+            return "stop loss" if a["sl"] else "take profit"
+        return "mercato" if o.get("ordType") == "market" else "limite"
+
+    async def _promote(self, inst_id: str, sl, tp, attached_cl: str):
+        """Dopo l'esecuzione: SL/TP di posizione con i prezzi dell'ordine, poi via quelli agganciati (mai scoperti)."""
+        try:
+            await self.resync()
+            if inst_id not in self.positions:
+                return
+            cur_sl, cur_tp = self._current_sltp(inst_id)
+            extra = [k for k, a in self.algos.items() if a["inst"] == inst_id and a.get("cl_id") == attached_cl]
+            await self._replace_position_sltp(inst_id, sl or cur_sl, tp or cur_tp, also_cancel=extra)
+        except ValueError as e:
+            self._emit("reject", {"inst": inst_id, "error": f"SL/TP di posizione non aggiornato: {e}"})
+
+    async def on_algo_msg(self, a: dict):
+        if a.get("state") == "live":
+            self._set_algo(a)
+        else:
+            self.algos.pop("a:" + a["algoId"], None)
+        self._changed()
+
+    async def on_positions_msg(self, rows: list[dict]):
+        for p in rows:
+            gone = self._set_position(p)
+            if gone:
+                exit_px, reason = self.last_fill.get(p["instId"], (float(p.get("markPx") or gone["mark"]), "chiusura"))
+                pnl = float(p.get("realizedPnl") or 0) if p.get("realizedPnl") not in (None, "") else gone["upnl"]
+                self._emit("closed", {"account": self.name, "inst": p["instId"], "side": gone["side"],
+                                      "entry_px": gone["entry"], "exit_px": exit_px, "qty": gone["qty"],
+                                      "pnl": pnl, "reason": reason, "close_ts": _now_ms()})
+        self._changed()
+
+    def on_account_msg(self, rows: list[dict]):
+        if rows:
+            self.totals = account_totals(rows[0])
+            self._changed()
+
+    # ---------- collegamento ----------
+    async def connect(self, creds: Creds):
+        await self.disconnect()
+        self.rest = PrivateRest(creds)
+        st = await self.test()
+        if not self.tested:
+            return st
+        try:
+            await self.resync()
+        except ValueError as e:
+            self.error = str(e)
+        from backend.supervise import keep
+        self._task = keep(self._ws_loop(creds))
+        return self.status()
+
+    async def disconnect(self):
+        if self._task:
+            self._task.cancel()
+            self._task = None
+        if self.rest and hasattr(self.rest, "close"):
+            await self.rest.close()
+        self.rest = None
+        self.connected = self.tested = self.can_trade = False
+        self.positions, self.orders, self.algos = {}, {}, {}
+        self.error = None
+        self._changed()
+
+    async def _ws_loop(self, creds: Creds):
+        import websockets
+
+        from backend.config import OKX_WS_PRIVATE
+        urls = self.ws_urls or OKX_WS_PRIVATE
+        backoff, i = 1.0, 0
+        while True:
+            url = urls[i % len(urls)]
+            try:
+                async with websockets.connect(url, ping_interval=None, open_timeout=15) as ws:
+                    await ws.send(json.dumps({"op": "login", "args": [ws_login_args(creds)]}))
+                    ok = await self._await_login(ws)
+                    if not ok:
+                        i += 1
+                        raise ConnectionError("login rifiutato")
+                    await ws.send(json.dumps({"op": "subscribe", "args": [
+                        {"channel": "account", "ccy": "USDT"},
+                        {"channel": "positions", "instType": "SWAP"},
+                        {"channel": "orders", "instType": "SWAP"},
+                        {"channel": "orders-algo", "instType": "SWAP"}]}))
+                    await self.resync()
+                    self.connected, backoff = True, 1.0
+                    self._changed()
+                    await self._read(ws)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("canale privato OKX (%s): %s", url, type(e).__name__)
+            if self.connected:
+                self.connected = False
+                self._changed()
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
+
+    async def _await_login(self, ws) -> bool:
+        while True:
+            m = json.loads(await asyncio.wait_for(ws.recv(), 15))
+            if m.get("event") == "login":
+                return str(m.get("code")) == "0"
+            if m.get("event") == "error":
+                self.error = err_text(m.get("code", ""), m.get("msg", ""))
+                return False
+
+    async def _read(self, ws):
+        while True:
+            try:
+                raw = await asyncio.wait_for(ws.recv(), 25)
+            except asyncio.TimeoutError:
+                await ws.send("ping")
+                raw = await asyncio.wait_for(ws.recv(), 10)
+            if raw == "pong":
+                continue
+            m = json.loads(raw)
+            ch = (m.get("arg") or {}).get("channel")
+            data = m.get("data") or []
+            try:
+                if ch == "account":
+                    self.on_account_msg(data)
+                elif ch == "positions":
+                    await self.on_positions_msg(data)
+                elif ch == "orders":
+                    for o in data:
+                        await self.on_order_msg(o)
+                elif ch == "orders-algo":
+                    for a in data:
+                        await self.on_algo_msg(a)
+            except Exception:
+                log.exception("messaggio OKX %s non gestito", ch)
+
+
+okx_real = OkxAccount()

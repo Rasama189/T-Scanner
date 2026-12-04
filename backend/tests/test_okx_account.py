@@ -1,0 +1,307 @@
+"""OkxAccount con un finto REST in memoria: conferma, tetto, sola lettura, leva, SL/TP mai scoperti, risincronizzazione."""
+import asyncio
+
+import pytest
+
+from backend.live.okx_account import OkxAccount
+from backend.okx.private import OkxApiError
+
+BTC = {"instId": "BTC-USDT-SWAP", "base": "BTC", "ctVal": 0.01, "lotSz": 0.01, "minSz": 0.01, "tickSz": 0.1}
+ONE = {"instId": "ONE-USDT-SWAP", "base": "ONE", "ctVal": 0.01, "lotSz": 1.0, "minSz": 1.0, "tickSz": 0.1}
+INSTS = {"BTC-USDT-SWAP": BTC, "ONE-USDT-SWAP": ONE}
+
+
+class FakeRest:
+    def __init__(self):
+        self.calls: list[tuple[str, str, object]] = []
+        self.fail: dict[str, OkxApiError] = {}
+        self.positions: list[dict] = []
+        self.orders: list[dict] = []
+        self.algos: dict[str, list[dict]] = {"trigger": [], "conditional": [], "oco": []}
+        self.perm = "read_only,trade"
+        self.n = 0
+
+    def _maybe_fail(self, path):
+        if path in self.fail:
+            raise self.fail[path]
+
+    async def get(self, path, params=None):
+        self.calls.append(("GET", path, params))
+        self._maybe_fail(path)
+        if path == "/api/v5/account/config":
+            return [{"acctLv": "2", "posMode": "net_mode", "perm": self.perm}]
+        if path == "/api/v5/account/balance":
+            return [{"details": [{"ccy": "USDT", "cashBal": "100", "eq": "100", "availEq": "90", "imr": "10"}]}]
+        if path == "/api/v5/account/positions":
+            return self.positions
+        if path == "/api/v5/trade/orders-pending":
+            return self.orders
+        if path == "/api/v5/trade/orders-algo-pending":
+            return self.algos.get(params["ordType"], [])
+        return []
+
+    async def post(self, path, body):
+        self.calls.append(("POST", path, body))
+        self._maybe_fail(path)
+        self.n += 1
+        return [{"ordId": str(self.n), "algoId": str(self.n), "sCode": "0"}]
+
+    async def close(self):
+        pass
+
+    def posts(self, path=None):
+        return [(p, b) for m, p, b in self.calls if m == "POST" and (path is None or p == path)]
+
+
+SETTINGS = {"leverage": 3, "margin_mode": "cross"}
+
+
+def make(rest=None, cap=10.0, price=100000.0):
+    rest = rest or FakeRest()
+    acc = OkxAccount(rest=rest, instrument=INSTS.get, settings=lambda: SETTINGS, cap=lambda: cap,
+                     price=lambda inst: price)
+    asyncio.run(acc.test())
+    return acc, rest
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def pos(side="long", contracts="2", avg="100000", inst="BTC-USDT-SWAP"):
+    return {"instId": inst, "pos": contracts if side == "long" else "-" + contracts, "avgPx": avg, "lever": "3",
+            "mgnMode": "cross", "imr": "5", "markPx": avg, "upl": "0", "liqPx": "", "cTime": "1"}
+
+
+def pos_algo(algo_id, sl=None, tp=None, inst="BTC-USDT-SWAP", side="sell"):
+    return {"algoId": algo_id, "instId": inst, "side": side, "ordType": "oco" if sl and tp else "conditional",
+            "closeFraction": "1", "sz": "", "slTriggerPx": str(sl or ""), "tpTriggerPx": str(tp or ""),
+            "reduceOnly": "true", "cTime": "1"}
+
+
+def test_place_requires_confirmation():
+    acc, rest = make()
+    with pytest.raises(ValueError, match="Conferma richiesta"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.0001))
+    assert rest.posts() == []
+
+
+def test_read_only_blocks_orders():
+    rest = FakeRest()
+    rest.perm = "read_only"
+    acc, _ = make(rest)
+    assert acc.status()["can_trade"] is False and acc.snapshot()["can_trade"] is False
+    with pytest.raises(ValueError, match="sola lettura"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.0001, confirmed=True))
+    with pytest.raises(ValueError, match="sola lettura"):
+        run(acc.position_action("BTC-USDT-SWAP", "close"))
+    assert rest.posts() == []
+
+
+def test_cap_blocks_and_reduce_only_passes():
+    acc, rest = make(cap=10)
+    with pytest.raises(ValueError, match="oltre il tetto di 10.00 USDT"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.001, confirmed=True))  # 100 USDT
+    assert rest.posts() == []
+    run(acc.place("BTC-USDT-SWAP", "sell", "market", 0.001, reduce_only=True, confirmed=True))
+    assert rest.posts("/api/v5/trade/order")
+
+
+def test_cap_uses_limit_price_and_allows_closing_side():
+    rest = FakeRest()
+    rest.positions = [pos("long", "2")]  # 0.02 BTC long
+    acc, _ = make(rest, cap=10)
+    run(acc.resync())
+    # vendita fino alla dimensione della posizione: chiude, non è limitata dal tetto
+    run(acc.place("BTC-USDT-SWAP", "sell", "market", 0.02, confirmed=True))
+    # vendita oltre la posizione: apre uno short, limitata
+    with pytest.raises(ValueError, match="tetto"):
+        run(acc.place("BTC-USDT-SWAP", "sell", "limit", 0.03, px=100000, confirmed=True))
+
+
+def test_leverage_synced_before_order():
+    acc, rest = make(cap=1e9)
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
+    posts = rest.posts()
+    assert posts[0] == ("/api/v5/account/set-leverage", {"instId": "BTC-USDT-SWAP", "lever": "3", "mgnMode": "cross"})
+    assert posts[1][0] == "/api/v5/trade/order" and posts[1][1]["tdMode"] == "cross"
+    # seconda volta: leva già allineata, nessuna nuova chiamata
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
+    assert len(rest.posts("/api/v5/account/set-leverage")) == 1
+
+
+def test_leverage_failure_stops_order():
+    rest = FakeRest()
+    rest.fail["/api/v5/account/set-leverage"] = OkxApiError("59000", "x")
+    acc, _ = make(rest, cap=1e9)
+    with pytest.raises(ValueError, match="cambiare modalità"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
+    assert rest.posts("/api/v5/trade/order") == []
+
+
+def test_sltp_replace_never_unprotected():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    rest.algos["conditional"] = [pos_algo("old1", sl=90000)]
+    acc, _ = make(rest)
+    run(acc.resync())
+    assert acc.snapshot()["positions"][0]["sl"] == 90000
+    run(acc.set_sltp("BTC-USDT-SWAP", tp=110000))  # da conditional a oco: nuovo + annulla vecchio
+    order = [p for p, _ in rest.posts()]
+    assert order.index("/api/v5/trade/order-algo") < order.index("/api/v5/trade/cancel-algos")
+    new = rest.posts("/api/v5/trade/order-algo")[0][1]
+    assert new["ordType"] == "oco" and new["slTriggerPx"] == "90000" and new["tpTriggerPx"] == "110000"
+    assert rest.posts("/api/v5/trade/cancel-algos")[0][1] == [{"instId": "BTC-USDT-SWAP", "algoId": "old1"}]
+
+
+def test_sltp_same_kind_is_amended():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    rest.algos["conditional"] = [pos_algo("old1", sl=90000)]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.set_sltp("BTC-USDT-SWAP", sl=95000))
+    assert rest.posts() == [("/api/v5/trade/amend-algos",
+                             {"instId": "BTC-USDT-SWAP", "algoId": "old1", "newSlTriggerPx": "95000"})]
+
+
+def test_sltp_replace_failure_keeps_old():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    rest.algos["conditional"] = [pos_algo("old1", sl=90000)]
+    rest.fail["/api/v5/trade/order-algo"] = OkxApiError("51000", "bad")
+    acc, _ = make(rest)
+    run(acc.resync())
+    with pytest.raises(ValueError):
+        run(acc.set_sltp("BTC-USDT-SWAP", tp=110000))
+    assert rest.posts("/api/v5/trade/cancel-algos") == []
+
+
+def test_sltp_validation_like_paper():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    with pytest.raises(ValueError, match="lato della perdita"):
+        run(acc.set_sltp("BTC-USDT-SWAP", sl=101000))
+    with pytest.raises(ValueError, match="lato del guadagno"):
+        run(acc.set_sltp("BTC-USDT-SWAP", tp=99000))
+
+
+def test_fill_promotes_attached_sltp_before_cancelling_it():
+    rest = FakeRest()
+    acc, _ = make(rest, cap=1e9)
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=90000, tp=110000, confirmed=True))
+    cl = rest.posts("/api/v5/trade/order")[0][1]["clOrdId"]
+    # OKX: posizione aperta e SL/TP agganciato diventato algo con algoClOrdId = clOrdId + "a"
+    rest.positions = [pos("long", "1")]
+    rest.algos["oco"] = [{"algoId": "att", "algoClOrdId": cl + "a", "instId": "BTC-USDT-SWAP", "side": "sell",
+                          "ordType": "oco", "sz": "1", "closeFraction": "", "slTriggerPx": "90000",
+                          "tpTriggerPx": "110000", "reduceOnly": "true", "cTime": "1"}]
+    rest.calls.clear()
+    run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "1", "clOrdId": cl, "state": "filled", "side": "buy",
+                          "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "100000", "avgPx": "100000"}))
+    order = [p for p, _ in rest.posts()]
+    assert order.index("/api/v5/trade/order-algo") < order.index("/api/v5/trade/cancel-algos")
+    new = rest.posts("/api/v5/trade/order-algo")[0][1]
+    assert new["closeFraction"] == "1" and new["slTriggerPx"] == "90000" and new["tpTriggerPx"] == "110000"
+    assert {"instId": "BTC-USDT-SWAP", "algoId": "att"} in rest.posts("/api/v5/trade/cancel-algos")[0][1]
+
+
+def test_cancel_orders_cancels_foreign_but_keeps_position_sltp():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    rest.orders = [{"ordId": "9", "clOrdId": "", "instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "limit",
+                    "sz": "1", "px": "90000", "reduceOnly": "false", "cTime": "1"}]
+    rest.algos["conditional"] = [pos_algo("p1", sl=90000),
+                                 {"algoId": "part", "instId": "BTC-USDT-SWAP", "side": "sell", "ordType": "conditional",
+                                  "closeFraction": "", "sz": "1", "tpTriggerPx": "120000", "slTriggerPx": "",
+                                  "reduceOnly": "true", "cTime": "1"}]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.position_action("BTC-USDT-SWAP", "cancel_orders"))
+    assert rest.posts("/api/v5/trade/cancel-batch-orders")[0][1] == [{"instId": "BTC-USDT-SWAP", "ordId": "9"}]
+    assert rest.posts("/api/v5/trade/cancel-algos")[0][1] == [{"instId": "BTC-USDT-SWAP", "algoId": "part"}]
+
+
+def test_half_rounds_to_lot():
+    rest = FakeRest()
+    rest.positions = [pos("long", "3", inst="ONE-USDT-SWAP")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.position_action("ONE-USDT-SWAP", "half"))
+    b = rest.posts("/api/v5/trade/order")[0][1]
+    assert b["sz"] == "1" and b["side"] == "sell" and b["reduceOnly"] is True and b["ordType"] == "market"
+
+
+def test_close_uses_close_position():
+    rest = FakeRest()
+    rest.positions = [pos("short")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.position_action("BTC-USDT-SWAP", "close"))
+    assert rest.posts() == [("/api/v5/trade/close-position", {"instId": "BTC-USDT-SWAP", "mgnMode": "cross"})]
+
+
+def test_modify_order_and_algo():
+    rest = FakeRest()
+    rest.orders = [{"ordId": "9", "clOrdId": "sc1", "instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "limit",
+                    "sz": "1", "px": "90000", "reduceOnly": "false", "cTime": "1"}]
+    rest.algos["trigger"] = [{"algoId": "t1", "instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "trigger",
+                              "sz": "1", "triggerPx": "101000", "orderPx": "-1", "cTime": "1"}]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.modify("o:9", px=91000))
+    run(acc.modify("a:t1", trigger=102000))
+    assert rest.posts() == [
+        ("/api/v5/trade/amend-order", {"instId": "BTC-USDT-SWAP", "ordId": "9", "newPx": "91000"}),
+        ("/api/v5/trade/amend-algos", {"instId": "BTC-USDT-SWAP", "algoId": "t1", "newTriggerPx": "102000"}),
+    ]
+
+
+def test_resync_after_reconnect_drops_ghosts():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    assert len(acc.snapshot()["positions"]) == 1
+    rest.positions = []
+    run(acc.resync())
+    assert acc.snapshot()["positions"] == []
+
+
+def test_snapshot_shape_matches_paper():
+    from backend.paper.account import PaperAccount
+    paper_keys = set(PaperAccount("x", {"initial_balance": 1, "maint_margin": 0.5}).snapshot())
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    snap = acc.snapshot()
+    assert paper_keys <= set(snap) and snap["can_trade"] is True and snap["name"] == "okx_real"
+    p = snap["positions"][0]
+    for k in ("inst", "side", "qty", "entry", "leverage", "mode", "margin", "mark", "upnl", "liq", "sl", "tp", "open_ts"):
+        assert k in p
+    assert snap["balance"] == 100 and snap["available"] == 90
+
+
+def test_permission_error_sets_read_only():
+    rest = FakeRest()
+    rest.fail["/api/v5/trade/order"] = OkxApiError("50120", "no perm")
+    acc, _ = make(rest, cap=1e9)
+    with pytest.raises(ValueError, match="sola lettura"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
+    assert acc.status()["can_trade"] is False
+
+
+def test_position_closed_emits_event():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    events = []
+    acc.on_event = lambda k, d: events.append((k, d))
+    run(acc.on_positions_msg([{"instId": "BTC-USDT-SWAP", "pos": "0", "realizedPnl": "1.5", "avgPx": "",
+                               "markPx": "101000"}]))
+    assert acc.snapshot()["positions"] == []
+    assert events and events[0][0] == "closed" and events[0][1]["pnl"] == 1.5 and events[0][1]["inst"] == "BTC-USDT-SWAP"
