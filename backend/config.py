@@ -96,6 +96,20 @@ def clean_chart(patch: dict) -> dict:
     return out
 
 
+def clean_okx(patch: dict) -> dict:
+    """Impostazioni del conto OKX: solo il tetto per ordine, numero ≥ 0."""
+    out = {}
+    if "max_order_usdt" in (patch or {}):
+        try:
+            v = float(patch["max_order_usdt"])
+        except (TypeError, ValueError):
+            raise ValueError("Tetto per ordine non valido") from None
+        if v < 0 or v != v:
+            raise ValueError("Il tetto per ordine non può essere negativo")
+        out["max_order_usdt"] = v
+    return out
+
+
 def _merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():

@@ -14,7 +14,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import FRONTEND_DIST, clean_chart, config
+from backend.config import FRONTEND_DIST, clean_chart, clean_okx, config
 from backend.hub import hub
 from backend.indicators.core import ema_series, evaluate_series, vwap_series
 from backend.news.service import news
@@ -25,6 +25,7 @@ from backend.paper.engine import paper
 from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.drawings import drawings  # comandi "drawing_*": linee sul grafico e avvisi
+from backend.live import service as okx  # conto OKX reale: comandi okx_* e instradamento degli ordini
 from backend.scanner.engine import scanner
 from backend.scanner.triple_rsi import TRSI_PROFILES, daily_rows, signals as trsi_signals
 from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
@@ -77,6 +78,7 @@ async def boot():
             hub.push("status", {**scanner.status(), "error": f"OKX non raggiungibile: {e}"})
             await asyncio.sleep(10)
     insts = list(market.instruments)
+    keep(okx.start())  # conto OKX reale: serve l'elenco strumenti per convertire i contratti
     log.info("strumenti nello scanner: %d", len(insts))
     await market.refresh_vol24h()
     await market.start_candles(insts)
@@ -207,7 +209,8 @@ async def cmd_state():
         "history": scanner.signals(limit=300),
         "tracked": scanner.tracked(),
         "prices": {t["inst"]: market.tickers.get(t["inst"]) for t in scanner.tracked()},
-        "paper": {k: a.snapshot() for k, a in paper.accounts.items()},
+        "paper": {**{k: a.snapshot() for k, a in paper.accounts.items()}, **okx.snapshots()},
+        "okx_status": await okx.cmd_okx_link_status(),
         "replay": replay.info(),
         "favorites": favorites_state(),
     }
@@ -444,7 +447,9 @@ async def fresh_ticker(inst: str, max_age_ms: int = 5000):
 @hub.command("order")
 async def cmd_order(account: str, inst: str, side: str, type: str, qty: float, px: float | None = None,
                     trigger: float | None = None, reduce_only: bool = False, sl: float | None = None,
-                    tp: float | None = None):
+                    tp: float | None = None, confirmed: bool = False):
+    if okx.is_okx(account):
+        return await okx.order(inst, side, type, qty, px, trigger, reduce_only, sl, tp, confirmed)
     if account == "replay":
         if replay.inst != inst:
             raise ValueError("Nel replay si opera solo sullo strumento in riproduzione")
@@ -456,7 +461,9 @@ async def cmd_order(account: str, inst: str, side: str, type: str, qty: float, p
 
 
 @hub.command("cancel")
-async def cmd_cancel(account: str, order_id: int | None = None, inst: str | None = None):
+async def cmd_cancel(account: str, order_id: int | str | None = None, inst: str | None = None):
+    if okx.is_okx(account):
+        return await okx.cancel(order_id, inst)
     n = paper.acc(account).cancel(order_id, inst)
     paper._dirty = True
     paper.push(account)
@@ -464,7 +471,9 @@ async def cmd_cancel(account: str, order_id: int | None = None, inst: str | None
 
 
 @hub.command("modify")
-async def cmd_modify(account: str, order_id: int, px: float | None = None, trigger: float | None = None):
+async def cmd_modify(account: str, order_id: int | str, px: float | None = None, trigger: float | None = None):
+    if okx.is_okx(account):
+        return await okx.modify(order_id, px, trigger)
     _paper_call(lambda: paper.acc(account).modify(order_id, px, trigger))
     paper._dirty = True
     paper.push(account)
@@ -474,6 +483,8 @@ async def cmd_modify(account: str, order_id: int, px: float | None = None, trigg
 @hub.command("sltp")
 async def cmd_sltp(account: str, inst: str, sl: float | None = None, tp: float | None = None,
                    clear_sl: bool = False, clear_tp: bool = False):
+    if okx.is_okx(account):
+        return await okx.sltp(inst, sl, tp, clear_sl, clear_tp)
     _paper_call(lambda: paper.acc(account).set_sltp(inst, sl, tp, clear_sl, clear_tp))
     paper._dirty = True
     paper.push(account)
@@ -482,6 +493,8 @@ async def cmd_sltp(account: str, inst: str, sl: float | None = None, tp: float |
 
 @hub.command("position_action")
 async def cmd_position_action(account: str, inst: str, action: str):
+    if okx.is_okx(account):
+        return await okx.position_action(inst, action)
     acc = paper.acc(account)
     tk = (await fresh_ticker(inst)) if account == "live" else None
     bid = tk["bid"] if tk else acc.marks.get(inst)
@@ -522,13 +535,6 @@ async def cmd_account_metrics(account: str = "live"):
     return await asyncio.to_thread(paper.metrics, account)
 
 
-@hub.command("okx_link_status")
-async def cmd_okx_link_status():
-    """Collegamento del conto OKX reale: non ancora disponibile (solo conto paper). Il pulsante "Collega account"
-    della dashboard mostra già il percorso previsto: chiave API in sola lettura, salvata solo su questo PC."""
-    return {"linked": False, "available": False}
-
-
 @hub.command("settings")
 async def cmd_settings(patch: dict):
     patch = dict(patch)
@@ -540,6 +546,8 @@ async def cmd_settings(patch: dict):
             raise ValueError("Modalità margine non valida")
     if "chart" in patch:
         patch["chart"] = clean_chart(patch["chart"])
+    if "okx" in patch:
+        patch["okx"] = clean_okx(patch["okx"])
     if "profiles" in patch:
         patch["profiles"] = clean_profiles(patch["profiles"])
     config.update(patch)
