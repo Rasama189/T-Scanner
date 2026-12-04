@@ -157,19 +157,19 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
         <div className="sig-line sub">
           <span className="num">{px(s.price, tick)}</span>
           {trend && s.stop == null ? (
-            <span className="num faint" title="Nessuno stop: uscita quando l’RSI giornaliero torna sopra la soglia">uscita RSI</span>
+            <span className="num faint sig-shrink" title="Nessuno stop: uscita quando l’RSI giornaliero torna sopra la soglia">uscita RSI</span>
           ) : trend && s.stop != null && s.target == null ? (
-            <span className="num faint" title={`Stop mobile iniziale ${px(s.stop, tick)}: segue il prezzo a ogni chiusura dell’ora`}>
+            <span className="num faint sig-shrink" title={`Stop mobile iniziale ${px(s.stop, tick)}: segue il prezzo a ogni chiusura dell’ora`}>
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> mobile
             </span>
           ) : trend && s.stop != null && s.target != null ? (
-            <span className="num faint" title={`Stop ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
+            <span className="num faint sig-shrink" title={`Stop ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> / <span className="up">{pct((s.target - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span>
             </span>
           ) : (
-            <span className="num faint" title="Distanza EMA9 / VWAP">{pct(dist, 2)}</span>
+            <span className="num faint sig-shrink" title="Distanza EMA9 / VWAP">{pct(dist, 2)}</span>
           )}
-          <span className="faint num" title="Volume 24 ore">{compact(s.vol24h)}</span>
+          <span className="faint num sig-shrink" title="Volume 24 ore">{compact(s.vol24h)}</span>
           <span className="grow" />
           <span className={`sig-news ${s.news?.length ? '' : 'faint'}`} title={s.news == null ? 'Ricerca news in corso' : `${s.news.length} news nelle ultime 24 ore`}>
             <Newspaper size={12} /> {s.news == null ? '…' : s.news.length}

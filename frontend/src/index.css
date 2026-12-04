@@ -56,8 +56,9 @@
   --row: 30px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --left-w: 288px;
-  --right-w: 332px;
+  /* sugli schermi larghi le sidebar crescono un po', così righe e ticket stanno interi */
+  --left-w: clamp(288px, 16vw, 340px);
+  --right-w: clamp(332px, 18vw, 384px);
 
   font-family: 'Archivo', system-ui, sans-serif;
   font-size: 12px;
