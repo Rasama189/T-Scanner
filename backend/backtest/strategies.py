@@ -84,7 +84,7 @@ STRATEGIES: dict[str, dict] = {
     # opposto (stop and reverse) oppure alla chiusura oltre la linea; stop iniziale sulla linea.
     "alphatrend": {
         "name": "AlphaTrend",
-        "defaults": {"mult": 0.2, "period": 28, "novolume": False, "exit_mode": "touch"},
+        "defaults": {"mult": 0.2, "period": 28, "novolume": False, "exit_mode": "touch", "delay": 0},
     },
 }
 ORDERFLOW_COLS = 10  # candela con order flow: 6 colonne OHLCV + acquisti, vendite, big buy, big sell
@@ -101,7 +101,7 @@ LIMITS = {
     "k": (1, 20, True), "band_sd": (0.0, 5.0, False), "vol_mult": (1.0, 10.0, False), "range_mult": (0.1, 3.0, False),
     "delta_frac": (0.0, 1.0, False), "level_atr": (0.0, 5.0, False), "net_mult": (0.0, 5.0, False),
     "close_pos": (0.0, 1.0, False), "va_pct": (50, 95, True), "hold_bars": (1, 12, True), "ib_min": (15, 240, True),
-    "mult": (0.01, 10.0, False), "period": (2, 500, True),
+    "mult": (0.01, 10.0, False), "period": (2, 500, True), "delay": (0, 1, True),
 }
 
 
@@ -516,7 +516,7 @@ def signal_at(ctx: dict, i: int) -> tuple[int, float, float | None] | None:
             return None
         return side, stop, target
     if sid == "alphatrend":
-        side = ctx["at_sig"][i]
+        side = ctx["at_sig"][i - sp["delay"]]  # delay 1 = alert "Confirmed" di TradingView: una candela dopo
         if not side:
             return None
         stop = ctx["at"][i]
@@ -598,9 +598,16 @@ def _mfi_tv(candles: list[list[float]], n: int) -> list[float]:
         pos[i] = candles[i][5] * src[i] if ch > 0 else 0.0
         neg[i] = candles[i][5] * src[i] if ch < 0 else 0.0
     out = [math.nan] * len(src)
-    for i in range(n, len(src)):
-        up, dn = sum(pos[i - n + 1:i + 1]), sum(neg[i - n + 1:i + 1])
-        out[i] = 100.0 if dn == 0 else 0.0 if up == 0 else 100 - 100 / (1 + up / dn)
+    up = dn = 0.0
+    for i in range(1, len(src)):  # somme mobili delle ultime n candele
+        up += pos[i]
+        dn += neg[i]
+        if i > n:
+            up -= pos[i - n]
+            dn -= neg[i - n]
+        if i >= n:
+            u, d = max(up, 0.0), max(dn, 0.0)
+            out[i] = 100.0 if d <= 1e-12 * max(u, 1.0) else 0.0 if u <= 1e-12 * max(d, 1.0) else 100 - 100 / (1 + u / d)
     return out
 
 
@@ -610,8 +617,13 @@ def alphatrend(candles: list[list[float]], mult: float, period: int, novolume: b
     tr = [math.nan] + [max(candles[i][2] - candles[i][3], abs(candles[i][2] - candles[i - 1][4]),
                            abs(candles[i][3] - candles[i - 1][4])) for i in range(1, n)]
     atr = [math.nan] * n
-    for i in range(period, n):  # ta.sma(ta.tr, period): il primo true range non esiste
-        atr[i] = sum(tr[i - period + 1:i + 1]) / period
+    run = 0.0
+    for i in range(1, n):  # ta.sma(ta.tr, period): il primo true range non esiste (somma mobile)
+        run += tr[i]
+        if i > period:
+            run -= tr[i - period]
+        if i >= period:
+            atr[i] = run / period
     mom = _rsi_tv([c[4] for c in candles], period) if novolume else _mfi_tv(candles, period)
     at = [0.0] * n
     for i in range(n):

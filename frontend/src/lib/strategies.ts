@@ -145,12 +145,13 @@ export const STRATEGIES: StrategyMeta[] = [
   {
     id: 'alphatrend', name: 'AlphaTrend',
     desc: 'Indicatore AlphaTrend (KivancOzbilgic): ingresso ai segnali BUY e SELL a candela chiusa (la linea che cambia verso rispetto a 2 candele prima, segnali alternati). Uscita predefinita: quando una candela tocca le linee (per un long il minimo arriva alla più alta tra AlphaTrend e AlphaTrend di 2 candele prima, all’ultima chiusura; per uno short il massimo alla più bassa), al prezzo della linea. In alternativa al segnale opposto o alla chiusura oltre la linea.',
-    defaults: { mult: 0.2, period: 28, novolume: false, exit_mode: 'touch' },
+    defaults: { mult: 0.2, period: 28, novolume: false, exit_mode: 'touch', delay: false },
     fields: [
       { key: 'mult', label: 'Multiplier', hint: 'Distanza in ATR', step: 0.1 },
       { key: 'period', label: 'Common Period', hint: 'Candele di ATR e MFI' },
       { key: 'exit_mode', label: 'Uscita', kind: 'choice', choices: [{ v: 'touch', label: 'Candela tocca le linee' }, { v: 'reverse', label: 'Segnale opposto' }, { v: 'line', label: 'Chiusura oltre la linea' }] },
       { key: 'novolume', label: 'Senza volumi: RSI al posto dell’MFI', kind: 'bool' },
+      { key: 'delay', label: 'Ingresso una candela dopo (alert “Confirmed”)', kind: 'bool' },
     ],
   },
 ]
