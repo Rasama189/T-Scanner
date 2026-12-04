@@ -49,7 +49,6 @@ class OkxAccount:
         self.orders: dict[str, dict] = {}
         self.algos: dict[str, dict] = {}
         self.totals = {"balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
-        self.lev_cache: dict[str, tuple[str, str]] = {}
         self.attached: dict[str, tuple[float | None, float | None]] = {}  # clOrdId -> SL/TP agganciati
         self.last_fill: dict[str, tuple[float, str]] = {}
         self.can_trade = False
@@ -213,13 +212,10 @@ class OkxAccount:
         return not (p and p["side"] != dir_ and qty <= p["qty"] * (1 + 1e-9))
 
     async def _sync_leverage(self, inst_id: str):
+        """Prima di ogni ordine che apre: leva e margine delle Impostazioni (mai una cache che l'app OKX può smentire)."""
         s = self.settings()
-        want = (str(int(s["leverage"])), s["margin_mode"])
-        if self.lev_cache.get(inst_id) == want:
-            return
         await self._call("POST", "/api/v5/account/set-leverage",
-                         {"instId": inst_id, "lever": want[0], "mgnMode": want[1]})
-        self.lev_cache[inst_id] = want
+                         {"instId": inst_id, "lever": str(int(s["leverage"])), "mgnMode": s["margin_mode"]})
 
     async def place(self, inst: str, side: str, type: str, qty: float, px: float | None = None,
                     trigger: float | None = None, reduce_only: bool = False, sl: float | None = None,
@@ -231,7 +227,18 @@ class OkxAccount:
         qty = float(qty)
         if qty <= 0:
             raise ValueError("Quantità non valida")
-        if self._opens(inst, side, qty, reduce_only):
+        p = self.positions.get(inst)
+        opens = self._opens(inst, side, qty, reduce_only)
+        td_mode = self.settings()["margin_mode"]
+        if not opens:
+            # chiude o riduce: solo riduzione, nella modalità della posizione (mai una nuova posizione senza tetto)
+            reduce_only = True
+            if p:
+                td_mode = p["mode"]
+        elif p and p["mode"] != td_mode:
+            raise ValueError(f"Su {inst} c'è già una posizione in margine {'cross' if p['mode'] == 'cross' else 'isolato'}: "
+                             "imposta la stessa modalità margine nelle Impostazioni o chiudi prima la posizione")
+        if opens:
             ref = px or trigger or self.price(inst)
             if not ref:
                 raise ValueError("Prezzo non disponibile: attendi il primo ticker")
@@ -240,7 +247,7 @@ class OkxAccount:
                 raise ValueError(f"Ordine di {qty * ref:.2f} USDT oltre il tetto di {cap:.2f} USDT (Impostazioni)")
             await self._sync_leverage(inst)
         cl = _cl()
-        path, body = order_body(ins, side, type, qty, px, reduce_only, sl, tp, self.settings()["margin_mode"], cl,
+        path, body = order_body(ins, side, type, qty, px, reduce_only, sl, tp, td_mode, cl,
                                 trigger=trigger)
         res = await self._call("POST", path, body)
         if sl or tp:
@@ -312,20 +319,23 @@ class OkxAccount:
             if ids:
                 await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": inst_id, "algoId": i[2:]} for i in ids])
             return
-        kind = "oco" if (sl and tp) else "conditional"
-        if len(old) == 1 and not extra and old[0]["kind"] == kind and bool(old[0]["sl"]) == bool(sl) \
-                and bool(old[0]["tp"]) == bool(tp):
-            body = {"instId": inst_id, "algoId": old[0]["id"][2:]}
-            if sl and sl != old[0]["sl"]:
-                body["newSlTriggerPx"] = fmt_px(sl, ins)
-            if tp and tp != old[0]["tp"]:
-                body["newTpTriggerPx"] = fmt_px(tp, ins)
+        if old:
+            # OKX ammette un solo SL/TP di posizione intera: si modifica quello (aggiunge/toglie una gamba, "0" = via)
+            o = old[0]
+            body = {"instId": inst_id, "algoId": o["id"][2:]}
+            for leg, new, cur in (("Sl", sl, o["sl"]), ("Tp", tp, o["tp"])):
+                if new and new != cur:
+                    body[f"new{leg}TriggerPx"] = fmt_px(new, ins)
+                    body[f"new{leg}OrdPx"] = "-1"
+                elif not new and cur:
+                    body[f"new{leg}TriggerPx"] = "0"
             if len(body) > 2:
                 await self._call("POST", "/api/v5/trade/amend-algos", body)
-            return
-        await self._call("POST", "/api/v5/trade/order-algo",
-                         position_sltp_body(ins, p["mode"], p["side"], sl, tp, _cl()))
-        ids = [a["id"] for a in old] + extra
+            ids = [a["id"] for a in old[1:]] + extra
+        else:
+            await self._call("POST", "/api/v5/trade/order-algo",
+                             position_sltp_body(ins, p["mode"], p["side"], sl, tp, _cl()))
+            ids = extra
         if ids:
             await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": inst_id, "algoId": i[2:]} for i in ids])
 

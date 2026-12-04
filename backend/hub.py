@@ -60,6 +60,11 @@ class Hub:
             self.clients.discard(ws)
 
     async def handle(self, ws: WebSocket):
+        # solo la dashboard locale: una pagina di un altro sito non deve poter inviare comandi (ordini reali!)
+        if not local_request_ok(ws.headers.get("origin"), ws.headers.get("host")):
+            log.warning("connessione WebSocket rifiutata da origine non locale")
+            await ws.close(code=1008)
+            return
         await ws.accept()
         self.clients.add(ws)
         try:
@@ -87,6 +92,27 @@ class Hub:
         except Exception as e:
             log.exception("comando %s", cmd)
             await self.send(ws, {"type": "rpc", "id": rid, "ok": False, "error": str(e)})
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+
+
+def _host_ok(hostport: str | None) -> bool:
+    if not hostport:
+        return False
+    h = hostport.rsplit(":", 1)[0] if not hostport.endswith("]") else hostport
+    return h.lower() in LOCAL_HOSTS
+
+
+def local_request_ok(origin: str | None, host: str | None) -> bool:
+    """Richiesta dalla dashboard su questo PC: Host locale (no DNS rebinding) e Origin locale se presente."""
+    if not _host_ok(host):
+        return False
+    if origin is None:
+        return True  # client non browser (i browser mandano sempre Origin sulle WebSocket)
+    from urllib.parse import urlsplit
+    u = urlsplit(origin)
+    return u.scheme in ("http", "https") and _host_ok(u.netloc)
 
 
 hub = Hub()

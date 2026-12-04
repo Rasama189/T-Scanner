@@ -125,9 +125,9 @@ def test_leverage_synced_before_order():
     posts = rest.posts()
     assert posts[0] == ("/api/v5/account/set-leverage", {"instId": "BTC-USDT-SWAP", "lever": "3", "mgnMode": "cross"})
     assert posts[1][0] == "/api/v5/trade/order" and posts[1][1]["tdMode"] == "cross"
-    # seconda volta: leva già allineata, nessuna nuova chiamata
+    # ogni ordine che apre riallinea la leva: una modifica fatta dall'app OKX non resta mai nascosta
     run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
-    assert len(rest.posts("/api/v5/account/set-leverage")) == 1
+    assert len(rest.posts("/api/v5/account/set-leverage")) == 2
 
 
 def test_leverage_failure_stops_order():
@@ -146,12 +146,20 @@ def test_sltp_replace_never_unprotected():
     acc, _ = make(rest)
     run(acc.resync())
     assert acc.snapshot()["positions"][0]["sl"] == 90000
-    run(acc.set_sltp("BTC-USDT-SWAP", tp=110000))  # da conditional a oco: nuovo + annulla vecchio
-    order = [p for p, _ in rest.posts()]
-    assert order.index("/api/v5/trade/order-algo") < order.index("/api/v5/trade/cancel-algos")
-    new = rest.posts("/api/v5/trade/order-algo")[0][1]
-    assert new["ordType"] == "oco" and new["slTriggerPx"] == "90000" and new["tpTriggerPx"] == "110000"
-    assert rest.posts("/api/v5/trade/cancel-algos")[0][1] == [{"instId": "BTC-USDT-SWAP", "algoId": "old1"}]
+    run(acc.set_sltp("BTC-USDT-SWAP", tp=110000))  # aggiunge il TP allo SL esistente: OKX ne ammette uno solo
+    assert rest.posts() == [("/api/v5/trade/amend-algos", {"instId": "BTC-USDT-SWAP", "algoId": "old1",
+                                                          "newTpTriggerPx": "110000", "newTpOrdPx": "-1"})]
+
+
+def test_sltp_clear_one_leg_amends_with_zero():
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    rest.algos["oco"] = [pos_algo("old1", sl=90000, tp=110000)]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.set_sltp("BTC-USDT-SWAP", clear_tp=True))
+    assert rest.posts() == [("/api/v5/trade/amend-algos", {"instId": "BTC-USDT-SWAP", "algoId": "old1",
+                                                          "newTpTriggerPx": "0"})]
 
 
 def test_sltp_same_kind_is_amended():
@@ -162,19 +170,19 @@ def test_sltp_same_kind_is_amended():
     run(acc.resync())
     run(acc.set_sltp("BTC-USDT-SWAP", sl=95000))
     assert rest.posts() == [("/api/v5/trade/amend-algos",
-                             {"instId": "BTC-USDT-SWAP", "algoId": "old1", "newSlTriggerPx": "95000"})]
+                             {"instId": "BTC-USDT-SWAP", "algoId": "old1", "newSlTriggerPx": "95000", "newSlOrdPx": "-1"})]
 
 
 def test_sltp_replace_failure_keeps_old():
     rest = FakeRest()
     rest.positions = [pos("long")]
     rest.algos["conditional"] = [pos_algo("old1", sl=90000)]
-    rest.fail["/api/v5/trade/order-algo"] = OkxApiError("51000", "bad")
+    rest.fail["/api/v5/trade/amend-algos"] = OkxApiError("51000", "bad")
     acc, _ = make(rest)
     run(acc.resync())
     with pytest.raises(ValueError):
         run(acc.set_sltp("BTC-USDT-SWAP", tp=110000))
-    assert rest.posts("/api/v5/trade/cancel-algos") == []
+    assert rest.posts("/api/v5/trade/cancel-algos") == [] and rest.posts("/api/v5/trade/order-algo") == []
 
 
 def test_sltp_validation_like_paper():
@@ -305,3 +313,28 @@ def test_position_closed_emits_event():
                                "markPx": "101000"}]))
     assert acc.snapshot()["positions"] == []
     assert events and events[0][0] == "closed" and events[0][1]["pnl"] == 1.5 and events[0][1]["inst"] == "BTC-USDT-SWAP"
+
+
+def test_closing_side_order_is_forced_reduce_only_in_position_mode():
+    rest = FakeRest()
+    p = pos("long", "2")
+    p["mgnMode"] = "isolated"  # le impostazioni dicono cross
+    rest.positions = [p]
+    acc, _ = make(rest, cap=10)
+    run(acc.resync())
+    run(acc.place("BTC-USDT-SWAP", "sell", "limit", 0.02, px=101000, confirmed=True))
+    b = rest.posts("/api/v5/trade/order")[0][1]
+    assert b["reduceOnly"] is True and b["tdMode"] == "isolated"
+    assert rest.posts("/api/v5/account/set-leverage") == []
+
+
+def test_opening_with_other_margin_mode_than_position_is_refused():
+    rest = FakeRest()
+    p = pos("long", "2")
+    p["mgnMode"] = "isolated"  # le impostazioni dicono cross: OKX aprirebbe una seconda posizione
+    rest.positions = [p]
+    acc, _ = make(rest, cap=1e9)
+    run(acc.resync())
+    with pytest.raises(ValueError, match="margine"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
+    assert rest.posts() == []

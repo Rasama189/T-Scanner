@@ -10,12 +10,12 @@ import webbrowser
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.config import FRONTEND_DIST, clean_chart, clean_okx, config
-from backend.hub import hub
+from backend.hub import hub, local_request_ok
 from backend.indicators.core import ema_series, evaluate_series, vwap_series
 from backend.news.service import news
 from backend.okx.market import market
@@ -194,7 +194,9 @@ async def _shutdown():
 
 
 @app.post("/api/shutdown")
-async def http_shutdown():
+async def http_shutdown(request: Request):
+    if not local_request_ok(request.headers.get("origin"), request.headers.get("host")):
+        return PlainTextResponse("vietato", status_code=403)
     keep(_shutdown())
     return {"ok": True}
 

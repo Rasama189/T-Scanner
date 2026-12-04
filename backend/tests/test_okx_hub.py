@@ -102,3 +102,23 @@ def test_max_order_validation():
     with pytest.raises(ValueError):
         clean_okx({"max_order_usdt": "abc"})
     assert clean_okx({"other": 1}) == {}
+
+
+# ---------- solo pagine locali possono comandare il programma (difesa da siti esterni / DNS rebinding) ----------
+from backend.hub import local_request_ok  # noqa: E402
+
+
+@pytest.mark.parametrize("origin,host,ok", [
+    ("http://localhost:8000", "localhost:8000", True),
+    ("http://127.0.0.1:8000", "127.0.0.1:8000", True),
+    ("http://localhost:5173", "localhost:5173", True),  # Vite in sviluppo
+    (None, "127.0.0.1:8000", True),  # client non browser (script locali): nessun Origin
+    ("https://evil.example", "127.0.0.1:8000", False),
+    ("http://localhost.evil.example", "127.0.0.1:8000", False),
+    ("null", "127.0.0.1:8000", False),
+    ("http://localhost:8000", "evil.example:8000", False),  # DNS rebinding
+    ("http://evil.example:8000", "evil.example:8000", False),
+    (None, None, False),
+])
+def test_local_request_ok(origin, host, ok):
+    assert local_request_ok(origin, host) is ok
