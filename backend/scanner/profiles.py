@@ -50,6 +50,14 @@ LIB_PROFILES: dict[str, dict] = {
     "revert_1h": {"name": "Ritorno al VWAP 1h", "short": "Ritorno 1h", "bar": "1H", "strategy": "vwap_revert",
                   "exit": "levels", "params": {"trend_len": 200},
                   "sp": {"band_atr": 2.0, "stop_atr": 0.5, "min_rr": 1.0}, "robust": True},
+    # AlphaTrend (KivancOzbilgic) sul 4h, long e short, solo dal lato giusto dell'EMA200, moltiplicatore 1,0 e periodo 42;
+    # uscita con stop mobile a 4 ATR (aggiornato a ogni chiusura delle 4 ore). Test su tutte le crypto OKX dal
+    # dicembre 2024 (selezione fino al 2025Q4): PF 1,35 -> 1,30 in verifica, 7 trimestri su 8 in utile, varianti vicine
+    # (moltiplicatore 0,5-1,5) uguali. Solo le 100 crypto più scambiate (slittamento e funding pesano sulle piccole);
+    # le azioni OKX nel test non reggevano.
+    "alphatrend_4h": {"name": "AlphaTrend 4h", "short": "AT 4h", "bar": "4H", "strategy": "alphatrend", "exit": "trail",
+                      "params": {"trend_len": 200, "trail_atr": 4.0}, "universe": "crypto_top100", "robust": True,
+                      "sp": {"mult": 1.0, "period": 42, "exit_mode": "reverse", "delay": 0}},
     # Tolti il 2026-12-03 perché non reggevano o doppiavano l'ORB (restano provabili nel Backtest): Ventaglio EMA 1h
     # (PF 1,07/1,13), Breakout 1h (1,13/0,87), Pullback VWAP 1h (0,95/0,88), Initial balance NY (1,13/1,16, quasi
     # uguale all'ORB NY), Big trades 1h (1,18/1,34 su 3 coppie, solo order flow registrato), Divergenza CVD (0,68/0,34),

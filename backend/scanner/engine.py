@@ -30,6 +30,8 @@ BAR = 180_000
 WARMUP = 200
 H1_KEEP = 700  # candele 1h in memoria: l'EMA200 ha bisogno di storia per allinearsi a TradingView
 D1_KEEP = 400  # candele giornaliere per la Triple RSI (SMA150 + margine)
+H4 = 14_400_000
+H4_KEEP = 800  # candele 4h per AlphaTrend 4h: con 800 l'EMA200 coincide con quella calcolata su tutto lo storico
 EMA_EXIT = "chiusura oltre EMA9"
 
 
@@ -54,6 +56,8 @@ class Scanner:
         self.active_15m_ts: int = (now_ms() // M15) * M15 - M15
         self.d1: dict[str, list[list[float]]] = {}  # candele giornaliere chiuse (Triple RSI)
         self.active_d1_ts: int = (now_ms() // DAY_MS) * DAY_MS - DAY_MS
+        self.h4: dict[str, list[list[float]]] = {}  # candele 4h chiuse (AlphaTrend 4h)
+        self.active_h4_ts: int = (now_ms() // H4) * H4 - H4
         self._warm_sem = asyncio.Semaphore(8)
 
     # ---------- riscaldamento ----------
@@ -120,12 +124,41 @@ class Scanner:
         t0 = time.monotonic()
         await asyncio.gather(*(one(i) for i in todo))
         log.info("storico 1D pronto: %d strumenti in %.0f s", len(todo), time.monotonic() - t0)
+        await self.warm_h4(insts)
+
+    def lib_universe(self, pid: str, insts: list[str]) -> list[str]:
+        """Strumenti di un profilo della libreria: tutti, oppure (universe "crypto_top100") le 100 crypto con più
+        volume nelle ultime 24 ore."""
+        if LIB_PROFILES[pid].get("universe") != "crypto_top100":
+            return insts
+        cr = [i for i in insts if market.instruments.get(i, {}).get("category", "1") == "1"]
+        return sorted(cr, key=lambda i: market.vol24h.get(i) or 0, reverse=True)[:100]
+
+    async def warm_h4(self, insts: list[str]):
+        """Storico 4h (crypto) per i profili sul 4h, dopo il giornaliero e con poche richieste alla volta."""
+        if not any(d["bar"] == "4H" for d in LIB_PROFILES.values()):
+            return
+        todo = [i for i in insts if market.instruments.get(i, {}).get("category", "1") == "1"]
+        sem = asyncio.Semaphore(3)
+
+        async def one(inst):
+            async with sem:
+                try:
+                    cs = await rest.candles_range(inst, "4H", H4_KEEP)
+                    self.h4[inst] = [row(c) for c in cs if c["confirm"]][-H4_KEEP:]
+                except Exception as e:
+                    log.warning("riscaldamento 4h %s: %s", inst, e)
+
+        t0 = time.monotonic()
+        await asyncio.gather(*(one(i) for i in todo))
+        log.info("storico 4h pronto: %d strumenti in %.0f s", len(todo), time.monotonic() - t0)
 
     def drop(self, insts: list[str]):
         for i in insts:
             self.ind.pop(i, None)
             self.h1.pop(i, None)
             self.d1.pop(i, None)
+            self.h4.pop(i, None)
 
     @staticmethod
     def enabled(pid: str) -> bool:
@@ -226,6 +259,11 @@ class Scanner:
                 signals += await self._scan_hour(closed_ts + BAR - H1, insts)
             except Exception:
                 log.exception("scansione 1h")
+        if (closed_ts + BAR) % H4 == 0:  # chiuse anche le 4 ore: candela 4h dalle quattro 1h appena aggiornate
+            try:
+                signals += await self._scan_4h(closed_ts + BAR - H4, insts)
+            except Exception:
+                log.exception("scansione 4h")
         n1h = len(signals) - n3 - n15
         if (closed_ts + BAR) % DAY_MS == 0:  # si è chiuso anche il giorno (UTC): dopo l'ora, che ne fornisce le candele
             try:
@@ -351,6 +389,70 @@ class Scanner:
             return out
         found = await asyncio.to_thread(evaluate)
         return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found]
+
+    async def _scan_4h(self, h4_ts: int, insts: list[str]) -> list[dict]:
+        """Chiusura delle 4 ore (00, 04, 08, 12, 16, 20 UTC, come le candele 4H di OKX): aggiorna le candele 4h dalle
+        quattro candele 1h (da OKX se ne manca qualcuna), sposta gli stop mobili, poi cerca i segnali dei profili 4h."""
+        on = [pid for pid, d in LIB_PROFILES.items() if d["bar"] == "4H" and self.enabled(pid)]
+        want = [i for i in insts if i in self.h4]
+        missing = []
+        for inst in want:
+            h = self.h4[inst]
+            if h and h[-1][0] >= h4_ts:
+                continue
+            part = [c for c in (self.h1.get(inst) or [])[-6:] if h4_ts <= c[0] < h4_ts + H4]
+            if len(part) != 4 or (h and h[-1][0] != h4_ts - H4):
+                missing.append(inst)
+            else:
+                h.append([float(h4_ts), part[0][1], max(c[2] for c in part), min(c[3] for c in part), part[-1][4],
+                          sum(c[5] for c in part)])
+                del h[:-H4_KEEP]
+        if missing:
+            sem = asyncio.Semaphore(8)
+
+            async def fetch(inst):
+                async with sem:
+                    try:
+                        h = self.h4.get(inst) or []
+                        gap = H4_KEEP if not h else min(H4_KEEP, int((h4_ts - h[-1][0]) // H4) + 2)
+                        cs = await rest.candles_range(inst, "4H", gap)
+                        merged = {int(r[0]): r for r in h}
+                        for c in cs:
+                            if c["confirm"] and c["ts"] <= h4_ts:
+                                merged[c["ts"]] = row(c)
+                        self.h4[inst] = [merged[k] for k in sorted(merged)][-H4_KEEP:]
+                    except Exception as e:
+                        log.warning("candele 4h %s: %s", inst, e)
+            await asyncio.gather(*(fetch(i) for i in missing))
+        self.active_h4_ts = h4_ts
+        self.update_trails_bar(h4_ts, "4H")
+        if not on:
+            return []
+        jobs = [(pid, inst, self.h4[inst]) for pid in on for inst in self.lib_universe(pid, insts)
+                if self.h4.get(inst) and self.h4[inst][-1][0] == h4_ts]
+
+        def evaluate():
+            return [(inst, pid, s) for pid, inst, h in jobs for s in self._lib_eval(pid, inst, h, H4)]
+        found = await asyncio.to_thread(evaluate)
+        return [self._insert_level_signal(inst, pid, "4H", h4_ts, H4, s) for inst, pid, s in found]
+
+    def update_trails_bar(self, bar_ts: int, bar: str):
+        """Stop mobile dei profili della libreria con uscita "trail" su un timeframe superiore all'ora (4h): chandelier
+        sulle candele chiuse dopo l'ingresso, come nel Backtest; la posizione paper collegata segue."""
+        store, bar_ms = (self.h4, H4) if bar == "4H" else (None, None)
+        mults = {pid: lib_params(pid).trail_atr for pid, d in LIB_PROFILES.items() if d["bar"] == bar and d.get("exit") == "trail"}
+        if not mults or store is None:
+            return
+        rows = db.q(f"""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL
+                       AND profile IN ({",".join("?" * len(mults))}) AND stop IS NOT NULL AND target IS NULL""", tuple(mults))
+        for t in rows:
+            h = store.get(t["inst"])
+            if not h or h[-1][0] != bar_ts:
+                continue
+            new = trail_stop(h, t["side"], t["entry_px"], t["stop"], mults[t["profile"]], (t["entry_ts"] // bar_ms) * bar_ms)
+            if new != t["stop"]:
+                db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
+                self._paper_follow_stop(t, new)
 
     async def _scan_day(self, day_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura del giorno UTC: candela giornaliera di ogni strumento dei profili Triple RSI (dalle 24 candele 1h,
@@ -533,13 +635,15 @@ class Scanner:
         p1 = [k for k, v in PROFILES.items() if v["bar"] == "1H"]
         p15 = [k for k, v in PROFILES.items() if v["bar"] == "15m"]
         p1d = [k for k, v in PROFILES.items() if v["bar"] == "1D"]
+        p4 = [k for k, v in PROFILES.items() if v["bar"] == "4H"]
         r = db.q(f"""SELECT id FROM signals WHERE inst=? AND side=? AND confirmed=1
                     AND ((COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m' AND ts>=?)
                          OR (profile IN ({",".join("?" * len(p1))}) AND close_ts>=?)
                          OR (profile IN ({",".join("?" * len(p15))}) AND close_ts>=?)
-                         OR (profile IN ({",".join("?" * len(p1d))}) AND close_ts>=?))
+                         OR (profile IN ({",".join("?" * len(p1d))}) AND close_ts>=?)
+                         OR (profile IN ({",".join("?" * len(p4))}) AND close_ts>=?))
                     ORDER BY close_ts DESC LIMIT 1""",
-                 (inst, side, since, *p1, now - H1, *p15, now - M15, *p1d, now - DAY_MS))
+                 (inst, side, since, *p1, now - H1, *p15, now - M15, *p1d, now - DAY_MS, *p4, now - H4))
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
@@ -600,7 +704,8 @@ class Scanner:
                     continue
                 act.append("(profile=? AND ts=?)")
                 bar = PROFILES[pid]["bar"]
-                args += [pid, self.active_h1_ts if bar == "1H" else self.active_d1_ts if bar == "1D" else self.active_15m_ts]
+                args += [pid, self.active_h1_ts if bar == "1H" else self.active_d1_ts if bar == "1D"
+                         else self.active_h4_ts if bar == "4H" else self.active_15m_ts]
             where.append("(" + (" OR ".join(act) or "0") + ")")
         if before:
             where.append("ts<?")

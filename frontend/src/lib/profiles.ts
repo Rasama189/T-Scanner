@@ -23,6 +23,11 @@ export const LIB_PROFILES: { id: string; name: string; short: string; pill: stri
     desc: 'Ritorno alla media solo a favore del trend: con il prezzo dal lato giusto dell’EMA200, una candela 1h si spinge oltre 2 ATR dal VWAP e chiude girando verso il VWAP. Target al VWAP, stop 0,5 ATR oltre l’estremo; scartato se il guadagno atteso è meno del rischio.',
     stats: { robust: true, is: 'PF 1,19 su 236 trade', oos: 'PF 1,16 su 147 trade, win 44%, 7 su 10, Monte Carlo 77% (campione piccolo)' },
   },
+  {
+    id: 'alphatrend_4h', name: 'AlphaTrend 4h', short: 'AT 4h', pill: 'AlphaTrend 4h',
+    desc: 'AlphaTrend (moltiplicatore 1,0, periodo 42, MFI) sulle candele da 4 ore, solo sulle 100 crypto più scambiate nelle 24 ore. Long al BUY e short al SELL, solo dal lato giusto dell’EMA200. Uscita con stop mobile: parte a 4×ATR(14) dall’ingresso e a ogni chiusura delle 4 ore segue il massimo (long) o il minimo (short) raggiunto, mai all’indietro.',
+    stats: { robust: true, is: 'PF 1,35 su 3810 trade (tutte le crypto OKX, dic 2024 – dic 2025)', oos: 'PF 1,30 su 4926 trade (2026), win 40%, 7 trimestri su 8 e 170 crypto su 270 in utile; funding escluso' },
+  },
 ]
 
 /** Triple RSI sul giornaliero, solo long (stesse regole di backend/scanner/triple_rsi.py). */
@@ -84,7 +89,7 @@ export function exitRule(t: Pick<Tracked, 'profile' | 'stop' | 'target'>): strin
   }
   if (t.profile && LEVEL_PROFILES.includes(t.profile) && t.stop != null) {
     return t.target == null
-      ? `Stop mobile a ${px(t.stop)}: a ogni chiusura dell’ora lo avvicino seguendo il prezzo e ti avviso quando viene toccato.`
+      ? `Stop mobile a ${px(t.stop)}: a ogni chiusura ${t.profile === 'alphatrend_4h' ? 'delle 4 ore' : 'dell’ora'} lo avvicino seguendo il prezzo e ti avviso quando viene toccato.`
       : `Ti avviso allo stop (${px(t.stop)}) o al target (${px(t.target)}).`
   }
   return 'Ti avviso quando una candela chiude oltre l’EMA9.'

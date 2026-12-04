@@ -92,7 +92,7 @@ export function SignalsPanel() {
                   <strong>Nessun segnale su questa candela.</strong>
                   {status && status.warm_done < status.warm_total
                     ? `Sto preparando gli indicatori: ${status.warm_done} di ${status.warm_total} strumenti.`
-                    : `Lo scanner controlla ${status?.ready ?? 0} perpetual a ogni chiusura dei 15 minuti (3 soldati/corvi, ORB NY), di ogni ora (Trend 1h, Ritorno VWAP) e del giorno alle 00:00 UTC (Triple RSI). Un segnale resta attivo fino alla chiusura successiva del suo timeframe.`}
+                    : `Lo scanner controlla ${status?.ready ?? 0} perpetual a ogni chiusura dei 15 minuti (3 soldati/corvi, ORB NY), di ogni ora (Trend 1h, Ritorno VWAP), delle 4 ore (AlphaTrend 4h, sulle 100 crypto più scambiate) e del giorno alle 00:00 UTC (Triple RSI). Un segnale resta attivo fino alla chiusura successiva del suo timeframe.`}
                 </>
               ) : (
                 <>

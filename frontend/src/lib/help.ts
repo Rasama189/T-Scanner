@@ -77,11 +77,11 @@ export const HELP: Record<string, Help> = {
       'Quadrato giallo “Uscita”: candela che ha fatto scattare la regola d’uscita su una posizione seguita, anche se poi l’hai chiusa.',
     ],
     use: [
-      'Il grafico mostra i segnali del profilo che lavora su quel timeframe: 15m per 3 soldati/corvi e ORB New York, 1h per Trend 1h e Ritorno al VWAP, 1D per i Triple RSI. Stop e target suggeriti compaiono come linee tratteggiate.',
+      'Il grafico mostra i segnali del profilo che lavora su quel timeframe: 15m per 3 soldati/corvi e ORB New York, 1h per Trend 1h e Ritorno al VWAP, 4h per AlphaTrend 4h, 1D per i Triple RSI. Stop e target suggeriti compaiono come linee tratteggiate.',
       'Scorri all’indietro per vedere come sono andati i segnali precedenti sulla stessa coppia: è il modo più rapido per capire se in quel momento il profilo funziona su quello strumento.',
       'Molti segnali alternati a breve distanza = mercato laterale: meglio aspettare.',
     ],
-    limits: 'Le frecce compaiono solo sul timeframe del profilo (15m, 1h o 1D) e solo per i profili accesi. Sul 3m non ci sono più segnali.',
+    limits: 'Le frecce compaiono solo sul timeframe del profilo (15m, 1h, 4h o 1D) e solo per i profili accesi. Sul 3m non ci sono più segnali.',
   },
   alphaTrend: {
     title: 'AlphaTrend',
@@ -101,7 +101,7 @@ export const HELP: Record<string, Help> = {
       'Solo long funziona nei mercati in salita e crolla in quelli in discesa: nel test vinceva fino a metà 2025 e perdeva dopo.',
       'Sulle azioni OKX (storico di meno di un anno) nessuna variante ha retto con continuità.',
     ],
-    limits: 'Non è ancora un profilo dello scanner: è sul grafico e nel Backtest (ingresso “AlphaTrend”). Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
+    limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR), non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
   },
   footprint: {
     title: 'Footprint',

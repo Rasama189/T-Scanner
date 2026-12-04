@@ -163,3 +163,14 @@ def test_alphatrend_signals_alternate_and_line_ratchets():
             i = ts[t["exit_ts"] - M15]
             lvl = max(at[i - 1], at[i - 3]) if t["side"] == "long" else min(at[i - 1], at[i - 3])
             assert t["exit_px"] == lvl and cs[i][3] <= lvl <= cs[i][2]
+
+
+def test_alphatrend_4h_profile_matches_backtest():
+    from backend.scanner import profiles as pr
+    assert pr.PROFILES["alphatrend_4h"]["bar_ms"] == 4 * H1 and "alphatrend_4h" in pr.LEVEL_PROFILES
+    cs = walk(1500, bar=4 * H1, seed=33)
+    sigs = {s["ts"]: s for s in pr.lib_signals("alphatrend_4h", cs)}
+    r = run_instrument("X", cs, pr.lib_params("alphatrend_4h"))
+    assert r["trades"] and all(t["entry_ts"] - 4 * H1 in sigs for t in r["trades"])
+    for s in sigs.values():  # stop mobile: niente target, stop iniziale a 4 ATR
+        assert s["target"] is None and abs(abs(s["price"] - s["stop"]) - 4 * s["atr"]) < 1e-9 * s["price"]

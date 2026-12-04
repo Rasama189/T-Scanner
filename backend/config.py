@@ -65,6 +65,7 @@ DEFAULTS: dict = {
         # libreria di strategie (backend/scanner/profiles.py, LIB_PROFILES): accese solo quelle che hanno retto
         "orb_ny_15m": {"enabled": True, "sides": "both"},
         "revert_1h": {"enabled": True, "sides": "both"},
+        "alphatrend_4h": {"enabled": True, "sides": "both"},
         # Triple RSI giornaliero, solo long (backend/scanner/triple_rsi.py)
         "trsi_crypto": {"enabled": True},
         "trsi_stock": {"enabled": True},

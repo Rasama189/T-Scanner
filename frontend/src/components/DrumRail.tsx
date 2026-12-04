@@ -138,10 +138,10 @@ export function DrumRail({ nextClose, serverTime }: { nextClose: number | null; 
   const urgent = left < 15_000
 
   return (
-    <div className="drum" title={`Prossima chiusura da 15 minuti (3 soldati/corvi, ORB NY)${nxt % 3_600_000 === 0 ? ", anche dell’ora (Trend 1h, Ritorno VWAP)" : ""}${nxt % 86_400_000 === 0 ? " e del giorno (Triple RSI)" : ""}. Tacca doppia gialla = chiusura con segnali.`}>
+    <div className="drum" title={`Prossima chiusura da 15 minuti (3 soldati/corvi, ORB NY)${nxt % 3_600_000 === 0 ? ", anche dell’ora (Trend 1h, Ritorno VWAP)" : ""}${nxt % 14_400_000 === 0 ? ", delle 4 ore (AlphaTrend 4h)" : ""}${nxt % 86_400_000 === 0 ? " e del giorno (Triple RSI)" : ""}. Tacca doppia gialla = chiusura con segnali.`}>
       <canvas ref={ref} className="drum-canvas" aria-hidden="true" />
       <div className={`drum-count ${urgent ? 'urgent' : ''}`}>
-        <span className="label">Chiusura {nxt % 86_400_000 === 0 ? '1D' : nxt % 3_600_000 === 0 ? '1h' : '15m'} {hhmm(nxt)}</span>
+        <span className="label">Chiusura {nxt % 86_400_000 === 0 ? '1D' : nxt % 14_400_000 === 0 ? '4h' : nxt % 3_600_000 === 0 ? '1h' : '15m'} {hhmm(nxt)}</span>
         <span className="drum-time num">{mm}:{String(ss).padStart(2, '0')}</span>
       </div>
     </div>
