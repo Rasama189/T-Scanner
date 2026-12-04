@@ -8,12 +8,14 @@ import { Dom } from './Dom'
 import { Tape } from './Tape'
 import { Positions } from './Positions'
 import { Journal } from './Journal'
+import { activeAccount } from '../lib/account'
 
 /** Colonna destra: ticket/DOM/nastro sopra, posizioni e diario sotto. */
 export function AccountPanel() {
   const replay = useStore((s) => s.replay)
   const selected = useStore((s) => s.selected)
-  const account = replay.active ? 'replay' : 'live'
+  const account = useStore(activeAccount)
+  const real = account === 'okx_real'
   const acc = useStore((s) => s.paper[account])
   const tracked = useStore((s) => s.tracked)
   const exits = tracked.filter((t) => t.exit_signal_ts).length
@@ -23,10 +25,10 @@ export function AccountPanel() {
   const inst = replay.active ? replay.inst : selected
 
   return (
-    <aside className="col col-right" aria-label="Conto paper">
-      <div className={`acct-strip num ${replay.active ? 'replay' : ''}`}>
+    <aside className="col col-right" aria-label={real ? 'Conto OKX reale' : 'Conto paper'}>
+      <div className={`acct-strip num ${replay.active ? 'replay' : ''} ${real ? 'real' : ''}`}>
         <div>
-          <div className="label">{replay.active ? 'Conto replay' : 'Conto paper'}</div>
+          <div className="label">{replay.active ? 'Conto replay' : real ? 'Conto OKX · REALE' : 'Conto paper'}</div>
           <div className="acct-eq">{acc ? num(acc.equity, 2) : '–'} <span className="faint">USDT</span></div>
         </div>
         <div className="acct-kv">
@@ -61,7 +63,7 @@ export function AccountPanel() {
             </button>
             <button className={`tab ${bottom === 'journal' ? 'on' : ''}`} onClick={() => setBottom('journal')}>Diario</button>
           </div>
-          {bottom === 'pos' ? <Positions account={account} /> : <Journal defaultAccount={account} />}
+          {bottom === 'pos' ? <Positions account={account} /> : <Journal defaultAccount={account === 'okx_real' ? 'live' : account} />}
         </div>
       </div>
       {help && (

@@ -1912,3 +1912,84 @@
 .prof-desc.prof-warn {
   color: var(--sodium);
 }
+
+/* ------------------------------------------------------------ conto OKX reale: impossibile da non notare */
+.acct-switch {
+  display: inline-flex;
+  border: 1px solid var(--seam-2);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  flex: none;
+}
+.acct-switch button {
+  all: unset;
+  cursor: pointer;
+  padding: 4px 11px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bone-3);
+}
+.acct-switch button + button { border-left: 1px solid var(--seam-2); }
+.acct-switch button:hover { color: var(--bone); background: var(--soot-3); }
+.acct-switch button.on { color: var(--soot-0); background: var(--bone-2); }
+.acct-switch button.real.on { color: #fff; background: #d8321e; }
+.acct-switch button:focus-visible { outline: 2px solid var(--sodium); outline-offset: -2px; }
+
+body.acct-real::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  border: 3px solid #e0341f;
+  pointer-events: none;
+  z-index: 9999;
+}
+.real-banner {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  padding: 2px 14px 3px;
+  background: #e0341f;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  border-radius: 0 0 var(--r-2) var(--r-2);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.acct-strip.real { background: rgba(224, 52, 31, 0.14); box-shadow: inset 3px 0 0 #e0341f; }
+.acct-strip.real .label { color: #ff8f7f; font-weight: 700; }
+.real-word { color: #ff6a55; font-weight: 750; }
+.real-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--r-1);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+}
+body.acct-real .ticket .btn.buy.big,
+body.acct-real .ticket .btn.sell.big { box-shadow: 0 0 0 2px #e0341f; }
+.real-note { border-color: rgba(224, 52, 31, 0.5); color: #ffb3a8; }
+fieldset.pp-actions { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.pp-actions:disabled { opacity: 0.45; }
+
+.real-confirm-wrap { position: fixed; z-index: 10001; }
+.real-confirm { border-color: #e0341f; box-shadow: 0 0 0 1px #e0341f, 0 30px 80px -30px rgba(0, 0, 0, 0.9); }
+.real-confirm-head {
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 14px;
+  background: #e0341f; color: #fff;
+  font-size: 11px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase;
+  border-radius: var(--r-3) var(--r-3) 0 0;
+}
+.real-confirm-title { padding: 12px 14px 4px; font-size: 15px; font-weight: 700; }
+.real-confirm .kv { padding: 6px 14px 12px; }
+.okx-link-wrap { position: fixed; z-index: 10001; }
+.mx-form.on { opacity: 1; }
+.okx-status dd { display: flex; align-items: center; gap: 5px; }

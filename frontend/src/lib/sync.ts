@@ -4,7 +4,7 @@ import { link } from './ws'
 import { getState, setState, toast } from './store'
 import { notify } from './alerts'
 import { px, shortInst, signed } from './format'
-import type { Signal, Tracked } from './types'
+import type { OkxStatus, Signal, Tracked } from './types'
 import { exitText } from './profiles'
 import { startDrawingsSync, type Drawing } from './drawings'
 
@@ -24,10 +24,21 @@ export async function loadState() {
     replay: s.replay,
     favorites: s.favorites ?? [],
   })
+  if (s.okx_status) applyOkxStatus(s.okx_status.real)
   if (!getState().selected) {
     const first = s.active[0]?.inst ?? s.history[0]?.inst ?? 'BTC-USDT-SWAP'
     setState({ selected: first })
   }
+}
+
+/** Stato del conto OKX: senza collegamento si torna sul paper e il conto sparisce dai pannelli. */
+export function applyOkxStatus(real: OkxStatus | null) {
+  setState((s) => {
+    const usable = !!real?.set && !!real?.tested
+    const paper = { ...s.paper }
+    if (!real?.set) delete paper.okx_real
+    return { okxStatus: real, paper, trading: usable ? s.trading : 'paper' }
+  })
 }
 
 export function startSync() {
@@ -76,8 +87,9 @@ export function startSync() {
   })
   link.on('prices', (p) => setState((s) => ({ prices: { ...s.prices, ...p } })))
   link.on('paper', (acc) => setState((s) => ({ paper: { ...s.paper, [acc.name]: acc } })))
+  link.on('okx_status', ({ real }) => applyOkxStatus(real))
   link.on('paper_event', ({ account, kind, data }) => {
-    const label = account === 'replay' ? ' (replay)' : ''
+    const label = account === 'replay' ? ' (replay)' : account === 'okx_real' ? ' · REALE' : ''
     if (kind === 'closed') {
       const reason = data.reason as string
       const auto = ['stop loss', 'take profit', 'liquidazione'].includes(reason)

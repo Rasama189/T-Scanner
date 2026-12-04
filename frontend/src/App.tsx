@@ -7,6 +7,9 @@ import { SettingsDrawer } from './components/SettingsDrawer'
 import { Backtest } from './components/Backtest'
 import { Metrics } from './components/Metrics'
 import { Toasts } from './components/Toasts'
+import { ConfirmOrderHost } from './components/ConfirmOrder'
+import { OkxLinkDialog } from './components/OkxLinkDialog'
+import { activeAccount } from './lib/account'
 import { askPermission } from './lib/alerts'
 import { useStore } from './lib/store'
 
@@ -15,6 +18,8 @@ export default function App() {
   const [right, setRight] = useState(() => localStorage.getItem('col.right') !== '0')
   const linkOk = useStore((s) => s.link)
   const stopped = useStore((s) => s.stopped)
+  const real = useStore(activeAccount) === 'okx_real'
+  useEffect(() => { document.body.classList.toggle('acct-real', real) }, [real])
   useEffect(() => localStorage.setItem('col.left', left ? '1' : '0'), [left])
   useEffect(() => localStorage.setItem('col.right', right ? '1' : '0'), [right])
   useEffect(() => {
@@ -23,7 +28,8 @@ export default function App() {
   }, [])
 
   return (
-    <div className={`app ${left ? '' : 'no-left'} ${right ? '' : 'no-right'}`}>
+    <div className={`app ${left ? '' : 'no-left'} ${right ? '' : 'no-right'} ${real ? 'real' : ''}`}>
+      {real && <div className="real-banner" role="status">CONTO REALE · soldi veri · ogni ordine va su OKX</div>}
       <TopBar left={left} right={right} onLeft={() => setLeft((x) => !x)} onRight={() => setRight((x) => !x)} />
       {left && <SignalsPanel />}
       <ChartPanel />
@@ -32,6 +38,8 @@ export default function App() {
       <Backtest />
       <Metrics />
       <Toasts />
+      <ConfirmOrderHost />
+      <OkxLinkDialog />
       {!linkOk && (
         <div className="offline" role="alert">
           {stopped ? (

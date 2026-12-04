@@ -3,15 +3,25 @@ import { setState, useStore } from '../lib/store'
 import { num, signed, hhmm } from '../lib/format'
 import { useNow } from './ui'
 import { DrumRail } from './DrumRail'
+import { activeAccount } from '../lib/account'
 
 export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right: boolean; onLeft: () => void; onRight: () => void }) {
   const status = useStore((s) => s.status)
   const linkOk = useStore((s) => s.link)
-  const acc = useStore((s) => s.paper.live)
+  const account = useStore(activeAccount)
+  const acc = useStore((s) => s.paper[account === 'replay' ? 'live' : account])
+  const trading = useStore((s) => s.trading)
+  const okx = useStore((s) => s.okxStatus)
+  const real = account === 'okx_real'
+  const okxReady = !!okx?.set && !!okx?.tested
+  const pick = (v: 'paper' | 'okx_real') => {
+    if (v === 'okx_real' && !okxReady) return setState({ okxLinkOpen: true })
+    setState({ trading: v })
+  }
   const replay = useStore((s) => s.replay)
   useNow(1000)
 
-  const okx = linkOk && status?.connected
+  const okxOk = linkOk && status?.connected
   const warming = status && status.warm_done < status.warm_total
   let stateLabel = 'Collegamento…'
   if (!linkOk) stateLabel = 'Programma non raggiungibile'
@@ -35,7 +45,7 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
         </div>
       </div>
 
-      <div className={`conn ${okx ? 'ok' : 'bad'}`} title={stateLabel}>
+      <div className={`conn ${okxOk ? 'ok' : 'bad'}`} title={stateLabel}>
         <span className="conn-dot" />
         <span className="conn-text">{stateLabel}</span>
       </div>
@@ -53,8 +63,16 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
 
       {replay.active && <span className="tag replay" title="Il replay usa un conto separato">Replay attivo</span>}
 
+      <div className="acct-switch" role="radiogroup" aria-label="Conto su cui operare">
+        <button role="radio" aria-checked={trading === 'paper'} className={trading === 'paper' ? 'on' : ''} onClick={() => pick('paper')}
+          title="Conto paper: soldi finti, eseguiti simulati">Paper</button>
+        <button role="radio" aria-checked={trading === 'okx_real'} className={`real ${trading === 'okx_real' ? 'on' : ''}`} onClick={() => pick('okx_real')}
+          title={okxReady ? (okx?.can_trade ? 'Conto OKX reale: ordini veri' : 'Conto OKX reale in sola lettura') : 'Collega la chiave del conto OKX'}>
+          Reale{okxReady && !okx?.can_trade ? ' · lettura' : ''}
+        </button>
+      </div>
       <div className="tb-stat right">
-        <span className="label">Saldo paper</span>
+        <span className="label">{real ? 'Saldo OKX' : 'Saldo paper'}</span>
         <span className="num strong">{acc ? num(acc.equity, 2) : '–'} <span className="faint">USDT</span></span>
       </div>
       <div className="tb-stat right">

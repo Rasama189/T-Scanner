@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { FavState, Account, Instrument, Settings, Signal, Status, Tracked, Ticker, ReplayInfo } from './types'
+import type { FavState, Account, OkxStatus, Instrument, Settings, Signal, Status, Tracked, Ticker, ReplayInfo } from './types'
 
 export interface State {
   link: boolean
@@ -21,6 +21,10 @@ export interface State {
   journalVersion: number
   favorites: FavState[]
   stopped: boolean
+  /** conto su cui opera il ticket: si riparte sempre da Paper (non salvato) */
+  trading: 'paper' | 'okx_real'
+  okxStatus: OkxStatus | null
+  okxLinkOpen: boolean
 }
 
 export interface Toast {
@@ -51,6 +55,9 @@ let state: State = {
   journalVersion: 0,
   favorites: [],
   stopped: false,
+  trading: 'paper',
+  okxStatus: null,
+  okxLinkOpen: false,
 }
 
 const subs = new Set<() => void>()

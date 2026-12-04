@@ -99,7 +99,7 @@ export interface Position {
 }
 
 export interface Order {
-  id: number
+  id: number | string
   inst: string
   side: 'buy' | 'sell'
   type: 'market' | 'limit' | 'stop_market' | 'stop_limit'
@@ -122,6 +122,21 @@ export interface Account {
   day_pnl: number
   positions: Position[]
   orders: Order[]
+  /** solo conto OKX: false con chiave in sola lettura */
+  can_trade?: boolean
+  real?: boolean
+}
+
+export type AccountName = 'live' | 'replay' | 'okx_real'
+
+export interface OkxStatus {
+  set: boolean
+  connected: boolean
+  tested: boolean
+  can_trade: boolean
+  error: string | null
+  acct_ok: boolean | null
+  pos_mode: string | null
 }
 
 export interface FavState {
@@ -152,6 +167,7 @@ export interface Settings {
     maint_margin: number
   }
   notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; line_alert?: boolean; sound: boolean }
+  okx?: { max_order_usdt: number }
   orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
   chart?: CandleColors
   profiles?: {

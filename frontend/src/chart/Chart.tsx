@@ -10,6 +10,8 @@ import { deltaSeries } from '../lib/orderflow'
 import { decimalsFor, pct as fmtPct, px as fmtPx, qty as fmtQty, signed } from '../lib/format'
 import { getState, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
+import { activeAccount } from '../lib/account'
+import { confirmRealOrder } from '../components/ConfirmOrder'
 import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
@@ -43,7 +45,7 @@ interface DragLine {
   // sl/tp: della posizione · order: ordine in attesa · entry: si trascina per creare stop o target
   // tsl/ttp: stop e target del prossimo ordine (dal ticket)
   kind: 'sl' | 'tp' | 'order' | 'entry' | 'tsl' | 'ttp'
-  orderId?: number
+  orderId?: number | string
   field?: 'px' | 'trigger'
 }
 
@@ -118,7 +120,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   const [legend, setLegend] = useState<{ o: number; h: number; l: number; c: number; ema: number | null; vwap: number | null; t: number } | null>(null)
   const dirty = useRef(true)
   const replay = useStore((s) => s.replay.active)
-  const acc = useStore((s) => s.paper[s.replay.active ? 'replay' : 'live'])
+  const accountName = useStore(activeAccount)
+  const acc = useStore((s) => s.paper[activeAccount(s)])
   const tracked = useStore((s) => s.tracked)
   const active = useStore((s) => s.active)
   const bigUsd = useStore((s) => s.settings?.orderflow.big_trade_usd ?? 50000)
@@ -317,7 +320,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     {
       // ricostruisce linee ed etichette solo se cambia qualcosa che si vede (il conto si aggiorna ogni secondo)
       const p0 = posRef.current
-      const sig = JSON.stringify([d.inst, d.structVersion, replay, linesVer, tk.sl, tk.tp,
+      const sig = JSON.stringify([d.inst, d.structVersion, replay, accountName, linesVer, tk.sl, tk.tp,
         p0 && [p0.side, p0.qty, p0.entry, p0.sl, p0.tp, p0.liq && Math.round(p0.liq / (d.instrument?.tickSz ?? 0.01))],
         acc?.orders.filter((o) => o.inst === d.inst).map((o) => [o.id, o.px, o.trigger, o.triggered, o.qty]),
         tracked.filter((t) => t.inst === d.inst).map((t) => [t.id, t.entry_px, t.stop, t.target]),
@@ -332,7 +335,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     for (const c of chips.current) c.el.remove()
     chips.current = []
     const inst = d.inst
-    const account = replay ? 'replay' : 'live'
+    const account = accountName
     const pos = posRef.current
     const tick = d.instrument?.tickSz ?? 0.01
     const roundTick = (p: number) => Math.round(p / tick) * tick
@@ -522,7 +525,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       })
     }
     dirty.current = true
-  }, [acc, tracked, active, replay, store.get().structVersion, tk.sl, tk.tp, linesVer])
+  }, [acc, accountName, tracked, active, replay, store.get().structVersion, tk.sl, tk.tp, linesVer])
 
   // ------------------------------------------------------------- disegno dei livelli
   useEffect(() => {
@@ -736,7 +739,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
     }
     const position = () => {
       const s = getState()
-      const account = s.replay.active ? 'replay' : 'live'
+      const account = activeAccount(s)
       return { account, inst: store.get().inst, pos: s.paper[account]?.positions.find((p) => p.inst === store.get().inst) }
     }
     let forced: 'sl' | 'tp' | null = null
@@ -1242,7 +1245,7 @@ function line(ts: number, v: number | null | undefined) {
 /** Menu del tasto destro: ordini paper al prezzo indicato. */
 function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: number; onClose: () => void }) {
   const s = getState()
-  const account = s.replay.active ? 'replay' : 'live'
+  const account = activeAccount(s)
   const d: ChartData = store.get()
   const inst = d.inst
   const last = d.ticker?.last ?? d.candles[d.candles.length - 1]?.c ?? price
@@ -1253,8 +1256,14 @@ function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: numb
   const above = price > last
   const send = async (args: Record<string, any>) => {
     onClose()
+    let order: Record<string, any> = { account, inst, qty: q, ...args }
+    if (account === 'okx_real') {
+      if (s.paper.okx_real?.can_trade === false) return toast({ kind: 'error', title: 'Chiave in sola lettura', body: 'Abilita il permesso Trade sulla chiave in OKX.' })
+      if (!(await confirmRealOrder({ ...(order as any), ref: price }))) return
+      order = { ...order, confirmed: true }
+    }
     try {
-      await link.call('order', { account, inst, qty: q, ...args })
+      await link.call('order', order)
     } catch (e: any) {
       toast({ kind: 'error', title: 'Ordine rifiutato', body: e.message })
     }

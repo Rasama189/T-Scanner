@@ -75,6 +75,16 @@ export function SettingsDrawer() {
           </section>
 
           <section className="set-group">
+            <h3 className="label">Conto OKX reale</h3>
+            <Row label="Tetto per ordine" hint="Valore massimo di un ordine che apre o aumenta una posizione sul conto reale. Controllato dal programma: oltre il tetto l’ordine non parte. Leva e margine sono quelli del conto paper qui sopra.">
+              <NumInput value={s.okx?.max_order_usdt ?? 10} suffix="USDT" onCommit={(v) => link.call('settings', { patch: { okx: { max_order_usdt: v } } }).catch((e) => toast({ kind: 'error', title: 'Tetto non salvato', body: e.message }))} />
+            </Row>
+            <Row label="Chiave API" hint="Salvata cifrata solo su questo PC">
+              <button className="btn sm" onClick={() => setState({ okxLinkOpen: true })}>Collega account OKX</button>
+            </Row>
+          </section>
+
+          <section className="set-group">
             <h3 className="label">Notifiche</h3>
             {perm !== 'granted' && (
               <div className="callout">

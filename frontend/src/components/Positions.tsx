@@ -4,15 +4,17 @@ import { link } from '../lib/ws'
 import { select, toast, useStore } from '../lib/store'
 import { tickerFor } from '../lib/chartData'
 import { duration, num, pct, px, qty, shortInst, signed } from '../lib/format'
-import type { Position, Tracked } from '../lib/types'
+import type { AccountName, Position, Tracked } from '../lib/types'
 import { Dir, Popover, Tick, useNow } from './ui'
 import { LEVEL_PROFILES, exitText, levelsText, profileName, profileShort } from '../lib/profiles'
 
-export function Positions({ account }: { account: 'live' | 'replay' }) {
+export function Positions({ account }: { account: AccountName }) {
   const tracked = useStore((s) => s.tracked)
   const acc = useStore((s) => s.paper[account])
   const positions = acc?.positions ?? []
   const orders = acc?.orders ?? []
+  const real = account === 'okx_real'
+  const ro = real && acc?.can_trade === false
   return (
     <div className="scroll grow-1">
       {account === 'live' && (
@@ -23,9 +25,9 @@ export function Positions({ account }: { account: 'live' | 'replay' }) {
         </section>
       )}
       <section className="pos-section">
-        <div className="pos-title"><span className="label">Posizioni paper{account === 'replay' ? ' · replay' : ''}</span><span className="count">{positions.length}</span></div>
-        {positions.map((p) => <PaperRow key={p.inst} p={p} account={account} />)}
-        {!positions.length && <div className="empty sm">Nessuna posizione aperta. Usa il ticket, il DOM o il tasto destro sul grafico.</div>}
+        <div className="pos-title"><span className="label">{real ? <>Posizioni OKX · <b className="real-word">REALE</b></> : <>Posizioni paper{account === 'replay' ? ' · replay' : ''}</>}</span><span className="count">{positions.length}</span></div>
+        {positions.map((p) => <PaperRow key={p.inst} p={p} account={account} ro={ro} />)}
+        {!positions.length && <div className="empty sm">{real ? 'Nessuna posizione aperta sul conto OKX.' : 'Nessuna posizione aperta. Usa il ticket, il DOM o il tasto destro sul grafico.'}</div>}
       </section>
       <section className="pos-section">
         <div className="pos-title"><span className="label">Ordini in attesa</span><span className="count">{orders.length}</span></div>
@@ -37,7 +39,7 @@ export function Positions({ account }: { account: 'live' | 'replay' }) {
             <span>{qty(o.qty)}</span>
             <span>@ {px(o.type === 'stop_market' || (o.type === 'stop_limit' && !o.triggered) ? o.trigger : o.px)}</span>
             <span className="grow" />
-            <button className="btn ghost sm icon" title="Cancella ordine" onClick={() => link.call('cancel', { account, order_id: o.id })}><X size={12} /></button>
+            <button className="btn ghost sm icon" disabled={ro} title={ro ? 'Chiave in sola lettura' : 'Cancella ordine'} onClick={() => link.call('cancel', { account, order_id: o.id }).catch((e) => toast({ kind: 'error', title: 'Ordine non cancellato', body: e.message }))}><X size={12} /></button>
           </div>
         ))}
         {!orders.length && <div className="empty sm">Nessun ordine in attesa.</div>}
@@ -123,7 +125,7 @@ function ExitDialog({ anchor, t, last, onClose }: { anchor: DOMRect; t: Tracked;
   )
 }
 
-function PaperRow({ p, account }: { p: Position; account: string }) {
+function PaperRow({ p, account, ro = false }: { p: Position; account: string; ro?: boolean }) {
   const tick = useStore((s) => s.instruments[p.inst]?.tickSz)
   const [confirm, setConfirm] = useState(false)
   const act = async (action: string) => {
@@ -154,7 +156,7 @@ function PaperRow({ p, account }: { p: Position; account: string }) {
         <dt>Stop</dt><dd>{p.sl ? px(p.sl, tick) : '–'}</dd>
         <dt>Target</dt><dd>{p.tp ? px(p.tp, tick) : '–'}</dd>
       </dl>
-      <div className="pp-actions">
+      <fieldset className="pp-actions" disabled={ro} title={ro ? 'Chiave in sola lettura: abilita il permesso Trade su OKX' : undefined}>
         <button className="btn sm" onClick={() => act('breakeven')} title="Sposta lo stop al prezzo di ingresso">Pareggio</button>
         <button className="btn sm" onClick={() => act('half')}>Chiudi metà</button>
         <button className="btn sm" onClick={() => act('cancel_orders')} title="Cancella gli ordini in attesa su questo strumento">Annulla ordini</button>
@@ -163,7 +165,7 @@ function PaperRow({ p, account }: { p: Position; account: string }) {
         ) : (
           <button className="btn sm danger" onClick={() => setConfirm(true)}>Chiudi tutto</button>
         )}
-      </div>
+      </fieldset>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link2, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { Link2, RefreshCw, X } from 'lucide-react'
 import { link } from '../lib/ws'
-import { setState, useStore } from '../lib/store'
+import { getState, setState, useStore } from '../lib/store'
 import { duration, num, shortInst, signed } from '../lib/format'
 import { profileName } from '../lib/profiles'
 import { Seg } from './ui'
@@ -30,7 +30,6 @@ export function Metrics() {
   const [m, setM] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [linkOpen, setLinkOpen] = useState(false)
   const close = () => setState({ metricsOpen: false })
 
   const load = () => {
@@ -39,10 +38,10 @@ export function Metrics() {
   }
   useEffect(() => { if (open) load() }, [open, account, ver])
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && (linkOpen ? setLinkOpen(false) : close())
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && !getState().okxLinkOpen && close()
     if (open) window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [open, linkOpen])
+  }, [open])
   if (!open) return null
 
   return (
@@ -57,7 +56,7 @@ export function Metrics() {
           <span className="grow" />
           <Seg size="sm" value={account} onChange={setAccount} options={[{ v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }]} />
           <button className="btn ghost icon" onClick={load} title="Aggiorna" disabled={busy}><RefreshCw size={14} className={busy ? 'spin' : ''} /></button>
-          <button className="btn sm mx-link" onClick={() => setLinkOpen(true)} title="Collega il tuo conto OKX reale">
+          <button className="btn sm mx-link" onClick={() => setState({ okxLinkOpen: true })} title="Collega il tuo conto OKX reale">
             <Link2 size={13} /> Collega account
           </button>
           <button className="btn ghost icon" onClick={close} title="Chiudi"><X size={15} /></button>
@@ -66,7 +65,7 @@ export function Metrics() {
           {err && <p className="bt-err" role="alert">{err}</p>}
           {!m ? <div className="empty">Calcolo delle metriche…</div> : <Body m={m} />}
         </div>
-        {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
+        
       </section>
     </>
   )
@@ -305,40 +304,3 @@ function Hist({ bins }: { bins: { from: number; to: number; count: number }[] })
   )
 }
 
-/** Collegamento del conto OKX reale: percorso previsto, non ancora attivo. */
-function LinkDialog({ onClose }: { onClose: () => void }) {
-  const [st, setSt] = useState<{ linked: boolean; available: boolean } | null>(null)
-  useEffect(() => { link.call('okx_link_status').then(setSt).catch(() => setSt({ linked: false, available: false })) }, [])
-  return (
-    <div className="mx-modal-wrap" onClick={onClose}>
-      <div className="mx-modal" role="dialog" aria-label="Collega account OKX" onClick={(e) => e.stopPropagation()}>
-        <div className="section-head">
-          <span className="strong">Collega account OKX</span>
-          <span className="grow" />
-          <span className={`tag ${st?.linked ? 'long' : ''}`}>{st?.linked ? 'Collegato' : 'Non collegato'}</span>
-          <button className="btn ghost icon" onClick={onClose} title="Chiudi"><X size={14} /></button>
-        </div>
-        <div className="mx-modal-body">
-          <p className="mx-note">Il collegamento al conto reale arriva in una prossima versione. Per ora le metriche usano il conto paper.</p>
-          <p>Quando sarà attivo, lo scanner leggerà dal tuo conto OKX saldo, posizioni e storico delle operazioni e calcolerà le stesse metriche di questa pagina sul conto vero.</p>
-          <ol className="mx-steps">
-            <li>Su OKX: <em>Profilo → API → Crea chiave API</em>, scegli <strong>solo lettura</strong> (Read). Niente permessi di trading né di prelievo.</li>
-            <li>Limita la chiave all’indirizzo IP di questo PC.</li>
-            <li>Incolla qui API key, secret e passphrase: restano salvati solo su questo PC, mai nel repository.</li>
-          </ol>
-          <div className="mx-form" aria-disabled="true">
-            <label className="field"><span className="label">API key</span><input className="input" disabled placeholder="In arrivo" /></label>
-            <label className="field"><span className="label">Secret</span><input className="input" type="password" disabled placeholder="In arrivo" /></label>
-            <label className="field"><span className="label">Passphrase</span><input className="input" type="password" disabled placeholder="In arrivo" /></label>
-          </div>
-          <p className="faint mx-safe"><ShieldCheck size={13} /> Con una chiave in sola lettura lo scanner non potrà mai aprire ordini o spostare fondi.</p>
-        </div>
-        <div className="mx-modal-foot">
-          <span className="grow" />
-          <button className="btn sm ghost" onClick={onClose}>Chiudi</button>
-          <button className="btn primary sm" disabled title="Disponibile in una prossima versione">Collega</button>
-        </div>
-      </div>
-    </div>
-  )
-}

@@ -6,11 +6,13 @@ import { link } from '../lib/ws'
 import { toast, useStore } from '../lib/store'
 import { ticket } from '../lib/ticket'
 import { Seg } from './ui'
+import { confirmRealOrder } from './ConfirmOrder'
+import type { AccountName } from '../lib/types'
 
 const ROWS = 15 // per lato
 
 /** DOM: scala prezzi con bid, ask e volume scambiato nella sessione. Clic per ordini limite paper; Maiusc+clic per stop. */
-export function Dom({ account }: { account: 'live' | 'replay' }) {
+export function Dom({ account }: { account: AccountName }) {
   useSyncExternalStore(chart.subscribe, () => chart.get().version)
   const d = chart.get()
   const [mult, setMult] = useState('1')
@@ -73,6 +75,11 @@ export function Dom({ account }: { account: 'live' | 'replay' }) {
     const args: any = { account, inst: d.inst, side, qty: q }
     if (stop) Object.assign(args, { type: 'stop_market', trigger: p })
     else Object.assign(args, { type: 'limit', px: p })
+    if (account === 'okx_real') {
+      if (acc?.can_trade === false) return toast({ kind: 'error', title: 'Chiave in sola lettura', body: 'Abilita il permesso Trade sulla chiave in OKX.' })
+      if (!(await confirmRealOrder({ ...args, ref: p }))) return
+      args.confirmed = true
+    }
     try {
       await link.call('order', args)
     } catch (e: any) {

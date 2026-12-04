@@ -5,11 +5,13 @@ import { chart, tickerFor } from '../lib/chartData'
 import { num, pct, px, qty as fq, shortInst } from '../lib/format'
 import { sizeFromRisk, ticket, useTicket } from '../lib/ticket'
 import { Seg } from './ui'
+import { confirmRealOrder } from './ConfirmOrder'
+import type { AccountName } from '../lib/types'
 import { useSyncExternalStore } from 'react'
 
 type OType = 'market' | 'limit' | 'stop_market' | 'stop_limit'
 
-export function Ticket({ account, inst }: { account: 'live' | 'replay'; inst: string | null }) {
+export function Ticket({ account, inst }: { account: AccountName; inst: string | null }) {
   const acc = useStore((s) => s.paper[account])
   const settings = useStore((s) => s.settings)
   const instrument = useStore((s) => (inst ? s.instruments[inst] : null))
@@ -38,19 +40,25 @@ export function Ticket({ account, inst }: { account: 'live' | 'replay'; inst: st
   const tooBig = margin + fee > avail
   // con lo stop sotto il prezzo ha senso solo il long, sopra solo lo short
   const stopSide = stop && ref ? (stop < ref ? 'buy' : stop > ref ? 'sell' : null) : null
+  const real = account === 'okx_real'
+  const ro = real && acc?.can_trade === false
+  const cap = settings?.okx?.max_order_usdt ?? 10
+  const overCap = real && notional > cap + 1e-9
   const lossAtStop = stop ? Math.abs(ref - stop) * q + q * (ref + stop) * (takerRate / 100) : null
 
   const send = async (side: 'buy' | 'sell') => {
     if (!inst) return
     setErr(null)
+    const order = {
+      account, inst, side, type, qty: q,
+      px: type === 'limit' || type === 'stop_limit' ? n(price) : null,
+      trigger: type === 'stop_market' || type === 'stop_limit' ? n(trigger) : null,
+      sl: n(t.sl), tp: n(t.tp),
+    }
+    if (real && !(await confirmRealOrder({ ...order, ref }))) return
     setBusy(side)
     try {
-      await link.call('order', {
-        account, inst, side, type, qty: q,
-        px: type === 'limit' || type === 'stop_limit' ? n(price) : null,
-        trigger: type === 'stop_market' || type === 'stop_limit' ? n(trigger) : null,
-        sl: n(t.sl), tp: n(t.tp),
-      })
+      await link.call('order', real ? { ...order, confirmed: true } : order)
       if (type === 'market') toast({ kind: 'fill', title: `${side === 'buy' ? 'Acquisto' : 'Vendita'} ${shortInst(inst)}${account === 'replay' ? ' (replay)' : ''}`, body: `${fq(q)} a mercato` }, 3500)
       ticket.set({ sl: '', tp: '' })
     } catch (e: any) {
@@ -151,12 +159,14 @@ export function Ticket({ account, inst }: { account: 'live' | 'replay'; inst: st
         <dt>Commissione stimata</dt><dd>{num(fee, 2)} USDT</dd>
         <dt>Disponibile</dt><dd>{num(avail, 2)} USDT</dd>
       </dl>
+      {ro && <div className="ticket-note real-note">Chiave in sola lettura: vedi il conto OKX ma non puoi inviare ordini. Abilita il permesso Trade sulla chiave in OKX.</div>}
+      {overCap && <div className="form-error">Ordine di {num(notional, 2)} USDT oltre il tetto di {num(cap, 2)} USDT per ordine (Impostazioni).</div>}
       {err && <div className="form-error">{err}</div>}
       <div className="grid2">
-        <button className={`btn buy big ${busy === 'buy' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'sell'}
-          title={stopSide === 'sell' ? 'Lo stop è sopra il prezzo: vale solo per uno short' : undefined} onClick={() => send('buy')}>Compra · Long</button>
-        <button className={`btn sell big ${busy === 'sell' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'buy'}
-          title={stopSide === 'buy' ? 'Lo stop è sotto il prezzo: vale solo per un long' : undefined} onClick={() => send('sell')}>Vendi · Short</button>
+        <button className={`btn buy big ${busy === 'buy' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'sell' || ro || overCap}
+          title={stopSide === 'sell' ? 'Lo stop è sopra il prezzo: vale solo per uno short' : undefined} onClick={() => send('buy')}>Compra · Long{real && <span className="real-tag">REALE</span>}</button>
+        <button className={`btn sell big ${busy === 'sell' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'buy' || ro || overCap}
+          title={stopSide === 'buy' ? 'Lo stop è sotto il prezzo: vale solo per un long' : undefined} onClick={() => send('sell')}>Vendi · Short{real && <span className="real-tag">REALE</span>}</button>
       </div>
       {tk && <div className="spread faint num">Bid {px(tk.bid, instrument?.tickSz)} · Ask {px(tk.ask, instrument?.tickSz)}</div>}
     </div>
