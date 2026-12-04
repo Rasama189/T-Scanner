@@ -20,7 +20,7 @@ export function FavoritesList({ q }: { q: string }) {
 
   const suggestions = useMemo(() => {
     if (!qq) return []
-    return Object.keys(instruments).filter((i) => i.includes(qq) && !favs.includes(i))
+    return Object.keys(instruments).filter((i) => (i.includes(qq) || shortInst(i).toUpperCase().includes(qq)) && !favs.includes(i))
       .sort((a, b) => (a.startsWith(qq) ? -1 : 0) - (b.startsWith(qq) ? -1 : 0)).slice(0, 8)
   }, [qq, instruments, favs])
 
@@ -39,7 +39,7 @@ export function FavoritesList({ q }: { q: string }) {
           {suggestions.map((i) => (
             <button key={i} className="fav-add" onClick={() => toggleFavorite(i)}>
               <Star size={13} strokeWidth={1.8} />
-              <span className="strong">{i.split('-')[0]}</span><span className="faint">-{i.split('-')[1]}</span>
+              <span className="strong">{shortInst(i).split('-')[0]}</span><span className="faint">-{shortInst(i).split('-').slice(1).join('-')}</span>
               <span className="grow" />
               <span className="faint">aggiungi</span>
             </button>

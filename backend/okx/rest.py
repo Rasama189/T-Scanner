@@ -16,6 +16,46 @@ BAR_MS = {"1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_8
           "1Dutc": 86_400_000, "1W": 604_800_000, "1Wutc": 604_800_000}
 
 
+
+TRADABLE_SETTLE = ("USDT", "USDC", "USD")
+
+
+def is_tradable(d: dict) -> bool:
+    return (d.get("state") == "live" and d.get("ctType") == "linear"
+            and d.get("settleCcy") in TRADABLE_SETTLE and d.get("instType") in ("SWAP", "FUTURES"))
+
+
+def inst_label(inst_id: str) -> str:
+    """Nome leggibile: BTC-USDT, BTC-USD XPerp, BTC-USD 25.12.26."""
+    if inst_id.endswith("-SWAP"):
+        return inst_id[:-5]
+    fam, _, tail = inst_id.rpartition("-")
+    base_quote = fam.split("_")[0]
+    if "_XPERP" in fam:
+        return f"{base_quote} XPerp"
+    if len(tail) == 6 and tail.isdigit():
+        return f"{base_quote} {tail[4:6]}.{tail[2:4]}.{tail[0:2]}"
+    return inst_id
+
+
+def inst_spec(d: dict) -> dict:
+    inst_id = d["instId"]
+    return {
+        "instId": inst_id,
+        "instType": d.get("instType") or "SWAP",
+        "label": inst_label(inst_id),
+        "base": inst_id.split("-")[0],
+        "quote": d["settleCcy"],
+        "tickSz": float(d["tickSz"]),
+        "lotSz": float(d["lotSz"]),
+        "minSz": float(d["minSz"]),
+        "ctVal": float(d["ctVal"]),
+        "lever": float(d.get("lever") or 0),
+        "category": d.get("instCategory") or "1",  # 1 crypto, 3 azioni, 4 materie prime
+        "expTime": int(d.get("expTime") or 0) or None,
+    }
+
+
 class RateLimiter:
     """Finestra scorrevole: al massimo `n` richieste ogni `per` secondi."""
 
@@ -67,24 +107,19 @@ class OkxRest:
         raise RuntimeError(f"OKX {path} fallito: {last_err}")
 
     async def instruments(self, quote_ccys: list[str]) -> list[dict]:
+        """Universo dello scanner: perpetual lineari regolati nelle valute scelte."""
         data = await self._get("/api/v5/public/instruments", {"instType": "SWAP"}, self.rl_misc)
+        out = [inst_spec(d) for d in data
+               if d.get("state") == "live" and d.get("ctType") == "linear" and d.get("settleCcy") in quote_ccys]
+        out.sort(key=lambda x: x["instId"])
+        return out
+
+    async def tradable(self) -> list[dict]:
+        """Tutti i derivati lineari regolati in USDT, USDC o USD: perpetual, X-Perp e future a scadenza."""
         out = []
-        for d in data:
-            if d.get("state") != "live" or d.get("ctType") != "linear":
-                continue
-            if d.get("settleCcy") not in quote_ccys:
-                continue
-            out.append({
-                "instId": d["instId"],
-                "base": d["instId"].split("-")[0],
-                "quote": d["settleCcy"],
-                "tickSz": float(d["tickSz"]),
-                "lotSz": float(d["lotSz"]),
-                "minSz": float(d["minSz"]),
-                "ctVal": float(d["ctVal"]),
-                "lever": float(d.get("lever") or 0),
-                "category": d.get("instCategory") or "1",  # 1 crypto, 3 azioni, 4 materie prime
-            })
+        for kind in ("SWAP", "FUTURES"):
+            data = await self._get("/api/v5/public/instruments", {"instType": kind}, self.rl_misc)
+            out += [inst_spec(d) for d in data if is_tradable(d)]
         out.sort(key=lambda x: x["instId"])
         return out
 
@@ -141,9 +176,10 @@ class OkxRest:
 
     async def liquidations(self, inst: str) -> list[list]:
         """Ultime liquidazioni eseguite della coppia: [ts, prezzo, quantità in contratti, lato della posizione]."""
-        fam = inst.replace("-SWAP", "")
+        kind = "SWAP" if inst.endswith("-SWAP") else "FUTURES"
+        fam = inst.rsplit("-", 1)[0]
         d = await self._get("/api/v5/public/liquidation-orders",
-                            {"instType": "SWAP", "instFamily": fam, "state": "filled", "limit": "100"}, self.rl_misc)
+                            {"instType": kind, "instFamily": fam, "state": "filled", "limit": "100"}, self.rl_misc)
         out = []
         for g in d:
             if g.get("instId") != inst:

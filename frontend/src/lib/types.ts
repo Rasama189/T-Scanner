@@ -7,6 +7,10 @@ export interface Instrument {
   minSz: number
   ctVal: number
   lever: number
+  instType?: 'SWAP' | 'FUTURES'
+  label?: string
+  scan?: boolean // nell'universo dello scanner (segnali); gli altri solo grafico e ticket
+  expTime?: number | null
 }
 
 export interface NewsItem {
@@ -137,6 +141,7 @@ export interface OkxStatus {
   error: string | null
   acct_ok: boolean | null
   pos_mode: string | null
+  tradable?: string[] | null // strumenti che il conto OKX può tradare (null: non ancora letti)
 }
 
 export interface FavState {

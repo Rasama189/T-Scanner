@@ -18,7 +18,8 @@ CANDLE_BATCH = 120  # strumenti per connessione business
 
 class Market:
     def __init__(self):
-        self.instruments: dict[str, dict] = {}
+        self.instruments: dict[str, dict] = {}  # universo dello scanner (perpetual USDT/USDC)
+        self.extra: dict[str, dict] = {}  # altri derivati tradabili (X-Perp, future in USD): grafico e ticket, niente scanner
         self.live: dict[str, dict[int, dict]] = {}  # inst -> ts -> candela (ultime 3)
         self.tickers: dict[str, dict] = {}  # inst -> {bid, ask, last, ts}
         self.vol24h: dict[str, float] = {}  # inst -> volume 24h in valuta di quotazione
@@ -59,6 +60,21 @@ class Market:
         removed = [k for k in self.instruments if k not in new]
         self.instruments = new
         return added, removed
+
+    async def load_tradable(self) -> int:
+        """Tutti i derivati lineari tradabili in USDT/USDC/USD; quelli fuori dallo scanner finiscono in extra."""
+        specs = await rest.tradable()
+        self.extra = {d["instId"]: d for d in specs if d["instId"] not in self.instruments}
+        for d in specs:  # tipo e nome leggibile anche per gli strumenti dello scanner
+            if d["instId"] in self.instruments:
+                self.instruments[d["instId"]].setdefault("label", d["label"])
+        return len(specs)
+
+    def spec(self, inst: str) -> dict | None:
+        return self.instruments.get(inst) or self.extra.get(inst)
+
+    def all_specs(self) -> list[dict]:
+        return [{**d, "scan": True} for d in self.instruments.values()] + [{**d, "scan": False} for d in self.extra.values()]
 
     async def refresh_vol24h(self):
         try:
@@ -146,7 +162,9 @@ class Market:
         reasons = self.ticker_needs.setdefault(inst, set())
         had = bool(reasons)
         (reasons.add if on else reasons.discard)(reason)
-        args = [{"channel": "tickers", "instId": inst}, {"channel": "funding-rate", "instId": inst}]
+        args = [{"channel": "tickers", "instId": inst}]
+        if inst.endswith("-SWAP"):  # i future (anche X-Perp) non hanno il canale funding-rate
+            args.append({"channel": "funding-rate", "instId": inst})
         if reasons and not had:
             await self.public.subscribe(args)
         elif not reasons and had:
@@ -173,7 +191,7 @@ class Market:
 
     async def sync_trade_watch(self, wanted: set[str], limit: int = 40):
         """Registra sempre i trade di queste coppie, anche quando non sono aperte nel grafico."""
-        wanted = set(sorted(i for i in wanted if i in self.instruments)[:limit])
+        wanted = set(sorted(i for i in wanted if self.spec(i))[:limit])
         add = wanted - self.trade_watch
         drop = self.trade_watch - wanted
         self.trade_watch = wanted
@@ -198,7 +216,7 @@ class Market:
                 for fn in self.listeners_ticker:
                     fn(inst, t)
         elif ch == "trades":
-            ctv = self.instruments.get(inst, {}).get("ctVal", 1.0)
+            ctv = (self.spec(inst) or {}).get("ctVal", 1.0)
             trades = [[int(d["ts"]), float(d["px"]), float(d["sz"]) * ctv, 1 if d["side"] == "buy" else -1] for d in data]
             for fn in self.listeners_trades:
                 fn(inst, trades)
@@ -219,7 +237,7 @@ class Market:
         elif ch == "liquidation-orders":
             for d in data:
                 li = d.get("instId")
-                spec = self.instruments.get(li)
+                spec = self.spec(li)
                 if not spec:
                     continue
                 rows = [[int(x["ts"]), float(x["bkPx"]), float(x["sz"]) * spec["ctVal"], x.get("posSide") or
@@ -231,7 +249,7 @@ class Market:
         bk = self.books.get(inst)
         if bk is None:
             return
-        ctv = self.instruments.get(inst, {}).get("ctVal", 1.0)
+        ctv = (self.spec(inst) or {}).get("ctVal", 1.0)
         for d in msg.get("data", []):
             if msg.get("action") == "snapshot":
                 bk["bids"], bk["asks"] = {}, {}

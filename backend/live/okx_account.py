@@ -57,6 +57,7 @@ class OkxAccount:
         self.error: str | None = None
         self.acct_ok: bool | None = None
         self.pos_mode: str | None = None
+        self.allowed: set[str] | None = None  # strumenti che questo conto può tradare (None: elenco non ancora letto)
         self.day = 0
         self.day_start_equity = 0.0
         self._task: asyncio.Task | None = None
@@ -67,7 +68,7 @@ class OkxAccount:
             d = self._instrument(inst_id)
         else:
             from backend.okx.market import market
-            d = market.instruments.get(inst_id)
+            d = market.spec(inst_id)
         if not d:
             raise ValueError(f"Strumento non disponibile: {inst_id}")
         return d
@@ -90,6 +91,18 @@ class OkxAccount:
         from backend.okx.market import market
         t = market.tickers.get(inst_id)
         return t["last"] if t else None
+
+    async def ref_price(self, inst_id: str) -> float | None:
+        """Prezzo per il tetto: ticker in diretta, altrimenti una lettura REST (strumenti non seguiti)."""
+        p = self.price(inst_id)
+        if p or self._price:
+            return p
+        from backend.okx.rest import rest
+        try:
+            t = await rest.ticker(inst_id)
+            return float(t.get("last") or 0) or None
+        except Exception:
+            return None
 
     def _changed(self):
         if self.on_change:
@@ -140,15 +153,26 @@ class OkxAccount:
 
     def status(self) -> dict:
         return {"set": self.rest is not None, "connected": self.connected, "tested": self.tested,
-                "can_trade": self.can_trade, "error": self.error, "acct_ok": self.acct_ok, "pos_mode": self.pos_mode}
+                "can_trade": self.can_trade, "error": self.error, "acct_ok": self.acct_ok, "pos_mode": self.pos_mode,
+                "tradable": sorted(self.allowed) if self.allowed is not None else None}
+
+    async def load_allowed(self):
+        """Elenco degli strumenti che OKX consente a questo conto (EEA: meno perpetual, più X-Perp)."""
+        from backend.okx.rest import is_tradable
+        got: set[str] = set()
+        for kind in ("SWAP", "FUTURES"):
+            rows = await self._call("GET", "/api/v5/account/instruments", params={"instType": kind})
+            got |= {d["instId"] for d in rows if is_tradable({**d, "instType": d.get("instType") or kind})}
+        self.allowed = got
+        self._changed()
 
     async def resync(self):
-        bal = await self._call("GET", "/api/v5/account/balance", params={"ccy": "USDT"})
-        poss = await self._call("GET", "/api/v5/account/positions", params={"instType": "SWAP"})
-        ords = await self._call("GET", "/api/v5/trade/orders-pending", params={"instType": "SWAP"})
+        bal = await self._call("GET", "/api/v5/account/balance")
+        poss = await self._call("GET", "/api/v5/account/positions")
+        ords = await self._call("GET", "/api/v5/trade/orders-pending")
         algos = []
         for k in ALGO_KINDS:
-            algos += await self._call("GET", "/api/v5/trade/orders-algo-pending", params={"instType": "SWAP", "ordType": k})
+            algos += await self._call("GET", "/api/v5/trade/orders-algo-pending", params={"ordType": k})
         if bal:
             self.totals = account_totals(bal[0])
         self.positions = {}
@@ -224,6 +248,8 @@ class OkxAccount:
             raise ValueError("Conferma richiesta per un ordine sul conto reale")
         self._need_trade()
         ins = self.inst(inst)
+        if self.allowed is not None and inst not in self.allowed:
+            raise ValueError(f"{ins.get('label') or inst} non è tradabile con il tuo conto OKX")
         qty = float(qty)
         if qty <= 0:
             raise ValueError("Quantità non valida")
@@ -239,7 +265,7 @@ class OkxAccount:
             raise ValueError(f"Su {inst} c'è già una posizione in margine {'cross' if p['mode'] == 'cross' else 'isolato'}: "
                              "imposta la stessa modalità margine nelle Impostazioni o chiudi prima la posizione")
         if opens:
-            ref = px or trigger or self.price(inst)
+            ref = px or trigger or await self.ref_price(inst)
             if not ref:
                 raise ValueError("Prezzo non disponibile: attendi il primo ticker")
             cap = self.cap()
@@ -471,6 +497,10 @@ class OkxAccount:
             await self.resync()
         except ValueError as e:
             self.error = str(e)
+        try:
+            await self.load_allowed()
+        except ValueError as e:
+            log.warning("elenco strumenti del conto: %s", e)
         from backend.supervise import keep
         self._task = keep(self._ws_loop(creds))
         return self.status()
@@ -484,6 +514,7 @@ class OkxAccount:
         self.rest = None
         self.connected = self.tested = self.can_trade = False
         self.positions, self.orders, self.algos = {}, {}, {}
+        self.allowed = None
         self.error = None
         self._changed()
 
@@ -505,10 +536,10 @@ class OkxAccount:
                         i += 1
                         raise ConnectionError("login rifiutato")
                     await ws.send(json.dumps({"op": "subscribe", "args": [
-                        {"channel": "account", "ccy": "USDT"},
-                        {"channel": "positions", "instType": "SWAP"},
-                        {"channel": "orders", "instType": "SWAP"},
-                        {"channel": "orders-algo", "instType": "SWAP"}]}))
+                        {"channel": "account"},
+                        {"channel": "positions", "instType": "ANY"},
+                        {"channel": "orders", "instType": "ANY"},
+                        {"channel": "orders-algo", "instType": "ANY"}]}))
                     await self.resync()
                     self.connected, backoff = True, 1.0
                     self._changed()

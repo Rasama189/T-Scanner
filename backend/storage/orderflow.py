@@ -111,7 +111,7 @@ class Recorder:
         if inst != market.focus:
             return
         now = time.monotonic()
-        tick = market.instruments.get(inst, {}).get("tickSz", 0.0001)
+        tick = (market.spec(inst) or {}).get("tickSz", 0.0001)
         if inst not in self.step and bk["bids"] and bk["asks"]:
             self.step[inst] = nice_step((max(bk["bids"]) + min(bk["asks"])) / 2, tick)
         step = self.step.get(inst, tick)
@@ -140,7 +140,7 @@ class Recorder:
     def _fstep(self, inst: str, px: float) -> float:
         st = self.fstep.get(inst)
         if st is None:
-            tick = float(market.instruments.get(inst, {}).get("tickSz", 0) or 0) or px * 1e-6
+            tick = float((market.spec(inst) or {}).get("tickSz", 0) or 0) or px * 1e-6
             st = self.fstep[inst] = fp_step(px, tick)
         return st
 

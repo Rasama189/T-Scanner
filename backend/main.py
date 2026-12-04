@@ -78,13 +78,17 @@ async def boot():
             hub.push("status", {**scanner.status(), "error": f"OKX non raggiungibile: {e}"})
             await asyncio.sleep(10)
     insts = list(market.instruments)
+    try:
+        log.info("strumenti tradabili (perpetual, X-Perp, future): %d", await market.load_tradable())
+    except Exception as e:
+        log.warning("elenco strumenti tradabili: %s", e)
     keep(okx.start())  # conto OKX reale: serve l'elenco strumenti per convertire i contratti
     log.info("strumenti nello scanner: %d", len(insts))
     await market.refresh_vol24h()
     await market.start_candles(insts)
     await scanner.resume_tracking()
     for inst in config["favorites"]:
-        if inst in market.instruments:
+        if market.spec(inst):
             await market.need_ticker(inst, "favorite", True)
     drawings.start()  # avvisi sulle linee disegnate: ticker in diretta per le coppie con un avviso attivo
     forever("scanner", scanner.run)
@@ -104,7 +108,7 @@ def favorites_state() -> list[dict]:
         sig = db.q("SELECT id, ts, side, price FROM signals WHERE inst=? AND confirmed=1 ORDER BY ts DESC LIMIT 1", (inst,))
         out.append({"inst": inst, "last": tk["last"] if tk else close, "open24h": tk.get("open24h") if tk else None,
                     "close": close, "ema": ema, "vwap": vwap, "vol24h": market.vol24h.get(inst),
-                    "last_signal": sig[0] if sig else None, "listed": inst in market.instruments})
+                    "last_signal": sig[0] if sig else None, "listed": market.spec(inst) is not None})
     return out
 
 
@@ -144,6 +148,7 @@ async def housekeeping():
             if added:
                 await market.start_candles(added)
                 await scanner.warm(added)
+            await market.load_tradable()
             await market.refresh_vol24h()
             await asyncio.to_thread(db.prune_orderflow, int(config["orderflow"]["retention_days"]))
         except Exception as e:
@@ -206,7 +211,7 @@ async def cmd_state():
     return {
         "status": scanner.status(),
         "settings": config.public(),
-        "instruments": list(market.instruments.values()),
+        "instruments": market.all_specs(),
         "active": scanner.signals(active_only=True),
         "history": scanner.signals(limit=300),
         "tracked": scanner.tracked(),
@@ -222,7 +227,7 @@ async def cmd_state():
 async def cmd_favorite(inst: str, on: bool = True):
     favs = [f for f in config["favorites"] if f != inst]
     if on:
-        if inst not in market.instruments:
+        if not market.spec(inst):
             raise ValueError(f"Strumento non disponibile: {inst}")
         favs.append(inst)
     config.update({"favorites": favs})
@@ -251,7 +256,8 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         if market.instruments:
             break
         await asyncio.sleep(0.5)
-    if inst not in market.instruments:
+    spec = market.spec(inst)
+    if not spec:
         raise ValueError(f"Strumento non disponibile: {inst}")
     if bar not in CHART_BARS:
         raise ValueError(f"Timeframe non supportato: {bar}")
@@ -278,7 +284,7 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
                  for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
     # Triple RSI sul giornaliero, se lo strumento è della categoria del profilo (crypto o azioni)
     if bar == "1D":
-        cat = market.instruments[inst].get("category", "1")
+        cat = spec.get("category", "1")
         for pid, d in TRSI_PROFILES.items():
             if d["category"] == cat and scanner.enabled(pid):
                 marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
@@ -302,7 +308,7 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         big_thr = float(config["orderflow"]["big_trade_usd"])
     return {
         "inst": inst, "bar": bar, "candles": closed + forming, "ema": ema, "vwap": vw, "markers": marks,
-        "instrument": market.instruments[inst], "ticker": tk, "footprint": fp, "heatmap": heat,
+        "instrument": spec, "ticker": tk, "footprint": fp, "heatmap": heat,
         "trades": await asyncio.to_thread(recorder.recent_trades, inst, 400),
         "coverage": await asyncio.to_thread(recorder.coverage, inst),
         "liquidations": await _liquidations(inst, start, liq_task),
@@ -321,7 +327,7 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
 async def _fetch_liquidations(inst: str) -> None:
     """Le ultime 100 liquidazioni da OKX (coprono anche i periodi a programma spento), salvate con le registrate."""
     try:
-        ct = market.instruments[inst]["ctVal"]
+        ct = (market.spec(inst) or {}).get("ctVal", 1.0)
         fresh = await rest.liquidations(inst)
         await asyncio.to_thread(db.many, "INSERT OR IGNORE INTO liquidations(inst,ts,px,sz,pos_side) VALUES(?,?,?,?,?)",
                                 [(inst, r[0], r[1], r[2] * ct, r[3]) for r in fresh])

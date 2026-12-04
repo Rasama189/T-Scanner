@@ -338,3 +338,43 @@ def test_opening_with_other_margin_mode_than_position_is_refused():
     with pytest.raises(ValueError, match="margine"):
         run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, confirmed=True))
     assert rest.posts() == []
+
+
+def test_order_on_instrument_not_allowed_for_account_is_refused():
+    acc, rest = make()
+    acc.allowed = {"ONE-USDT-SWAP"}
+    with pytest.raises(ValueError, match="non è tradabile"):
+        run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.0001, confirmed=True))
+    assert not rest.posts()
+    acc.allowed = {"BTC-USDT-SWAP"}
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.0001, confirmed=True))
+    assert rest.posts("/api/v5/trade/order")
+
+
+def test_load_allowed_keeps_linear_dollar_derivatives_only():
+    rest = FakeRest()
+    rows = {"SWAP": [{"instId": "BTC-USDT-SWAP", "state": "live", "ctType": "linear", "settleCcy": "USDT"},
+                     {"instId": "BTC-USD-SWAP", "state": "live", "ctType": "inverse", "settleCcy": "BTC"}],
+            "FUTURES": [{"instId": "BTC-USD_UM_XPERP-310404", "state": "live", "ctType": "linear", "settleCcy": "USD"},
+                        {"instId": "ETH-USD_UM-261225", "state": "suspend", "ctType": "linear", "settleCcy": "USD"}]}
+    orig = rest.get
+
+    async def get(path, params=None):
+        if path == "/api/v5/account/instruments":
+            rest.calls.append(("GET", path, params))
+            return rows[params["instType"]]
+        return await orig(path, params)
+    rest.get = get
+    acc, _ = make(rest)
+    run(acc.load_allowed())
+    assert acc.allowed == {"BTC-USDT-SWAP", "BTC-USD_UM_XPERP-310404"}
+    assert acc.status()["tradable"] == sorted(["BTC-USD_UM_XPERP-310404", "BTC-USDT-SWAP"])
+
+
+def test_resync_reads_every_instrument_type():
+    acc, rest = make()
+    run(acc.resync())
+    gets = {p: params for m, p, params in rest.calls if m == "GET"}
+    assert not (gets["/api/v5/account/positions"] or {}).get("instType")
+    assert not (gets["/api/v5/trade/orders-pending"] or {}).get("instType")
+    assert not (gets["/api/v5/account/balance"] or {}).get("ccy")

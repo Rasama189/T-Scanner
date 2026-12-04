@@ -97,7 +97,7 @@ class Drawings:
     async def _watch(self, inst: str) -> None:
         """Ticker in diretta per le coppie con almeno un avviso attivo, anche se non sono aperte nel grafico."""
         on = self.armed(inst)
-        if on and inst in market.instruments:
+        if on and market.spec(inst):
             await market.need_ticker(inst, "alert", True)
         elif not on:
             self.last.pop(inst, None)

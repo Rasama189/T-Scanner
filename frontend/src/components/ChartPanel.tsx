@@ -7,7 +7,7 @@ import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, setParams, type IndParams } fr
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
-import { compact, ddhhmm, hhmm, num, pct, px, shortInst } from '../lib/format'
+import { compact, ddhhmm, hhmm, instKind, num, pct, px, shortInst } from '../lib/format'
 import { FavStar, Popover, Seg, useNow } from './ui'
 import { NewsPanel } from './NewsPanel'
 import { HelpButton, HelpView } from './HelpView'
@@ -381,14 +381,20 @@ function ParamInput({ label, hint, suffix, value, range, onCommit }: { label: st
 function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () => void }) {
   const instruments = useStore((s) => s.instruments)
   const favs = useStore((s) => s.settings?.favorites ?? NO_FAVS)
+  const real = useStore((s) => s.trading === 'okx_real')
+  const allowedList = useStore((s) => s.okxStatus?.tradable ?? null)
+  const allowed = useMemo(() => (real && allowedList ? new Set(allowedList) : null), [real, allowedList])
   const [q, setQ] = useState('')
   const [i, setI] = useState(0)
   const list = useMemo(() => {
     const qq = q.trim().toUpperCase()
-    const all = [...favs.filter((f) => instruments[f]), ...Object.keys(instruments).filter((x) => !favs.includes(x))]
-    const hits = qq ? all.filter((x) => x.includes(qq)).sort((a, b) => (a.startsWith(qq) ? -1 : 0) - (b.startsWith(qq) ? -1 : 0)) : all
-    return hits.slice(0, 60)
-  }, [q, instruments, favs])
+    let all = [...favs.filter((f) => instruments[f]), ...Object.keys(instruments).filter((x) => !favs.includes(x))]
+    // sul conto reale prima gli strumenti che il conto può tradare
+    if (allowed) all = [...all.filter((x) => allowed.has(x)), ...all.filter((x) => !allowed.has(x))]
+    const name = (x: string) => shortInst(x).toUpperCase()
+    const hits = qq ? all.filter((x) => x.includes(qq) || name(x).includes(qq)).sort((a, b) => (name(a).startsWith(qq) ? -1 : 0) - (name(b).startsWith(qq) ? -1 : 0)) : all
+    return hits.slice(0, 80)
+  }, [q, instruments, favs, allowed])
   const choose = (inst: string) => {
     select(inst)
     onClose()
@@ -398,7 +404,7 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
       <div className="picker">
         <div className="sig-search" style={{ borderBottom: '1px solid var(--seam)' }}>
           <Search size={13} className="faint" />
-          <input autoFocus className="sig-search-input" placeholder={`Cerca tra ${Object.keys(instruments).length} perpetual`} value={q}
+          <input autoFocus className="sig-search-input" placeholder={`Cerca tra ${Object.keys(instruments).length} strumenti`} value={q}
             onChange={(e) => { setQ(e.target.value); setI(0) }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') setI((x) => Math.min(list.length - 1, x + 1))
@@ -407,14 +413,20 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
             }} />
         </div>
         <div className="scroll" style={{ maxHeight: 320 }}>
-          {list.map((x, k) => (
-            <button key={x} className={`menu-item ${k === i ? 'hl' : ''}`} onClick={() => choose(x)} onMouseEnter={() => setI(k)}>
-              <FavStar inst={x} size={12} />
-              <span className="strong">{x.split('-')[0]}</span><span className="faint">-{x.split('-')[1]}</span>
-              <span className="hint">leva max {instruments[x].lever}x</span>
-            </button>
-          ))}
-          {!list.length && <div className="empty">Nessun perpetual corrisponde a “{q}”.</div>}
+          {list.map((x, k) => {
+            const nm = shortInst(x)
+            const cut = nm.indexOf('-')
+            const off = allowed != null && !allowed.has(x)
+            return (
+              <button key={x} className={`menu-item ${k === i ? 'hl' : ''} ${off ? 'off' : ''}`} onClick={() => choose(x)} onMouseEnter={() => setI(k)}
+                title={off ? 'Non tradabile con il tuo conto OKX: solo grafico' : x}>
+                <FavStar inst={x} size={12} />
+                <span className="strong">{nm.slice(0, cut)}</span><span className="faint">{nm.slice(cut)}</span>
+                <span className="hint">{off ? 'non sul conto · ' : ''}{instKind(x)} · {instruments[x].lever}x</span>
+              </button>
+            )
+          })}
+          {!list.length && <div className="empty">Nessuno strumento corrisponde a “{q}”.</div>}
         </div>
       </div>
     </Popover>

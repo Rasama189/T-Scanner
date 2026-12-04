@@ -148,11 +148,17 @@ def parse_algo(a: dict, inst: dict) -> dict:
     return base
 
 
+SETTLE_CCYS = ("USDT", "USDC", "USD")
+
+
 def account_totals(bal: dict) -> dict:
-    det = next((d for d in bal.get("details") or [] if d.get("ccy") == "USDT"), {})
-    return {"balance": _f(det.get("cashBal")), "equity": _f(det.get("eq")),
-            "available": _f(det.get("availEq")) or _f(det.get("availBal")),
-            "used_margin": _f(det.get("imr")) or _f(det.get("frozenBal"))}
+    """Saldo per i derivati: USDT, USDC e USD sommati (valgono ~1 dollaro); le altre monete restano fuori."""
+    dets = [d for d in bal.get("details") or [] if d.get("ccy") in SETTLE_CCYS]
+    eq = sum(_f(d.get("eq")) for d in dets)
+    return {"balance": sum(_f(d.get("cashBal")) for d in dets),
+            "equity": eq,
+            "available": sum(_f(d.get("availEq")) or _f(d.get("availBal")) for d in dets),
+            "used_margin": sum(_f(d.get("imr")) or _f(d.get("frozenBal")) for d in dets)}
 
 
 ERRORI = {

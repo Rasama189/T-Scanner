@@ -135,3 +135,24 @@ def test_err_text_translates_known_codes():
     assert "Margine insufficiente" in err_text("51008", "Insufficient margin")
     assert "sola lettura" in err_text("50120", "x")
     assert err_text("99999", "Something") == "OKX 99999: Something"
+
+
+def test_account_totals_sums_dollar_currencies():
+    t = account_totals({"details": [
+        {"ccy": "USDT", "cashBal": "10", "eq": "10", "availEq": "10", "imr": "0"},
+        {"ccy": "USDC", "cashBal": "54", "eq": "54", "availEq": "50", "imr": "4"},
+        {"ccy": "USD", "cashBal": "5", "eq": "6", "availEq": "5", "imr": "1"},
+        {"ccy": "EUR", "cashBal": "100", "eq": "100", "availEq": "100"}]})
+    assert t == {"balance": 69.0, "equity": 70.0, "available": 65.0, "used_margin": 5.0}
+
+
+def test_instrument_labels_and_tradable_filter():
+    from backend.okx.rest import inst_label, is_tradable
+    assert inst_label("BTC-USDT-SWAP") == "BTC-USDT"
+    assert inst_label("BTC-USD_UM_XPERP-310404") == "BTC-USD XPerp"
+    assert inst_label("BTC-USD_UM-261225") == "BTC-USD 25.12.26"
+    ok = {"instType": "FUTURES", "state": "live", "ctType": "linear", "settleCcy": "USD"}
+    assert is_tradable(ok)
+    assert not is_tradable({**ok, "ctType": "inverse"})
+    assert not is_tradable({**ok, "settleCcy": "BTC"})
+    assert not is_tradable({**ok, "instType": "SPOT"})

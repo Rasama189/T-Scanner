@@ -86,7 +86,25 @@ export function duration(ms: number) {
   return `${Math.floor(h / 24)} g ${h % 24} h`
 }
 
-export const shortInst = (inst: string) => inst.replace('-SWAP', '')
+// BTC-USDT-SWAP → BTC-USDT · BTC-USD_UM_XPERP-310404 → BTC-USD XPerp · BTC-USD_UM-261225 → BTC-USD 25.12.26
+export function shortInst(inst: string) {
+  if (inst.endsWith('-SWAP')) return inst.slice(0, -5)
+  const cut = inst.lastIndexOf('-')
+  if (cut < 0) return inst
+  const fam = inst.slice(0, cut)
+  const tail = inst.slice(cut + 1)
+  const pair = fam.split('_')[0]
+  if (fam.includes('_XPERP')) return `${pair} XPerp`
+  if (/^\d{6}$/.test(tail)) return `${pair} ${tail.slice(4, 6)}.${tail.slice(2, 4)}.${tail.slice(0, 2)}`
+  return inst
+}
+
+// tipo di contratto per gli elenchi
+export function instKind(inst: string) {
+  if (inst.endsWith('-SWAP')) return 'perpetual'
+  if (inst.includes('_XPERP')) return 'X-Perp'
+  return 'future'
+}
 
 // offset UTC → ora italiana per l'asse del grafico (lightweight-charts lavora in UTC)
 export function romeOffsetSec(ts: number) {

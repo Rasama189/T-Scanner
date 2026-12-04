@@ -42,6 +42,8 @@ export function Ticket({ account, inst }: { account: AccountName; inst: string |
   const stopSide = stop && ref ? (stop < ref ? 'buy' : stop > ref ? 'sell' : null) : null
   const real = account === 'okx_real'
   const ro = real && acc?.can_trade === false
+  const allowed = useStore((s) => s.okxStatus?.tradable ?? null)
+  const notOnAccount = real && !!inst && allowed != null && !allowed.includes(inst)
   const cap = settings?.okx?.max_order_usdt ?? 10
   const overCap = real && notional > cap + 1e-9
   const lossAtStop = stop ? Math.abs(ref - stop) * q + q * (ref + stop) * (takerRate / 100) : null
@@ -159,13 +161,14 @@ export function Ticket({ account, inst }: { account: AccountName; inst: string |
         <dt>Commissione stimata</dt><dd>{num(fee, 2)} USDT</dd>
         <dt>Disponibile</dt><dd>{num(avail, 2)} USDT</dd>
       </dl>
+      {notOnAccount && !ro && <div className="ticket-note real-note">{shortInst(inst!)} non è tradabile con il tuo conto OKX (OKX Europa): qui puoi solo seguirne il grafico.</div>}
       {ro && <div className="ticket-note real-note">Chiave in sola lettura: vedi il conto OKX ma non puoi inviare ordini. Abilita il permesso Trade sulla chiave in OKX.</div>}
       {overCap && <div className="form-error">Ordine di {num(notional, 2)} USDT oltre il tetto di {num(cap, 2)} USDT per ordine (Impostazioni).</div>}
       {err && <div className="form-error">{err}</div>}
       <div className="grid2">
-        <button className={`btn buy big ${busy === 'buy' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'sell' || ro || overCap}
+        <button className={`btn buy big ${busy === 'buy' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'sell' || ro || overCap || notOnAccount}
           title={stopSide === 'sell' ? 'Lo stop è sopra il prezzo: vale solo per uno short' : undefined} onClick={() => send('buy')}>Compra · Long{real && <span className="real-tag">REALE</span>}</button>
-        <button className={`btn sell big ${busy === 'sell' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'buy' || ro || overCap}
+        <button className={`btn sell big ${busy === 'sell' ? 'loading' : ''}`} disabled={!inst || !q || tooBig || stopSide === 'buy' || ro || overCap || notOnAccount}
           title={stopSide === 'buy' ? 'Lo stop è sotto il prezzo: vale solo per un long' : undefined} onClick={() => send('sell')}>Vendi · Short{real && <span className="real-tag">REALE</span>}</button>
       </div>
       {tk && <div className="spread faint num">Bid {px(tk.bid, instrument?.tickSz)} · Ask {px(tk.ask, instrument?.tickSz)}</div>}
