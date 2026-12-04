@@ -140,7 +140,7 @@ export function SettingsDrawer() {
 
           <section className="set-group">
             <h3 className="label">Universo</h3>
-            <p className="muted set-p">Lo scanner segue tutti i perpetual globali OKX in {s.quote_ccys.join(' e ')}. Per escluderne alcuni (per esempio quelli non negoziabili da OKX Europe) scrivili qui, separati da virgola. Vale dal prossimo aggiornamento orario dell’elenco.</p>
+            <p className="muted set-p">Con la chiave OKX collegata lo scanner segue solo gli strumenti che il tuo conto può tradare (X-Perp e future in USD); senza chiave, tutti i perpetual OKX in {s.quote_ccys.join(' e ')}. Per escluderne alcuni scrivili qui, separati da virgola. Vale dal prossimo aggiornamento orario dell’elenco.</p>
             <ExcludeInput value={s.excluded_instruments} onCommit={(v) => save({ excluded_instruments: v })} />
           </section>
         </div>

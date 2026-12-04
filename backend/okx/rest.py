@@ -176,10 +176,11 @@ class OkxRest:
 
     async def liquidations(self, inst: str) -> list[list]:
         """Ultime liquidazioni eseguite della coppia: [ts, prezzo, quantità in contratti, lato della posizione]."""
-        kind = "SWAP" if inst.endswith("-SWAP") else "FUTURES"
+        if not inst.endswith("-SWAP"):
+            return []  # per X-Perp e future OKX risponde 400: niente storico liquidazioni
         fam = inst.rsplit("-", 1)[0]
         d = await self._get("/api/v5/public/liquidation-orders",
-                            {"instType": kind, "instFamily": fam, "state": "filled", "limit": "100"}, self.rl_misc)
+                            {"instType": "SWAP", "instFamily": fam, "state": "filled", "limit": "100"}, self.rl_misc)
         out = []
         for g in d:
             if g.get("instId") != inst:
@@ -200,7 +201,10 @@ class OkxRest:
         return d[0] if d else {}
 
     async def tickers(self) -> list[dict]:
-        return await self._get("/api/v5/market/tickers", {"instType": "SWAP"}, self.rl_misc)
+        out = []
+        for kind in ("SWAP", "FUTURES"):
+            out += await self._get("/api/v5/market/tickers", {"instType": kind}, self.rl_misc)
+        return out
 
     async def funding_rate(self, inst: str) -> dict:
         d = await self._get("/api/v5/public/funding-rate", {"instId": inst}, self.rl_misc)

@@ -68,9 +68,13 @@ class Scanner:
         async def one(inst):
             async with self._warm_sem:
                 try:
+                    if inst not in market.instruments:  # uscito dall'universo mentre aspettava
+                        return
                     n = max(WARMUP, (now_ms() - session_start(now_ms())) // BAR + 3)
                     cs = await rest.candles_range(inst, "3m", int(n))
                     closed = [c for c in cs if c["confirm"]]
+                    if inst not in market.instruments:
+                        return
                     self.ind[inst] = IndicatorState.from_history([row(c) for c in closed])
                 except Exception as e:
                     log.warning("riscaldamento %s: %s", inst, e)
@@ -85,6 +89,7 @@ class Scanner:
 
     async def warm_h1(self, insts: list[str]):
         """Storico 1h per il profilo Trend 1h, dopo il 3m e con poche richieste alla volta: il grafico resta reattivo."""
+        insts = [i for i in insts if i in market.instruments]
         sem = asyncio.Semaphore(3)
 
         async def one(inst):
@@ -109,6 +114,7 @@ class Scanner:
 
     async def warm_d1(self, insts: list[str]):
         """Storico giornaliero (1Dutc) per i profili Triple RSI, dopo l'1h e con poche richieste alla volta."""
+        insts = [i for i in insts if i in market.instruments]
         cats = {p["category"] for p in trsi.TRSI_PROFILES.values()}
         todo = [i for i in insts if market.instruments.get(i, {}).get("category", "1") in cats]
         sem = asyncio.Semaphore(3)
@@ -136,6 +142,7 @@ class Scanner:
 
     async def warm_h4(self, insts: list[str]):
         """Storico 4h (crypto) per i profili sul 4h, dopo il giornaliero e con poche richieste alla volta."""
+        insts = [i for i in insts if i in market.instruments]
         if not any(d["bar"] == "4H" for d in LIB_PROFILES.values()):
             return
         todo = [i for i in insts if market.instruments.get(i, {}).get("category", "1") == "1"]
@@ -172,7 +179,7 @@ class Scanner:
 
     def status(self) -> dict:
         nxt = (now_ms() // BAR + 1) * BAR
-        return {"connected": market.connected, "instruments": len(market.instruments), "ready": len(self.ind),
+        return {"connected": market.connected, "instruments": len(market.instruments), "ready": sum(1 for i in self.ind if i in market.instruments),
                 "warm_total": self.warm_total, "warm_done": self.warm_done, "next_close": nxt,
                 "last_scan": self.last_scan, "server_time": now_ms(), "focus": market.focus}
 

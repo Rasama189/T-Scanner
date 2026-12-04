@@ -45,6 +45,7 @@ class OkxAccount:
         self.ws_urls = ws_urls
         self.on_event: Callable[[str, dict], None] | None = None
         self.on_change: Callable[[], None] | None = None
+        self.on_allowed: Callable[[set[str]], None] | None = None  # elenco degli strumenti tradabili aggiornato
         self.positions: dict[str, dict] = {}
         self.orders: dict[str, dict] = {}
         self.algos: dict[str, dict] = {}
@@ -165,6 +166,8 @@ class OkxAccount:
             got |= {d["instId"] for d in rows if is_tradable({**d, "instType": d.get("instType") or kind})}
         self.allowed = got
         self._changed()
+        if got and self.on_allowed:  # un elenco vuoto (errore di OKX) non deve svuotare lo scanner
+            self.on_allowed(set(got))
 
     async def resync(self):
         bal = await self._call("GET", "/api/v5/account/balance")

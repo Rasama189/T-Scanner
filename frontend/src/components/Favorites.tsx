@@ -20,7 +20,7 @@ export function FavoritesList({ q }: { q: string }) {
 
   const suggestions = useMemo(() => {
     if (!qq) return []
-    return Object.keys(instruments).filter((i) => (i.includes(qq) || shortInst(i).toUpperCase().includes(qq)) && !favs.includes(i))
+    return Object.keys(instruments).filter((i) => instruments[i].scan !== false && (i.includes(qq) || shortInst(i).toUpperCase().includes(qq)) && !favs.includes(i))
       .sort((a, b) => (a.startsWith(qq) ? -1 : 0) - (b.startsWith(qq) ? -1 : 0)).slice(0, 8)
   }, [qq, instruments, favs])
 

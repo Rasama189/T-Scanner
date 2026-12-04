@@ -69,6 +69,8 @@ async def boot():
     forever("stato", status_loop)
     forever("registrazione trade preferiti", trade_watch_loop)
     forever("manutenzione oraria", housekeeping)
+    market.allowed = okx.cached_allowed()  # solo gli strumenti tradabili dal conto reale, se noti
+    okx.universe_listeners.append(refresh_universe)
     while True:
         try:
             await market.load_instruments()
@@ -78,14 +80,11 @@ async def boot():
             hub.push("status", {**scanner.status(), "error": f"OKX non raggiungibile: {e}"})
             await asyncio.sleep(10)
     insts = list(market.instruments)
-    try:
-        log.info("strumenti tradabili (perpetual, X-Perp, future): %d", await market.load_tradable())
-    except Exception as e:
-        log.warning("elenco strumenti tradabili: %s", e)
     keep(okx.start())  # conto OKX reale: serve l'elenco strumenti per convertire i contratti
     log.info("strumenti nello scanner: %d", len(insts))
     await market.refresh_vol24h()
     await market.start_candles(insts)
+    _candles_started.set()
     await scanner.resume_tracking()
     for inst in config["favorites"]:
         if market.spec(inst):
@@ -137,18 +136,34 @@ async def status_loop():
             hub.push("prices", {t["inst"]: market.tickers.get(t["inst"]) for t in tr})
 
 
+_universe_lock = asyncio.Lock()
+_candles_started = asyncio.Event()
+
+
+async def refresh_universe():
+    """Ricarica l'elenco degli strumenti: candele e scanner seguono quelli entrati e usciti."""
+    await _candles_started.wait()  # all'avvio: prima le candele dell'universo iniziale
+    async with _universe_lock:
+        added, removed = await market.load_instruments()
+        if removed:
+            await market.stop_candles(removed)
+            scanner.drop(removed)
+        if added:
+            await market.start_candles(added)
+        if added or removed:
+            log.info("universo dello scanner: %d strumenti (+%d, -%d)", len(market.instruments), len(added), len(removed))
+            hub.push("instruments", market.all_specs())
+            hub.push("status", scanner.status())
+        if added:
+            await market.refresh_vol24h()
+            await scanner.warm(added)
+
+
 async def housekeeping():
     while True:
         await asyncio.sleep(3600)
         try:
-            added, removed = await market.load_instruments()
-            if removed:
-                await market.stop_candles(removed)
-                scanner.drop(removed)
-            if added:
-                await market.start_candles(added)
-                await scanner.warm(added)
-            await market.load_tradable()
+            await refresh_universe()
             await market.refresh_vol24h()
             await asyncio.to_thread(db.prune_orderflow, int(config["orderflow"]["retention_days"]))
         except Exception as e:

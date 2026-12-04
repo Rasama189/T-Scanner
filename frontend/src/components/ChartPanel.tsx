@@ -388,7 +388,8 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
   const [i, setI] = useState(0)
   const list = useMemo(() => {
     const qq = q.trim().toUpperCase()
-    let all = [...favs.filter((f) => instruments[f]), ...Object.keys(instruments).filter((x) => !favs.includes(x))]
+    // solo l'universo dello scanner (sul conto reale: gli strumenti tradabili); i preferiti restano sempre
+    let all = [...favs.filter((f) => instruments[f] && instruments[f].scan !== false), ...Object.keys(instruments).filter((x) => !favs.includes(x) && instruments[x].scan !== false)]
     // sul conto reale prima gli strumenti che il conto può tradare
     if (allowed) all = [...all.filter((x) => allowed.has(x)), ...all.filter((x) => !allowed.has(x))]
     const name = (x: string) => shortInst(x).toUpperCase()
@@ -404,7 +405,7 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
       <div className="picker">
         <div className="sig-search" style={{ borderBottom: '1px solid var(--seam)' }}>
           <Search size={13} className="faint" />
-          <input autoFocus className="sig-search-input" placeholder={`Cerca tra ${Object.keys(instruments).length} strumenti`} value={q}
+          <input autoFocus className="sig-search-input" placeholder={`Cerca tra ${Object.values(instruments).filter((x) => x.scan !== false).length} strumenti`} value={q}
             onChange={(e) => { setQ(e.target.value); setI(0) }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') setI((x) => Math.min(list.length - 1, x + 1))

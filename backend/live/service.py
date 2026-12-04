@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from typing import Awaitable, Callable
+
+from backend.config import DATA_DIR
 
 from backend.hub import hub
 from backend.live.okx_account import okx_real
 from backend.okx.keys import keystore
 
 log = logging.getLogger("okx.service")
+ALLOWED_PATH = DATA_DIR / "okx_allowed.json"  # ultimo elenco degli strumenti tradabili, per l'avvio
+universe_listeners: list[Callable[[], Awaitable[None]]] = []  # ricostruzione dell'universo dello scanner
 OKX_ACCOUNTS = ("okx_real",)
 _push_pending = False
 
@@ -43,8 +49,38 @@ def _on_event(kind: str, data: dict):
         hub.push("paper_event", {"account": "okx_real", "kind": kind, "data": data})
 
 
+def cached_allowed() -> set[str] | None:
+    """Elenco salvato all'ultimo collegamento: lo scanner parte subito sugli strumenti giusti."""
+    if not keystore.has("real") or not ALLOWED_PATH.exists():
+        return None
+    try:
+        got = set(json.loads(ALLOWED_PATH.read_text(encoding="utf-8")))
+        return got or None
+    except Exception:
+        return None
+
+
+def _set_universe(allowed: set[str] | None):
+    from backend.okx.market import market
+    from backend.supervise import keep
+    if market.allowed == allowed:
+        return
+    market.allowed = allowed
+    for fn in universe_listeners:
+        keep(fn())
+
+
+def _on_allowed(allowed: set[str]):
+    try:
+        ALLOWED_PATH.write_text(json.dumps(sorted(allowed)), encoding="utf-8")
+    except OSError as e:
+        log.warning("elenco strumenti tradabili non salvato: %s", e)
+    _set_universe(allowed)
+
+
 okx_real.on_change = _on_change
 okx_real.on_event = _on_event
+okx_real.on_allowed = _on_allowed
 
 
 async def start():
@@ -114,6 +150,8 @@ async def cmd_okx_keys_set(key: str, secret: str, passphrase: str):
 async def cmd_okx_keys_delete():
     await okx_real.disconnect()
     keystore.delete("real")
+    ALLOWED_PATH.unlink(missing_ok=True)
+    _set_universe(None)  # senza chiave lo scanner torna sui perpetual
     return _status()
 
 

@@ -19,7 +19,8 @@ CANDLE_BATCH = 120  # strumenti per connessione business
 class Market:
     def __init__(self):
         self.instruments: dict[str, dict] = {}  # universo dello scanner (perpetual USDT/USDC)
-        self.extra: dict[str, dict] = {}  # altri derivati tradabili (X-Perp, future in USD): grafico e ticket, niente scanner
+        self.extra: dict[str, dict] = {}  # altri derivati lineari, fuori dallo scanner (posizioni e preferiti vecchi)
+        self.allowed: set[str] | None = None  # strumenti tradabili dal conto OKX reale (None: nessun elenco)
         self.live: dict[str, dict[int, dict]] = {}  # inst -> ts -> candela (ultime 3)
         self.tickers: dict[str, dict] = {}  # inst -> {bid, ask, last, ts}
         self.vol24h: dict[str, float] = {}  # inst -> volume 24h in valuta di quotazione
@@ -53,22 +54,21 @@ class Market:
 
     # ---------- universo ----------
     async def load_instruments(self) -> tuple[list[str], list[str]]:
-        insts = await rest.instruments(config["quote_ccys"])
+        """Universo dello scanner: gli strumenti che il conto OKX può tradare davvero (se l'elenco è noto),
+        altrimenti i perpetual nelle valute scelte. Gli altri derivati restano in extra, solo per consultazione."""
+        specs = await rest.tradable()
         excl = set(config["excluded_instruments"])
-        new = {i["instId"]: i for i in insts if i["instId"] not in excl}
+        if self.allowed is not None:
+            scan = {d["instId"]: d for d in specs if d["instId"] in self.allowed}
+        else:
+            scan = {d["instId"]: d for d in specs
+                    if d["instType"] == "SWAP" and d["quote"] in config["quote_ccys"]}
+        new = {k: d for k, d in scan.items() if k not in excl}
         added = [k for k in new if k not in self.instruments]
         removed = [k for k in self.instruments if k not in new]
         self.instruments = new
+        self.extra = {d["instId"]: d for d in specs if d["instId"] not in new}
         return added, removed
-
-    async def load_tradable(self) -> int:
-        """Tutti i derivati lineari tradabili in USDT/USDC/USD; quelli fuori dallo scanner finiscono in extra."""
-        specs = await rest.tradable()
-        self.extra = {d["instId"]: d for d in specs if d["instId"] not in self.instruments}
-        for d in specs:  # tipo e nome leggibile anche per gli strumenti dello scanner
-            if d["instId"] in self.instruments:
-                self.instruments[d["instId"]].setdefault("label", d["label"])
-        return len(specs)
 
     def spec(self, inst: str) -> dict | None:
         return self.instruments.get(inst) or self.extra.get(inst)

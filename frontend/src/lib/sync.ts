@@ -26,7 +26,9 @@ export async function loadState() {
   })
   if (s.okx_status) applyOkxStatus(s.okx_status.real)
   if (!getState().selected) {
-    const first = s.active[0]?.inst ?? s.history[0]?.inst ?? 'BTC-USDT-SWAP'
+    const scan = s.instruments.filter((i: any) => i.scan !== false)
+    const btc = scan.find((i: any) => i.base === 'BTC' && i.instType !== 'FUTURES') ?? scan.find((i: any) => i.base === 'BTC') ?? scan[0]
+    const first = s.active[0]?.inst ?? s.history[0]?.inst ?? btc?.instId ?? 'BTC-USDT-SWAP'
     setState({ selected: first })
   }
 }
@@ -45,6 +47,12 @@ export function startSync() {
   link.on('_link', (ok: boolean) => {
     setState(ok ? { link: ok, stopped: false } : { link: ok })
     if (ok) loadState().catch(() => {})
+  })
+  // l'universo dello scanner cambia (elenco del conto OKX letto, strumenti nuovi o scaduti)
+  link.on('instruments', (list: any[]) => {
+    const instruments: Record<string, any> = {}
+    for (const i of list) instruments[i.instId] = i
+    setState({ instruments })
   })
   link.on('status', (st) => setState((s) => ({ status: { ...s.status, ...st } })))
   link.on('settings', (settings) => setState({ settings }))
