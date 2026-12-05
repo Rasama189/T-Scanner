@@ -63,7 +63,7 @@ export function AccountPanel() {
             </button>
             <button className={`tab ${bottom === 'journal' ? 'on' : ''}`} onClick={() => setBottom('journal')}>Diario</button>
           </div>
-          {bottom === 'pos' ? <Positions account={account} /> : <Journal defaultAccount={account === 'okx_real' ? 'live' : account} />}
+          {bottom === 'pos' ? <Positions account={account} /> : <Journal key={account} defaultAccount={account} />}
         </div>
       </div>
       {help && (

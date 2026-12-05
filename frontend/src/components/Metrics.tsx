@@ -4,10 +4,11 @@ import { link } from '../lib/ws'
 import { getState, setState, useStore } from '../lib/store'
 import { duration, num, shortInst, signed } from '../lib/format'
 import { profileName } from '../lib/profiles'
+import { activeAccount } from '../lib/account'
 import { Seg } from './ui'
 import './metrics.css'
 
-type Acc = 'live' | 'replay'
+type Acc = 'live' | 'replay' | 'okx_real'
 type Pt = [number, number]
 
 const pctu = (v: number | null | undefined, d = 1) => (v == null || !isFinite(v) ? '–' : `${num(v * 100, d)}%`)
@@ -26,7 +27,10 @@ const monthFmt = (k: string) => {
 export function Metrics() {
   const open = useStore((s) => s.metricsOpen)
   const ver = useStore((s) => s.journalVersion)
-  const [account, setAccount] = useState<Acc>('live')
+  const current = useStore(activeAccount)
+  const realSet = useStore((s) => !!s.okxStatus?.set)
+  const [account, setAccount] = useState<Acc>(current)
+  useEffect(() => { if (open) setAccount(current) }, [open, current])
   const [m, setM] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -51,10 +55,10 @@ export function Metrics() {
         <div className="section-head bt-head">
           <div>
             <span className="strong" style={{ fontSize: 13 }}>Metriche conto</span>
-            <span className="faint bt-sub">Operazioni chiuse dall’ultimo azzeramento · importi in USDT, al netto di commissioni e funding</span>
+            <span className="faint bt-sub">{account === 'okx_real' ? 'Conto OKX reale: solo le operazioni chiuse sul conto, lette da OKX · P&L realizzato al netto di commissioni e funding' : 'Operazioni chiuse dall’ultimo azzeramento · importi in USDT, al netto di commissioni e funding'}</span>
           </div>
           <span className="grow" />
-          <Seg size="sm" value={account} onChange={setAccount} options={[{ v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }]} />
+          <Seg size="sm" value={account} onChange={setAccount} options={[...(realSet || account === 'okx_real' ? [{ v: 'okx_real' as Acc, label: 'Reale' }] : []), { v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }]} />
           <button className="btn ghost icon" onClick={load} title="Aggiorna" disabled={busy}><RefreshCw size={14} className={busy ? 'spin' : ''} /></button>
           <button className="btn sm mx-link" onClick={() => setState({ okxLinkOpen: true })} title="Collega il tuo conto OKX reale">
             <Link2 size={13} /> Collega account
@@ -88,7 +92,7 @@ function Body({ m }: { m: any }) {
         <div>
           <span className="label">Rendimento</span>
           <div className={`mx-big num ${m.total_return >= 0 ? 'up' : 'down'}`}>{pctv(m.total_return)}</div>
-          <span className="faint num">da {num(m.initial, 0)} USDT iniziali{m.reset_ts ? ` · azzerato il ${dtFmt.format(m.reset_ts)}` : ''}</span>
+          <span className="faint num">{m.real ? `da ${num(m.initial, 0)} di partenza stimati (saldo di oggi meno il P&L realizzato; versamenti e prelievi non distinti)` : `da ${num(m.initial, 0)} USDT iniziali`}{m.reset_ts ? ` · azzerato il ${dtFmt.format(m.reset_ts)}` : ''}</span>
         </div>
         <div>
           <span className="label">P&amp;L realizzato</span>

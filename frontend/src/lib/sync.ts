@@ -96,6 +96,8 @@ export function startSync() {
   link.on('prices', (p) => setState((s) => ({ prices: { ...s.prices, ...p } })))
   link.on('paper', (acc) => setState((s) => ({ paper: { ...s.paper, [acc.name]: acc } })))
   link.on('okx_status', ({ real }) => applyOkxStatus(real))
+  // nuove operazioni nel diario reale (lette dallo storico posizioni di OKX)
+  link.on('journal_add', ({ account }) => { if (account === 'okx_real') setState((s) => ({ journalVersion: s.journalVersion + 1 })) })
   link.on('paper_event', ({ account, kind, data }) => {
     const label = account === 'replay' ? ' (replay)' : account === 'okx_real' ? ' · REALE' : ''
     if (kind === 'closed') {
@@ -107,7 +109,7 @@ export function startSync() {
     } else if (kind === 'fill') {
       if (data.reason !== 'mercato') notify('paper_fill', `Ordine eseguito${label}`, `${shortInst(data.inst)} ${data.side === 'buy' ? 'acquisto' : 'vendita'} a ${px(data.px)}`)
     } else if (kind === 'auto_track') {
-      toast({ kind: 'info', title: `Entrato su ${shortInst(data.inst)}`, body: `${data.side === 'long' ? 'Long' : 'Short'} paper seguito in automatico: ti avviso all’uscita.`, inst: data.inst }, 4500)
+      toast({ kind: 'info', title: `Entrato su ${shortInst(data.inst)}`, body: `${data.side === 'long' ? 'Long' : 'Short'} paper seguito in automatico.`, inst: data.inst }, 4500)
     } else if (kind === 'reject') {
       toast({ kind: 'error', title: 'Ordine rifiutato', body: data.error })
     }

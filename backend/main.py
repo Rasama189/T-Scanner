@@ -10,7 +10,7 @@ import webbrowser
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -26,6 +26,8 @@ from backend.paper.replay import replay
 import backend.backtest.service  # noqa: F401  comandi "backtest" per la dashboard
 from backend.drawings import drawings  # comandi "drawing_*": linee sul grafico e avvisi
 from backend.live import service as okx  # conto OKX reale: comandi okx_* e instradamento degli ordini
+from backend.live import journal as real_journal  # diario e metriche del conto reale, separati dal paper
+from backend.live.okx_account import okx_real
 from backend.scanner.engine import scanner
 from backend.scanner.triple_rsi import TRSI_PROFILES, daily_rows, signals as trsi_signals
 from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
@@ -188,6 +190,8 @@ async def ws_endpoint(ws: WebSocket):
 
 @app.get("/api/journal.csv")
 async def journal_csv(account: str = "live"):
+    if account not in ("live", "replay", "okx_real"):
+        raise HTTPException(400, "Conto sconosciuto")
     return PlainTextResponse(paper.journal_csv(account), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="diario-{account}.csv"'})
 
@@ -555,11 +559,17 @@ async def cmd_journal(account: str = "live"):
     if account == "tracked":
         rows = db.q("SELECT * FROM journal WHERE account='tracked' ORDER BY close_ts DESC LIMIT 1000")
         return {"trades": rows, "stats": None}
+    if account == "okx_real":  # diario del conto reale, separato dal paper
+        await okx.sync_journal()
+        return real_journal.journal()
     return paper.journal(account)
 
 
 @hub.command("account_metrics")
 async def cmd_account_metrics(account: str = "live"):
+    if account == "okx_real":  # metriche del conto reale, solo dalle sue operazioni
+        await okx.sync_journal()
+        return await asyncio.to_thread(real_journal.metrics, okx_real)
     if account not in ("live", "replay"):
         raise ValueError("Conto sconosciuto")
     return await asyncio.to_thread(paper.metrics, account)

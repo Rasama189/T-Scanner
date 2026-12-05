@@ -5,10 +5,11 @@ import { useStore } from '../lib/store'
 import { ddhhmm, duration, num, pct, px, shortInst, signed } from '../lib/format'
 import { Seg } from './ui'
 
-type Acc = 'live' | 'replay' | 'tracked'
+type Acc = 'live' | 'replay' | 'tracked' | 'okx_real'
 
-export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' }) {
+export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' | 'okx_real' }) {
   const [account, setAccount] = useState<Acc>(defaultAccount)
+  const realSet = useStore((s) => !!s.okxStatus?.set)
   const [data, setData] = useState<{ trades: any[]; stats: any } | null>(null)
   const ver = useStore((s) => s.journalVersion)
   const tracked = useStore((s) => s.tracked.length)
@@ -19,7 +20,7 @@ export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' 
   return (
     <div className="scroll grow-1 journal">
       <div className="journal-head">
-        <Seg value={account} onChange={setAccount} options={[{ v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }, { v: 'tracked', label: 'Seguite' }]} />
+        <Seg value={account} onChange={setAccount} options={[...(realSet || account === 'okx_real' ? [{ v: 'okx_real' as Acc, label: 'Reale' }] : []), { v: 'live', label: 'Paper' }, { v: 'replay', label: 'Replay' }, { v: 'tracked', label: 'Seguite' }]} />
         <span className="grow" />
         {account !== 'tracked' && <a className="btn sm ghost" href={`/api/journal.csv?account=${account}`} download><Download size={12} /> CSV</a>}
       </div>
@@ -60,7 +61,9 @@ export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' 
           )
         })}
         {data && !data.trades.length && (
-          <div className="empty"><strong>Il diario è vuoto.</strong>Ogni operazione chiusa viene salvata qui con ingresso, uscita, durata, commissioni e P&amp;L.</div>
+          account === 'okx_real'
+            ? <div className="empty"><strong>Nessuna operazione reale chiusa.</strong>Qui compaiono le posizioni chiuse sul tuo conto OKX (anche quelle fatte direttamente su OKX, fino a 3 mesi fa), con il P&amp;L realizzato al netto di commissioni e funding. Le operazioni paper restano nel diario Paper.</div>
+            : <div className="empty"><strong>Il diario è vuoto.</strong>Ogni operazione chiusa viene salvata qui con ingresso, uscita, durata, commissioni e P&amp;L.</div>
         )}
       </div>
     </div>

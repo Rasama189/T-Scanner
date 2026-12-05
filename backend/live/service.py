@@ -9,6 +9,7 @@ from typing import Awaitable, Callable
 from backend.config import DATA_DIR
 
 from backend.hub import hub
+from backend.live import journal as real_journal
 from backend.live.okx_account import okx_real
 from backend.okx.keys import keystore
 
@@ -28,6 +29,7 @@ def _flush():
     _push_pending = False
     if okx_real.rest is not None:
         hub.push("paper", okx_real.snapshot())
+        real_journal.snap(okx_real)
     hub.push("okx_status", {"real": okx_real.status()})
 
 
@@ -47,6 +49,22 @@ def _on_change():
 def _on_event(kind: str, data: dict):
     if kind in ("fill", "closed", "reject"):
         hub.push("paper_event", {"account": "okx_real", "kind": kind, "data": data})
+    if kind == "closed":  # lo storico di OKX si aggiorna dopo qualche secondo: poi il diario reale
+        try:
+            asyncio.get_running_loop().call_later(5, lambda: asyncio.ensure_future(sync_journal(force=True)))
+        except RuntimeError:
+            pass
+
+
+async def sync_journal(force: bool = False):
+    """Porta nel diario reale le posizioni chiuse su OKX; avvisa il browser se ne sono arrivate di nuove."""
+    try:
+        added = await real_journal.sync(okx_real, force)
+    except Exception as e:
+        log.warning("diario reale: %s", type(e).__name__)
+        return
+    if added:
+        hub.push("journal_add", {"account": "okx_real", "count": added})
 
 
 def cached_allowed() -> set[str] | None:
@@ -95,6 +113,8 @@ async def start():
         await okx_real.connect(creds)
     except Exception as e:
         log.warning("collegamento conto OKX: %s", type(e).__name__)
+        return
+    await sync_journal(force=True)
 
 
 def snapshots() -> dict:
@@ -143,6 +163,7 @@ async def cmd_okx_keys_set(key: str, secret: str, passphrase: str):
     creds = keystore.load("real")
     if creds:
         await okx_real.connect(creds)
+        await sync_journal(force=True)
     return _status()
 
 
