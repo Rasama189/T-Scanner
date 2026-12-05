@@ -49,7 +49,7 @@ class OkxAccount:
         self.positions: dict[str, dict] = {}
         self.orders: dict[str, dict] = {}
         self.algos: dict[str, dict] = {}
-        self.totals = {"balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
+        self.totals = {"ccy": "USDT", "balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
         self.attached: dict[str, tuple[float | None, float | None]] = {}  # clOrdId -> SL/TP agganciati
         self.last_fill: dict[str, tuple[float, str]] = {}
         self.can_trade = False

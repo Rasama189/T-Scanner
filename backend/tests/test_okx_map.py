@@ -127,8 +127,8 @@ def test_account_totals():
     t = account_totals({"totalEq": "1000", "details": [
         {"ccy": "BTC", "eq": "1"},
         {"ccy": "USDT", "cashBal": "900", "eq": "950", "availEq": "800", "availBal": "", "imr": "100", "frozenBal": "120"}]})
-    assert t == {"balance": 900.0, "equity": 950.0, "available": 800.0, "used_margin": 100.0}
-    assert account_totals({"details": []}) == {"balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
+    assert t == {"ccy": "USDT", "balance": 900.0, "equity": 950.0, "available": 800.0, "used_margin": 100.0}
+    assert account_totals({"details": []}) == {"ccy": "USDT", "balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
 
 
 def test_err_text_translates_known_codes():
@@ -143,7 +143,7 @@ def test_account_totals_sums_dollar_currencies():
         {"ccy": "USDC", "cashBal": "54", "eq": "54", "availEq": "50", "imr": "4"},
         {"ccy": "USD", "cashBal": "5", "eq": "6", "availEq": "5", "imr": "1"},
         {"ccy": "EUR", "cashBal": "100", "eq": "100", "availEq": "100"}]})
-    assert t == {"balance": 69.0, "equity": 70.0, "available": 65.0, "used_margin": 5.0}
+    assert t == {"ccy": "USDC", "balance": 69.0, "equity": 70.0, "available": 65.0, "used_margin": 5.0}
 
 
 def test_instrument_labels_and_tradable_filter():

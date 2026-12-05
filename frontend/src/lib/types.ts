@@ -124,6 +124,7 @@ export interface Account {
   available: number
   used_margin: number
   day_pnl: number
+  ccy?: string // conto reale: moneta con il valore più alto
   positions: Position[]
   orders: Order[]
   /** solo conto OKX: false con chiave in sola lettura */

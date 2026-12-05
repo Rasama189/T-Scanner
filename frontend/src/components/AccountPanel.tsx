@@ -29,7 +29,7 @@ export function AccountPanel() {
       <div className={`acct-strip num ${replay.active ? 'replay' : ''} ${real ? 'real' : ''}`}>
         <div>
           <div className="label">{replay.active ? 'Conto replay' : real ? 'Conto OKX · REALE' : 'Conto paper'}</div>
-          <div className="acct-eq">{acc ? num(acc.equity, 2) : '–'} <span className="faint">USDT</span></div>
+          <div className="acct-eq">{acc ? num(acc.equity, 2) : '–'} <span className="faint">{acc?.ccy ?? 'USDT'}</span></div>
         </div>
         <div className="acct-kv">
           <span className="faint">Disponibile</span><span>{acc ? num(acc.available, 2) : '–'}</span>

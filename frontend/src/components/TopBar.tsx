@@ -73,7 +73,7 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
       </div>
       <div className="tb-stat right">
         <span className="label">{real ? 'Saldo OKX' : 'Saldo paper'}</span>
-        <span className="num strong">{acc ? num(acc.equity, 2) : '–'} <span className="faint">USDT</span></span>
+        <span className="num strong">{acc ? num(acc.equity, 2) : '–'} <span className="faint">{acc?.ccy ?? 'USDT'}</span></span>
       </div>
       <div className="tb-stat right">
         <span className="label">P&amp;L oggi</span>

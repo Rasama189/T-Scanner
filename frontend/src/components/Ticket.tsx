@@ -159,7 +159,7 @@ export function Ticket({ account, inst }: { account: AccountName; inst: string |
         {lossAtStop != null && q > 0 && <><dt>Perdita allo stop</dt><dd className="down">−{num(lossAtStop, 2)} USDT · {pct(-lossAtStop / (equity || 1), 2)} del conto</dd></>}
         <dt>Margine richiesto</dt><dd className={tooBig ? 'down' : ''}>{num(margin, 2)} USDT</dd>
         <dt>Commissione stimata</dt><dd>{num(fee, 2)} USDT</dd>
-        <dt>Disponibile</dt><dd>{num(avail, 2)} USDT</dd>
+        <dt>Disponibile</dt><dd>{num(avail, 2)} {acc?.ccy ?? 'USDT'}</dd>
       </dl>
       {notOnAccount && !ro && <div className="ticket-note real-note">{shortInst(inst!)} non è tradabile con il tuo conto OKX (OKX Europa): qui puoi solo seguirne il grafico.</div>}
       {ro && <div className="ticket-note real-note">Chiave in sola lettura: vedi il conto OKX ma non puoi inviare ordini. Abilita il permesso Trade sulla chiave in OKX.</div>}

@@ -152,10 +152,13 @@ SETTLE_CCYS = ("USDT", "USDC", "USD")
 
 
 def account_totals(bal: dict) -> dict:
-    """Saldo per i derivati: USDT, USDC e USD sommati (valgono ~1 dollaro); le altre monete restano fuori."""
+    """Saldo per i derivati: USDT, USDC e USD sommati (valgono ~1 dollaro); le altre monete restano fuori.
+    ccy è la moneta con il valore più alto, quella in cui il saldo viene mostrato (USDT se il conto è vuoto)."""
     dets = [d for d in bal.get("details") or [] if d.get("ccy") in SETTLE_CCYS]
     eq = sum(_f(d.get("eq")) for d in dets)
-    return {"balance": sum(_f(d.get("cashBal")) for d in dets),
+    top = max(dets, key=lambda d: _f(d.get("eq")), default=None)
+    return {"ccy": top["ccy"] if top and _f(top.get("eq")) > 0 else "USDT",
+            "balance": sum(_f(d.get("cashBal")) for d in dets),
             "equity": eq,
             "available": sum(_f(d.get("availEq")) or _f(d.get("availBal")) for d in dets),
             "used_margin": sum(_f(d.get("imr")) or _f(d.get("frozenBal")) for d in dets)}
