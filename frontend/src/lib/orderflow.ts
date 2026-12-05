@@ -403,11 +403,126 @@ export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin) {
   return zones.sort((a, b) => b.strength - a.strength).slice(0, 6)
 }
 
-/** Muri: livelli del book molto sopra la media. */
-export function walls(levels: [number, number][], mult = P().wallsMult) {
-  if (!levels.length) return []
-  const mean = levels.reduce((a, l) => a + l[1], 0) / levels.length
-  return levels.filter((l) => l[1] > mean * mult)
+/** Muro di liquidità: fascia del book con molta più quantità in attesa delle altre, rimasta lì nel tempo. */
+export interface Wall {
+  side: 'bid' | 'ask'
+  /** fascia di prezzo [lo, hi] */
+  lo: number
+  hi: number
+  /** prezzo del cuore del muro (centro della fascia più carica) */
+  px: number
+  /** quantità in attesa, in dollari */
+  usd: number
+  /** da quando il muro è lì senza interruzioni */
+  since: number
+}
+
+interface WallBin { lo: number; hi: number; size: number; dens: number }
+
+/** Fasce di un lato di una colonna della heatmap. Bid arrotondati per difetto ([p, p+passo]), ask per eccesso ([p−passo, p]). */
+function sideBins(c: HeatCol, side: 'bid' | 'ask'): WallBin[] {
+  const fs = c.fs || c.step
+  const out: WallBin[] = []
+  for (const [lv, st] of side === 'bid' ? [[c.b, c.step], [c.fb ?? [], fs]] as const : [[c.a, c.step], [c.fa ?? [], fs]] as const) {
+    const per = st / c.step
+    for (const [p, sz] of lv) {
+      if (!(sz > 0)) continue
+      out.push(side === 'bid' ? { lo: p, hi: p + st, size: sz, dens: sz / per } : { lo: p - st, hi: p, size: sz, dens: sz / per })
+    }
+  }
+  return out
+}
+
+/** Quantità per passo fine (densità) al prezzo px in una colonna, 0 se lì non c'è nulla. */
+function densAt(c: HeatCol, side: 'bid' | 'ask', px: number): number {
+  const fs = c.fs || c.step
+  for (const [lv, st] of side === 'bid' ? [[c.b, c.step], [c.fb ?? [], fs]] as const : [[c.a, c.step], [c.fa ?? [], fs]] as const) {
+    const key = side === 'bid' ? Math.floor(px / st + 1e-9) * st : Math.ceil(px / st - 1e-9) * st
+    // livelli ordinati: bid dal più alto, ask dal più basso
+    let a = 0
+    let b = lv.length - 1
+    const tol = st * 1e-6
+    while (a <= b) {
+      const m = (a + b) >> 1
+      const p = lv[m][0]
+      if (Math.abs(p - key) <= tol) return lv[m][1] / (st / c.step)
+      if (side === 'bid' ? p > key : p < key) a = m + 1
+      else b = m - 1
+    }
+  }
+  return 0
+}
+
+/** La colonna arriva fino a px su quel lato? */
+function covers(c: HeatCol, side: 'bid' | 'ask', px: number): boolean {
+  const lv = side === 'bid' ? (c.fb?.length ? c.fb : c.b) : (c.fa?.length ? c.fa : c.a)
+  if (!lv.length) return false
+  const far = lv[lv.length - 1][0]
+  return side === 'bid' ? far <= px : far >= px
+}
+
+const MAX_LOOKBACK_MS = 6 * 3_600_000
+const MAX_GAP_MS = 60_000 // oltre questo buco nelle istantanee (programma spento) non si sa se il muro c'era
+
+let wallCache: { cols: HeatCol[]; key: string; out: Wall[] } | null = null
+
+/**
+ * Muri dal book della heatmap (fino a ±10% dal prezzo). Una fascia è un muro se la sua quantità per passo supera
+ * k volte la mediana delle fasce dello stesso lato e se è rimasta oltre metà di quella soglia, senza interruzioni,
+ * per almeno `sec` secondi. Fasce vicine si uniscono; restano i `top` muri più grandi per lato.
+ */
+export function liquidityWalls(cols: HeatCol[], k = P().wallsK, sec = P().wallsSec, top = P().wallsTop): Wall[] {
+  const cur = cols[cols.length - 1]
+  if (!cur) return []
+  const key = `${cols.length}|${cur.ts}|${k}|${sec}|${top}`
+  if (wallCache && wallCache.cols === cols && wallCache.key === key) return wallCache.out
+  const out: Wall[] = []
+  for (const side of ['bid', 'ask'] as const) {
+    const bins = sideBins(cur, side)
+    if (bins.length < 10) continue
+    const ds = bins.map((x) => x.dens).sort((a, b) => a - b)
+    const med = ds[Math.floor(ds.length / 2)]
+    if (!(med > 0)) continue
+    const keep = med * k * 0.5
+    const passed: (WallBin & { since: number })[] = []
+    for (const bin of bins) {
+      if (bin.dens < med * k) continue
+      const mid = (bin.lo + bin.hi) / 2
+      let since = cur.ts
+      let prevTs = cur.ts
+      for (let i = cols.length - 2; i >= 0; i--) {
+        const c = cols[i]
+        if (prevTs - c.ts > MAX_GAP_MS || cur.ts - c.ts > MAX_LOOKBACK_MS || c.step !== cur.step) break
+        // istantanea che non arriva fino a quel prezzo (per esempio senza il book completo, solo il canale in
+        // diretta): non dice nulla sul muro, si salta
+        if (!covers(c, side, mid)) { prevTs = c.ts; continue }
+        if (densAt(c, side, mid) < keep) break
+        since = c.ts
+        prevTs = c.ts
+      }
+      if (cur.ts - since >= sec * 1000) passed.push({ ...bin, since })
+    }
+    // fasce attaccate = un solo muro
+    passed.sort((a, b) => a.lo - b.lo)
+    const merged: Wall[] = []
+    let best = 0
+    for (const x of passed) {
+      const last = merged[merged.length - 1]
+      const usd = x.size * (x.lo + x.hi) / 2
+      if (last && last.side === side && x.lo <= last.hi + (x.hi - x.lo) * 0.01) {
+        last.hi = Math.max(last.hi, x.hi)
+        last.usd += usd
+        last.since = Math.min(last.since, x.since)
+        if (x.dens > best) { best = x.dens; last.px = (x.lo + x.hi) / 2 }
+      } else {
+        merged.push({ side, lo: x.lo, hi: x.hi, px: (x.lo + x.hi) / 2, usd, since: x.since })
+        best = x.dens
+      }
+    }
+    out.push(...merged.sort((a, b) => b.usd - a.usd).slice(0, Math.max(1, top)))
+  }
+  wallCache = { cols, key, out }
+  return out
 }
 
 export interface BigTrade {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { chart } from '../lib/chartData'
-import { aggregate, bucketOf, niceStep, sessionOf } from '../lib/orderflow'
+import { aggregate, bucketOf, liquidityWalls, niceStep, sessionOf } from '../lib/orderflow'
 import { compact, px } from '../lib/format'
 import { link } from '../lib/ws'
 import { toast, useStore } from '../lib/store'
@@ -55,7 +55,9 @@ export function Dom({ account }: { account: AccountName }) {
 
   const maxSz = Math.max(1, ...rows.map((r) => Math.max(r.bid, r.ask)))
   const maxTr = Math.max(1, ...rows.map((r) => r.traded))
-  const meanSz = rows.reduce((a, r) => a + r.bid + r.ask, 0) / Math.max(1, rows.filter((r) => r.bid || r.ask).length)
+  // stessi muri del grafico: una riga è in grassetto se cade dentro un muro (stessa regola, stesso book)
+  const wallList = useMemo(() => liquidityWalls(d.heat), [d.version])
+  const inWall = (p: number, side: 'bid' | 'ask') => wallList.some((w) => w.side === side && p + step > w.lo && p < w.hi + step * 1e-6)
   const pos = acc?.positions.find((p) => p.inst === d.inst)
   const box = useRef<HTMLDivElement>(null)
   const centered = useRef('')
@@ -103,8 +105,8 @@ export function Dom({ account }: { account: AccountName }) {
         {rows.map((r) => {
           const isMid = r.p === bucketOf(mid, step)
           const mark = pos && bucketOf(pos.entry, step) === r.p ? 'entry' : orders.some((o) => bucketOf((o.px ?? o.trigger)!, step) === r.p) ? 'order' : ''
-          const wallB = r.bid > meanSz * 4
-          const wallA = r.ask > meanSz * 4
+          const wallB = r.bid > 0 && inWall(r.p, 'bid')
+          const wallA = r.ask > 0 && inWall(r.p, 'ask')
           return (
             <div key={r.p} className={`dom-row ${isMid ? 'mid' : ''}`}>
               <button className={`dom-cell bid ${wallB ? 'wall' : ''}`} onClick={(e) => click(r.p, 'buy', e.shiftKey)} title={`Compra ${px(r.p, tick)}`}>

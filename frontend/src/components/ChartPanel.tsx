@@ -319,7 +319,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
           <div className="ind-group">
             <div className="label">Liquidità</div>
             <C k="heatmap" label="Heatmap della liquidità" />
-            <C k="walls" label="Muri di liquidità" hint={`${nb(pp.wallsMult)}×`} />
+            <C k="walls" label="Muri di liquidità" hint={`${nb(pp.wallsK)}× · ${pp.wallsSec} s`} />
             <C k="zones" label="Zone di liquidità" hint={`stima · ${pp.zonesMin} min`} />
           </div>
         </div>

@@ -12,7 +12,9 @@ interface BaseParams {
   effortN: number
   effortVol: number
   effortRange: number
-  wallsMult: number
+  wallsK: number
+  wallsSec: number
+  wallsTop: number
   zonesMin: number
   zonesMult: number
   iceMult: number
@@ -77,7 +79,7 @@ export type IndParams = BaseParams & typeof STYLE_DEFAULTS
 export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
-  effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
+  effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -192,7 +194,12 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
   },
   walls: {
     title: 'Muri di liquidità',
-    fields: [{ key: 'wallsMult', label: 'Soglia', hint: 'Volte la quantità media del book', min: 1.5, max: 20, step: 0.5, suffix: '×' }],
+    fields: [
+      { key: 'wallsK', label: 'Soglia', hint: 'Volte la mediana delle fasce del book (stesso lato)', min: 2, max: 50, step: 0.5, suffix: '×' },
+      { key: 'wallsSec', label: 'Presente da almeno', hint: 'Ordini rimasti lì senza interruzioni', min: 0, max: 3600, step: 5, suffix: 's', int: true },
+      { key: 'wallsTop', label: 'Muri per lato', hint: 'I più grandi in dollari', min: 1, max: 10, step: 1, int: true },
+    ],
+    note: 'Dal book della heatmap (fino a ±10% dal prezzo, fasce fini fino a ±1,2%). Un muro resta tale finché la sua fascia tiene almeno metà della soglia; fasce attaccate diventano un solo muro. Il DOM evidenzia gli stessi muri.',
   },
   zones: {
     title: 'Zone di liquidità',

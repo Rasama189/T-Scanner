@@ -545,12 +545,12 @@ function Heatmap() {
 function Walls() {
   const y = scale(50, 64, 12, 176)
   return (
-    <Frame caption="Muri: livelli del book con oltre 4 volte la quantità media.">
+    <Frame caption="Muri: grossi ordini rimasti nel book, molto sopra la mediana. La linea parte da quando sono comparsi.">
       <Path pts={[[10, y(56)], [60, y(57)], [110, y(56.2)], [160, y(57.6)], [200, y(57.1)], [240, y(58)]]} color={BONE} width={1.8} />
-      <line x1={240} x2={390} y1={y(59.2)} y2={y(59.2)} stroke={SHORT} strokeWidth="3" />
-      <line x1={240} x2={390} y1={y(54.8)} y2={y(54.8)} stroke={LONG} strokeWidth="3" />
-      <text x={388} y={y(59.2) - 5} fill={SHORT} fontSize="10" fontWeight="700" textAnchor="end">muro 420 k</text>
-      <text x={388} y={y(54.8) - 5} fill={LONG} fontSize="10" fontWeight="700" textAnchor="end">muro 380 k</text>
+      <line x1={60} x2={390} y1={y(59.2)} y2={y(59.2)} stroke={SHORT} strokeWidth="3" />
+      <line x1={150} x2={390} y1={y(54.8)} y2={y(54.8)} stroke={LONG} strokeWidth="3" />
+      <text x={388} y={y(59.2) - 5} fill={SHORT} fontSize="10" fontWeight="700" textAnchor="end">muro 420 k $ · da 2 h 10 min</text>
+      <text x={388} y={y(54.8) - 5} fill={LONG} fontSize="10" fontWeight="700" textAnchor="end">muro 380 k $ · da 45 min</text>
       <rect x={240} y={y(58) - 4} width="8" height="8" fill={BONE} />
       <Note x={300} y={y(59.2)} tx={200} ty={30} text={['Muro in vendita poco sopra:', 'poco spazio per un long']} align="end" />
       <Note x={300} y={y(54.8)} tx={200} ty={160} text={['Muro in acquisto: supporto,', 'stop subito sotto']} align="end" />

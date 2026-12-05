@@ -304,16 +304,19 @@ export const HELP: Record<string, Help> = {
   },
   walls: {
     title: 'Muri di liquidità',
-    kind: 'diretta',
-    what: 'Livelli del book attuale con una quantità oltre 4 volte la media (soglia modificabile con “Modifica”). Sul grafico si guardano i 40 livelli più vicini per lato (linea spessa con la quantità, dall’ultima candela verso destra); nel DOM le righe visibili, in grassetto.',
+    kind: 'book',
+    what: 'Grossi ordini in attesa che restano nel book. Il programma guarda lo stesso book della heatmap (fino a ±10% dal prezzo, a fasce di prezzo) e, per ogni lato, confronta la quantità di ogni fascia con la mediana delle altre: è un muro se supera 5 volte la mediana ed è rimasta lì, senza mai scendere sotto metà della soglia, da almeno 30 secondi. Fasce attaccate diventano un solo muro; restano i 3 più grandi per lato. Soglia, durata minima e numero si cambiano con “Modifica”.',
     read: [
-      'Muro verde sotto il prezzo: grosso ordine in acquisto, possibile supporto. Muro rosso sopra: grosso ordine in vendita, possibile resistenza.',
+      'Muro verde sotto il prezzo: grossi ordini in acquisto, possibile supporto. Muro rosso sopra: grossi ordini in vendita, possibile resistenza.',
+      'La linea parte da quando il muro è comparso e arriva al bordo destro; se il muro occupa più fasce, la fascia è colorata leggermente. La scritta dice quanto vale in dollari e da quanto tempo è lì: più vecchio è, più è credibile.',
+      'Nel DOM le righe che cadono dentro un muro sono in grassetto: stessa regola del grafico.',
     ],
     use: [
-      'Evita di entrare in un long con un muro in vendita a pochi tick: lo spazio fino al target è poco.',
+      'Evita di entrare in un long con un muro in vendita poco sopra: lo spazio fino al target è poco.',
       'Se un muro viene consumato con big trades, spesso il prezzo accelera nella stessa direzione.',
+      'Un muro che sparisce appena il prezzo si avvicina era probabilmente finto (spoofing): la durata minima filtra quelli messi e tolti in pochi secondi, non quelli tolti all’ultimo.',
     ],
-    limits: 'I muri possono essere ritirati in un attimo: guardali insieme alla heatmap per capire se sono stabili.',
+    limits: 'Solo per lo strumento aperto e da quando il programma registra il suo book: all’apertura si guardano le ultime 6 ore registrate. Oltre l’1,2% dal prezzo le fasce sono 5 volte più larghe, quindi lì un muro è meno preciso. OKX dà al massimo 5000 livelli per lato: sui mercati molto fitti il book arriva a circa ±2–3%.',
   },
   zones: {
     title: 'Zone di liquidità (stima)',
@@ -350,7 +353,7 @@ export const HELP: Record<string, Help> = {
     what: 'Il book di OKX in verticale, centrato sul prezzo attuale. Per ogni prezzo: Bid = quantità in attesa di comprare, Prezzo, Ask = quantità in attesa di vendere, Scambiato = volume eseguito a quel prezzo nella sessione (dai trade registrati). “Raggruppa” unisce 1, 2, 5 o 10 fasce per riga.',
     read: [
       'Sopra il prezzo trovi le offerte in vendita (Ask, rosse), sotto le richieste in acquisto (Bid, verdi). La riga tratteggiata è il prezzo attuale.',
-      'Barre più lunghe = più quantità in attesa a quel prezzo. Righe in grassetto = muri, oltre 4 volte la media delle righe visibili.',
+      'Barre più lunghe = più quantità in attesa a quel prezzo. Righe in grassetto = dentro un muro di liquidità (stessa regola del grafico).',
       'Colonna Scambiato: dove si è scambiato di più oggi (come un volume profile in piccolo).',
       'Prezzo sottolineato: il tuo prezzo di ingresso. Prezzo giallo: un tuo ordine in attesa.',
     ],

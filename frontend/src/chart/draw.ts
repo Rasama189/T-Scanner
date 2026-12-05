@@ -3,8 +3,8 @@ import { P, dashOf, pcol } from '../lib/indParams'
 import type { ChartData } from '../lib/chartData'
 import {
   aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
-  sessionStats, tpo, walls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
-import { compact, ddhhmm, hhmm, px } from '../lib/format'
+  sessionStats, tpo, liquidityWalls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
+import { compact, ddhhmm, duration, hhmm, px } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
 import type { CandleColors } from '../lib/types'
 
@@ -126,12 +126,13 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
     // fasce fini vicino al prezzo, fasce larghe (fs) fino a ±10%: la quantità delle larghe si divide per quante
     // fasce fini contengono, così il colore misura la stessa densità di liquidità
     const fs = c.fs || c.step
-    for (const [side, st] of [[c.b, c.step], [c.a, c.step], [c.fb ?? [], fs], [c.fa ?? [], fs]] as const) {
+    // bid arrotondati per difetto (fascia [p, p+passo]), ask per eccesso (fascia [p−passo, p])
+    for (const [side, st, up] of [[c.b, c.step, 1], [c.a, c.step, 0], [c.fb ?? [], fs, 1], [c.fa ?? [], fs, 0]] as const) {
       const per = st / c.step
       for (const [p, s0] of side) {
         if (p < m.pMin - st || p > m.pMax + st) continue
-        const y0 = m.y(p + st)
-        const y1 = m.y(p)
+        const y0 = m.y(up ? p + st : p)
+        const y1 = m.y(up ? p : p - st)
         if (y0 == null || y1 == null) continue
         const s = s0 / per
         const t = Math.pow(Math.min(1, s / ref), gamma)
@@ -165,22 +166,28 @@ export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: 
       if (P().zoneLabels) label(g, 'zona liquidità', 6, y0 - 3, zc + '0.8)', 'left')
     }
   }
-  if (L.walls && d.book.bids.length) {
-    const lastX = m.x(d.candles[d.candles.length - 1]?.ts ?? 0) ?? m.width
-    for (const [side, levels] of [['bid', d.book.bids], ['ask', d.book.asks]] as const) {
-      for (const [p, s] of walls(levels)) {
-        const y = m.y(p)
-        if (y == null) continue
-        const col = side === 'bid' ? pcol('wallBidColor') : pcol('wallAskColor')
-        g.strokeStyle = col + '0.85)'
-        g.lineWidth = P().wallWidth || 2
-        g.beginPath()
-        g.moveTo(lastX, y)
-        g.lineTo(m.width, y)
-        g.stroke()
-        g.lineWidth = 1
-        if (P().wallLabels) label(g, `muro ${compact(s)}`, m.width - 4, y - 4, col + '0.95)', 'right')
+  if (L.walls && d.heat.length) {
+    const nowTs = d.heat[d.heat.length - 1].ts
+    for (const w of liquidityWalls(d.heat)) {
+      const y = m.y(w.px)
+      if (y == null || y < -4 || y > m.height + 4) continue
+      const col = w.side === 'bid' ? pcol('wallBidColor') : pcol('wallAskColor')
+      // da quando il muro è lì (dove si vede) fino al bordo destro
+      const x0 = Math.max(0, Math.min(m.width, m.xt(w.since) ?? 0))
+      const yLo = m.y(w.lo)
+      const yHi = m.y(w.hi)
+      if (yLo != null && yHi != null && yLo - yHi >= 3) {
+        g.fillStyle = col + '0.10)'
+        g.fillRect(x0, yHi, m.width - x0, yLo - yHi)
       }
+      g.strokeStyle = col + '0.85)'
+      g.lineWidth = P().wallWidth || 2
+      g.beginPath()
+      g.moveTo(x0, y)
+      g.lineTo(m.width, y)
+      g.stroke()
+      g.lineWidth = 1
+      if (P().wallLabels) label(g, `muro ${compact(w.usd)} $ · da ${duration(nowTs - w.since)}`, m.width - 4, y - 4, col + '0.95)', 'right')
     }
   }
 }
