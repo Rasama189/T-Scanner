@@ -82,6 +82,25 @@ def keep_largest(rows: list[dict], n: int) -> list[dict]:
     return sorted(sorted(rows, key=lambda r: r["usd"], reverse=True)[:n], key=lambda r: r["ts"])
 
 
+
+def scale_rows(rows: list, k: float) -> list:
+    """Righe [ts, px, ...] con il prezzo moltiplicato per k (order flow preso da un altro strumento)."""
+    if k == 1.0:
+        return rows
+    return [[r[0], r[1] * k, *r[2:]] for r in rows]
+
+
+def scale_px(items: list[dict], k: float, key: str = "px") -> list[dict]:
+    if k == 1.0:
+        return items
+    return [{**d, key: d[key] * k} for d in items]
+
+
+def scale_footprint(fp: list[dict], k: float) -> list[dict]:
+    if k == 1.0:
+        return fp
+    return [{"t": c["t"], "levels": [[lv[0] * k, *lv[1:]] for lv in c["levels"]]} for c in fp]
+
 class Recorder:
     def __init__(self):
         self.buf: list[tuple] = []
@@ -103,8 +122,9 @@ class Recorder:
     def _on_liq(self, inst: str, rows: list):
         db.many("INSERT OR IGNORE INTO liquidations(inst,ts,px,sz,pos_side) VALUES(?,?,?,?,?)",
                 [(inst, r[0], r[1], r[2], r[3]) for r in rows])
-        if inst == market.focus:
-            hub.push("liquidations", {"inst": inst, "rows": rows})
+        if inst == market.of_focus and market.focus:
+            k = market.of_ratio(market.focus)
+            hub.push("liquidations", {"inst": market.focus, "rows": scale_rows(rows, k)})
 
     @staticmethod
     def liquidations(inst: str, start: int) -> list[list]:
@@ -114,7 +134,7 @@ class Recorder:
 
     def _on_trades(self, inst: str, trades: list):
         self.buf.extend((inst, t[0], t[1], t[2], t[3]) for t in trades)
-        if inst == market.focus:
+        if inst == market.of_focus:
             self.push_trades.extend(trades)
 
     def _on_book(self, inst: str, bk: dict):
@@ -141,7 +161,8 @@ class Recorder:
         while True:
             await asyncio.sleep(0.25)
             if self.push_trades and market.focus:
-                hub.push("of_trades", {"inst": market.focus, "trades": self.push_trades})
+                hub.push("of_trades", {"inst": market.focus, "trades": scale_rows(self.push_trades, market.of_ratio(market.focus)),
+                                       "source": market.of_focus})
                 self.push_trades = []
             if len(self.buf) and (len(self.buf) > 500 or int(time.time() * 4) % 4 == 0):
                 rows, self.buf = self.buf, []

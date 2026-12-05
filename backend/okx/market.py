@@ -39,6 +39,7 @@ class Market:
         self.ticker_needs: dict[str, set[str]] = {}  # inst -> motivi (focus, paper, tracked)
         self.books: dict[str, dict] = {}  # inst -> {"bids": {px: sz}, "asks": {px: sz}, "ts"}
         self.trade_watch: set[str] = set()  # coppie di cui registrare sempre i trade (preferiti, posizioni)
+        self.of_focus: str | None = None  # da dove arriva l'order flow dello strumento nel grafico (vedi of_source)
 
     # ---------- stato connessione ----------
     @property
@@ -72,6 +73,26 @@ class Market:
 
     def spec(self, inst: str) -> dict | None:
         return self.instruments.get(inst) or self.extra.get(inst)
+
+    def of_source(self, inst: str | None) -> str | None:
+        """Strumento da cui prendere l'order flow (trade, big trade, footprint, liquidazioni, open interest).
+        Gli X-Perp e i future in USD hanno pochi scambi e OKX non ne dà le liquidazioni: si usa il perpetual USDT della
+        stessa moneta, che ha lo storico registrato, con i prezzi riportati in scala (of_ratio)."""
+        sp = self.spec(inst) if inst else None
+        if not sp or sp.get("instType") == "SWAP":
+            return inst
+        src = f"{sp.get('base')}-USDT-SWAP"
+        return src if self.spec(src) else inst
+
+    def of_ratio(self, inst: str | None) -> float:
+        """Prezzo dello strumento / prezzo della sorgente dell'order flow (1 se coincidono o se manca un prezzo)."""
+        src = self.of_source(inst)
+        if not inst or src == inst:
+            return 1.0
+        a = (self.tickers.get(inst) or {}).get("last")
+        b = (self.tickers.get(src) or {}).get("last")
+        r = a / b if a and b else 1.0
+        return r if 0.9 < r < 1.1 else 1.0
 
     def all_specs(self) -> list[dict]:
         return [{**d, "scan": True} for d in self.instruments.values()] + [{**d, "scan": False} for d in self.extra.values()]
@@ -174,30 +195,37 @@ class Market:
     async def set_focus(self, inst: str | None):
         if inst == self.focus:
             return
-        old = self.focus
-        self.focus = inst
+        old, old_src = self.focus, self.of_focus
+        src = self.of_source(inst)
+        self.focus, self.of_focus = inst, src
+        # il book resta quello dello strumento (DOM, muri, heatmap sono ciò su cui si opera); trade, liquidazioni e
+        # open interest arrivano dalla sorgente dell'order flow (lo stesso strumento, o il perpetual USDT per gli X-Perp)
         if old:
-            gone = [{"channel": "books", "instId": old}, {"channel": "open-interest", "instId": old}]
-            if old not in self.trade_watch:  # i preferiti e le posizioni continuano a registrare i trade
-                gone.append({"channel": "trades", "instId": old})
+            gone = [{"channel": "books", "instId": old}, {"channel": "open-interest", "instId": old_src}]
+            if old_src not in self.trade_watch:  # i preferiti e le posizioni continuano a registrare i trade
+                gone.append({"channel": "trades", "instId": old_src})
             await self.public.unsubscribe(gone)
             await self.need_ticker(old, "focus", False)
+            if old_src != old:
+                await self.need_ticker(old_src, "focus_src", False)
             self.books.pop(old, None)
         if inst:
             self.books[inst] = {"bids": {}, "asks": {}, "ts": 0}
             await self.need_ticker(inst, "focus", True)
-            await self.public.subscribe([{"channel": "trades", "instId": inst}, {"channel": "books", "instId": inst},
-                                         {"channel": "open-interest", "instId": inst}])
+            if src != inst:
+                await self.need_ticker(src, "focus_src", True)  # per il rapporto tra i due prezzi
+            await self.public.subscribe([{"channel": "trades", "instId": src}, {"channel": "books", "instId": inst},
+                                         {"channel": "open-interest", "instId": src}])
 
     async def sync_trade_watch(self, wanted: set[str], limit: int = 40):
         """Registra sempre i trade di queste coppie, anche quando non sono aperte nel grafico."""
-        wanted = set(sorted(i for i in wanted if self.spec(i))[:limit])
+        wanted = set(sorted({self.of_source(i) for i in wanted if self.spec(i)})[:limit])
         add = wanted - self.trade_watch
         drop = self.trade_watch - wanted
         self.trade_watch = wanted
         if add:
             await self.public.subscribe([{"channel": "trades", "instId": i} for i in sorted(add)])
-        drop = [i for i in drop if i != self.focus]
+        drop = [i for i in drop if i != self.of_focus]
         if drop:
             await self.public.unsubscribe([{"channel": "trades", "instId": i} for i in sorted(drop)])
 
@@ -231,9 +259,9 @@ class Market:
             for d in data:
                 self.oi[inst] = {"oi": float(d.get("oiCcy") or 0), "oiUsd": float(d.get("oiUsd") or 0),
                                  "ts": int(d.get("ts") or 0)}
-                if inst == self.focus:
+                if inst == self.of_focus and self.focus:
                     from backend.hub import hub
-                    hub.push("oi", {"inst": inst, **self.oi[inst]})
+                    hub.push("oi", {"inst": self.focus, **self.oi[inst]})
         elif ch == "liquidation-orders":
             for d in data:
                 li = d.get("instId")

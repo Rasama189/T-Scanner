@@ -246,6 +246,7 @@ function Coverage() {
     <div className="coverage" title="Footprint, delta e big trades esistono solo per i periodi registrati: il programma registra sempre la coppia aperta, i preferiti e le coppie in posizione, finché è acceso. La heatmap solo la coppia aperta.">
       <span className={`rec-dot ${from ? 'on' : ''}`} />
       {from ? `Order flow registrato da ${ddhhmm(from)} · ${compact(d.coverage.trades)} trade` : 'Registrazione order flow avviata ora'}
+      {d.ofSource && <span className="faint" title="Gli X-Perp hanno pochi scambi e OKX non ne dà le liquidazioni: trade, big trades, footprint, delta, liquidazioni e open interest vengono dal perpetual USDT della stessa moneta, con i prezzi riportati in scala. Candele, volume, book, DOM e heatmap restano dello strumento."> · dati da {shortInst(d.ofSource)}</span>}
     </div>
   )
 }

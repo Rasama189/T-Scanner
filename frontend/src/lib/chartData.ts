@@ -35,6 +35,7 @@ export interface ChartData {
   trades: Trade[]
   big: BigTrade[]
   bigHist: BigTrade[] // grandi esecuzioni da tutto il registrato (per le bolle)
+  ofSource: string | null // order flow preso da un altro strumento (perpetual USDT per gli X-Perp)
   bigThreshold: number // soglia big trade di questa coppia (automatica o fissa)
   bigAuto: boolean
   liqs: [number, number, number, string][] // ts, prezzo, quantità (base), lato della posizione liquidata
@@ -54,7 +55,7 @@ let structSeq = 0
 function empty(inst: string, bar: string): ChartData {
   return {
     inst, bar, barMs: BAR_MS[bar], mode: 'live', loading: true, error: null, instrument: null, candles: [], ema: [], vwap: [],
-    markers: [], fp: new Map(), trades: [], big: [], bigHist: [], bigThreshold: 0, bigAuto: true, liqs: [], oi: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
+    markers: [], fp: new Map(), trades: [], big: [], bigHist: [], ofSource: null, bigThreshold: 0, bigAuto: true, liqs: [], oi: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
     coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq,
   }
 }
@@ -199,6 +200,7 @@ export async function loadChart(inst: string, bar = '3m') {
       if (t.exit_signal_ts) data.markers.push({ ts: t.exit_signal_ts, side: t.side, price: t.exit_signal_px, kind: 'exit' })
     }
     data.bigHist = r.big ?? []
+    data.ofSource = r.of_source ?? null
     data.bigThreshold = r.big_threshold ?? 0
     data.bigAuto = r.big_auto ?? true
     data.liqs = r.liquidations ?? []
@@ -294,7 +296,8 @@ link.on('of_trades', ({ inst, trades }: { inst: string; trades: Trade[] }) => {
   data.coverage.trades += trades.length
   if (!data.coverage.from) data.coverage.from = trades[0]?.[0] ?? null
   const lastT = trades[trades.length - 1]
-  if (lastT) data.ticker = { ...(data.ticker ?? { bid: lastT[1], ask: lastT[1], ts: 0 }), last: lastT[1], ts: lastT[0] }
+  // con l'order flow di un altro strumento il prezzo resta quello del ticker dello strumento, non dei suoi trade
+  if (lastT && !data.ofSource) data.ticker = { ...(data.ticker ?? { bid: lastT[1], ask: lastT[1], ts: 0 }), last: lastT[1], ts: lastT[0] }
   notify()
 })
 

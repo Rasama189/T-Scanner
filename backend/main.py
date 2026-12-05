@@ -33,7 +33,7 @@ from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profile
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
               "1W": "1Wutc"}
 from backend.storage.db import db
-from backend.storage.orderflow import BIG_HIST_MAX, keep_largest, recorder
+from backend.storage.orderflow import BIG_HIST_MAX, keep_largest, recorder, scale_footprint, scale_px, scale_rows
 
 from logging.handlers import RotatingFileHandler
 
@@ -280,9 +280,12 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     if focus:
         await market.set_focus(inst)
         await market.set_chart_bar(inst, bar, okx_bar)
+    # order flow (trade, footprint, big trade, liquidazioni, open interest): per X-Perp e future in USD dal perpetual
+    # USDT della stessa moneta, che ha volumi e storico registrato; prezzi riportati in scala sul grafico
+    src = market.of_source(inst)
     # open interest e liquidazioni da OKX non dipendono dalle candele: partono subito, in parallelo
-    oi_task = asyncio.create_task(_oi_history(inst))
-    liq_task = asyncio.create_task(_fetch_liquidations(inst))
+    oi_task = asyncio.create_task(_oi_history(src))
+    liq_task = asyncio.create_task(_fetch_liquidations(src))
     cs = await rest.candles_range(inst, okx_bar, count)
     closed = [c for c in cs if c["confirm"]]
     rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
@@ -313,20 +316,29 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     forming = [c for c in cs if not c["confirm"]]
     start = closed[0]["ts"] if closed else now_ms() - 86_400_000
     # footprint storico per candela del grafico, fino a 30m (oltre le celle non si leggono)
-    fp = (await asyncio.to_thread(recorder.footprint, inst, start, now_ms() + 1, BAR_MS[bar])
+    k = market.of_ratio(inst)
+    if src != inst and k == 1.0:  # appena aperto: il rapporto dai prezzi REST, se i ticker non sono ancora arrivati
+        try:
+            ta, tb = await asyncio.gather(rest.ticker(inst), rest.ticker(src))
+            r = float(ta["last"]) / float(tb["last"])
+            k = r if 0.9 < r < 1.1 else 1.0
+        except Exception as e:
+            log.warning("rapporto prezzi %s/%s: %s", inst, src, e)
+    fp = (await asyncio.to_thread(recorder.footprint, src, start, now_ms() + 1, BAR_MS[bar])
           if bar in ("3m", "5m", "15m", "30m") else [])
     heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
     tk = market.tickers.get(inst)
     if config["orderflow"].get("big_trade_auto", True):
-        big_thr = await asyncio.to_thread(recorder.auto_big_threshold, inst, market.vol24h.get(inst), now_ms())
+        big_thr = await asyncio.to_thread(recorder.auto_big_threshold, src, market.vol24h.get(src), now_ms())
     else:
         big_thr = float(config["orderflow"]["big_trade_usd"])
     return {
         "inst": inst, "bar": bar, "candles": closed + forming, "ema": ema, "vwap": vw, "markers": marks,
-        "instrument": spec, "ticker": tk, "footprint": fp, "heatmap": heat,
-        "trades": await asyncio.to_thread(recorder.recent_trades, inst, 400),
-        "coverage": await asyncio.to_thread(recorder.coverage, inst),
-        "liquidations": await _liquidations(inst, start, liq_task),
+        "instrument": spec, "ticker": tk, "footprint": scale_footprint(fp, k), "heatmap": heat,
+        "of_source": src if src != inst else None, "of_ratio": k,
+        "trades": scale_rows(await asyncio.to_thread(recorder.recent_trades, src, 400), k),
+        "coverage": await asyncio.to_thread(recorder.coverage, src),
+        "liquidations": scale_rows(await _liquidations(src, start, liq_task), k),
         "oi_history": await oi_task,
         # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
         "tracked": [t for t in scanner.tracked(include_closed=True)
@@ -335,8 +347,8 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
         # il grafico disegna solo i big trade sopra la soglia (quelli più piccoli erano MB di dati inutili), su ogni
         # timeframe; sui timeframe lunghi restano i BIG_HIST_MAX più grandi, così le bolle non coprono il grafico
-        "big": keep_largest(await asyncio.to_thread(recorder.big_trades, inst, start, now_ms() + 1,
-                                                    max(100.0, big_thr)), BIG_HIST_MAX),
+        "big": scale_px(keep_largest(await asyncio.to_thread(recorder.big_trades, src, start, now_ms() + 1,
+                                                             max(100.0, big_thr)), BIG_HIST_MAX), k),
     }
 
 
@@ -374,10 +386,10 @@ async def cmd_info(inst: str):
             f = {"rate": float(d.get("fundingRate") or 0), "next": int(d.get("fundingTime") or 0)}
         except Exception:
             f = None
-    oi = market.oi.get(inst)
+    oi = market.oi.get(market.of_source(inst))
     if not oi:
         try:
-            d = await rest.open_interest(inst)
+            d = await rest.open_interest(market.of_source(inst))
             oi = {"oi": float(d.get("oiCcy") or 0), "ts": int(d.get("ts") or 0)}
         except Exception:
             oi = None
