@@ -1,7 +1,7 @@
 // Parametri modificabili degli indicatori del grafico (pulsante "Modifica" nella lista Indicatori).
 // I valori vivono negli indicatori salvati nel browser; qui c'è la copia corrente letta dai calcoli.
 
-export interface IndParams {
+interface BaseParams {
   emaLen: number
   bandK1: number
   bandK2: number
@@ -44,7 +44,38 @@ export interface IndParams {
   bigSize: number
 }
 
+/** Aspetto e filtri di ogni indicatore (colori #rrggbb, stili linea 0 continua · 1 tratteggiata · 2 punteggiata, sì/no 1/0). */
+export const STYLE_DEFAULTS = {
+  emaColor: '#ede4d1', emaWidth: 1, emaStyle: 0,
+  vwapColor: '#8db9da', vwapWidth: 2, vwapStyle: 0,
+  volUpColor: '#5cc98a', volDnColor: '#f05d46', volAlpha: 28, volHeight: 16,
+  mkSignals: 1, mkEntries: 1, mkExits: 1, mkLongColor: '#5cc98a', mkShortColor: '#f05d46', mkEntryColor: '#ede4d1', mkExitColor: '#f0b43c', mkSize: 1,
+  atColor: '#8db9da', atLagColor: '#f05d46', atUpColor: '#5cc98a', atDnColor: '#f05d46', atFill: 16, atWidth: 2,
+  pvWidth: 1, pvSize: 6,
+  fpBuyColor: '#5cc98a', fpSellColor: '#f05d46', fpPocColor: '#f0b43c', fpImb: 3, fpAlpha: 100, fpPoc: 1,
+  vfpCandle: 1, vfpBuyColor: '#5cc98a', vfpSellColor: '#f05d46', vfpAlpha: 100, vfpLabels: 1,
+  cvdColor: '#f0b43c', cvdWidth: 1, cvdStyle: 0, dUpColor: '#5cc98a', dDnColor: '#f05d46', dAlpha: 70, cvdShow: 1, deltaShow: 1,
+  divBullColor: '#5cc98a', divBearColor: '#f05d46', divWidth: 1.3, divStyle: 1, divLabels: 1, divBull: 1, divBear: 1,
+  iceColor: '#f0b43c', iceSize: 6, iceLabels: 1,
+  effortColor: '#f0b43c', effortSize: 3.5,
+  liqLongColor: '#f05d46', liqShortColor: '#5cc98a', liqMinUsd: 0, liqFill: 20, liqSize: 20, liqLabels: 1, liqLongs: 1, liqShorts: 1,
+  oiColor: '#ede4d1', oiWidth: 1, oiStyle: 0,
+  profColor: '#ede4d1', profPocColor: '#f0b43c', profWidth: 12, profAlpha: 16, profVaLines: 1,
+  dpBuyColor: '#5cc98a', dpSellColor: '#f05d46', dpWidth: 50, dpAlpha: 60,
+  tpoColor: '#ede4d1', tpoIbColor: '#8db9da', tpoSingleColor: '#f0b43c',
+  ssColor: '#8db9da', ssStyle: 1, ssSep: 1, ssIbEnd: 1,
+  vbColor: '#8db9da', vbFill: 5, vbWidth: 1.2, vbOuter: 1,
+  pdHL: 1, pdVwap: 1, pdPoc: 1, pdVa: 1, pdColor: '#ede4d1', pdVwapColor: '#8db9da', pdPocColor: '#f0b43c',
+  anBarColor: '#8db9da', anPocColor: '#f0b43c', anWidth: 15,
+  hmMin: 10, hmRef: 96, hmAlpha: 100,
+  wallBidColor: '#5cc98a', wallAskColor: '#f05d46', wallWidth: 2, wallLabels: 1,
+  zoneBidColor: '#5cc98a', zoneAskColor: '#f05d46', zoneAlpha: 7, zoneLabels: 1,
+}
+
+export type IndParams = BaseParams & typeof STYLE_DEFAULTS
+
 export const DEFAULT_PARAMS: IndParams = {
+  ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
@@ -178,6 +209,115 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     ],
   },
 }
+
+
+// ---------- aspetto e filtri di ogni indicatore: aggiunti in coda ai parametri di calcolo (o come voce nuova) ----------
+type F = ParamField
+const col = (key: keyof IndParams, label: string): F => ({ key, label, min: 0, max: 0, step: 0, color: true })
+const yes = (key: keyof IndParams, label: string): F => ({ key, label, min: 0, max: 1, step: 1, bool: true })
+const STYLE_OPTS = [{ v: 0, label: 'Continua' }, { v: 1, label: 'Tratteggiata' }, { v: 2, label: 'Punteggiata' }]
+const lstyle = (key: keyof IndParams, label = 'Stile della linea'): F => ({ key, label, min: 0, max: 2, step: 1, int: true, options: STYLE_OPTS })
+const width = (key: keyof IndParams, label = 'Spessore', max = 5): F => ({ key, label, min: 0.5, max, step: 0.5, suffix: 'px' })
+const swidth = (key: keyof IndParams, label = 'Spessore'): F => ({ key, label, min: 1, max: 4, step: 1, suffix: 'px', int: true })
+const pctF = (key: keyof IndParams, label: string, hint?: string, min = 0, max = 100): F => ({ key, label, hint, min, max, step: 5, suffix: '%', int: true })
+
+const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
+  ema: { title: 'EMA', fields: [col('emaColor', 'Colore'), swidth('emaWidth'), lstyle('emaStyle')] },
+  vwap: { title: 'VWAP di sessione', fields: [col('vwapColor', 'Colore'), swidth('vwapWidth'), lstyle('vwapStyle')] },
+  volume: {
+    title: 'Volume',
+    fields: [col('volUpColor', 'Colore candele in rialzo'), col('volDnColor', 'Colore candele in ribasso'),
+      pctF('volAlpha', 'Opacità', undefined, 5, 100), pctF('volHeight', 'Altezza', 'Quota del grafico occupata dalle barre', 5, 50)],
+  },
+  markers: {
+    title: 'Segnali, ingressi e uscite',
+    fields: [yes('mkSignals', 'Mostra i segnali dei profili (L / S)'), yes('mkEntries', 'Mostra gli ingressi (Entrato)'), yes('mkExits', 'Mostra le uscite'),
+      col('mkLongColor', 'Colore segnali long'), col('mkShortColor', 'Colore segnali short'), col('mkEntryColor', 'Colore ingressi'), col('mkExitColor', 'Colore uscite'),
+      { key: 'mkSize', label: 'Grandezza', hint: 'Volte la grandezza normale', min: 0.5, max: 3, step: 0.1, suffix: '×' }],
+  },
+  alphaTrend: {
+    title: 'AlphaTrend',
+    fields: [col('atColor', 'Colore della linea'), col('atLagColor', 'Colore della linea ritardata (2 candele)'), col('atUpColor', 'Riempimento e BUY in rialzo'),
+      col('atDnColor', 'Riempimento e SELL in ribasso'), pctF('atFill', 'Opacità del riempimento'), width('atWidth', 'Spessore', 5)],
+  },
+  pivots: { title: 'Pivot swing', fields: [width('pvWidth', 'Spessore della linea', 4), { key: 'pvSize', label: 'Grandezza del triangolo', min: 2, max: 14, step: 1, suffix: 'px', int: true }] },
+  footprint: {
+    title: 'Footprint',
+    fields: [{ key: 'fpImb', label: 'Squilibrio', hint: 'Acquisti contro vendite del livello sotto (e viceversa) per il riquadro', min: 1.5, max: 10, step: 0.5, suffix: ':1' },
+      yes('fpPoc', 'Evidenzia il POC della candela'), col('fpBuyColor', 'Colore acquisti'), col('fpSellColor', 'Colore vendite'), col('fpPocColor', 'Colore del POC'),
+      pctF('fpAlpha', 'Intensità delle celle', undefined, 10, 100)],
+    note: 'Si vede da 3m a 30m, ingrandendo il grafico finché le colonne sono abbastanza larghe.',
+  },
+  volFootprint: {
+    title: 'Volume footprint',
+    fields: [yes('vfpCandle', 'Usa i colori delle candele'), col('vfpBuyColor', 'Colore prevalenza acquisti'), col('vfpSellColor', 'Colore prevalenza vendite'),
+      pctF('vfpAlpha', 'Intensità delle barre', undefined, 10, 100), yes('vfpLabels', 'Scrivi il volume sulle barre più lunghe')],
+    note: 'I due colori valgono con “Usa i colori delle candele” spento.',
+  },
+  cvd: {
+    title: 'Delta e CVD',
+    fields: [yes('deltaShow', 'Mostra le barre del delta'), yes('cvdShow', 'Mostra la linea del CVD'), col('dUpColor', 'Delta positivo'), col('dDnColor', 'Delta negativo'),
+      pctF('dAlpha', 'Opacità delle barre', undefined, 10, 100), col('cvdColor', 'Colore del CVD'), swidth('cvdWidth', 'Spessore del CVD'), lstyle('cvdStyle', 'Stile del CVD')],
+  },
+  divergences: {
+    title: 'Divergenze di delta',
+    fields: [yes('divBull', 'Mostra le rialziste'), yes('divBear', 'Mostra le ribassiste'), yes('divLabels', 'Scrivi “div.” accanto alla linea'),
+      col('divBullColor', 'Colore rialziste'), col('divBearColor', 'Colore ribassiste'), width('divWidth', 'Spessore', 4), lstyle('divStyle')],
+  },
+  icebergs: { title: 'Iceberg', fields: [col('iceColor', 'Colore'), { key: 'iceSize', label: 'Grandezza', min: 3, max: 16, step: 1, suffix: 'px', int: true }, yes('iceLabels', 'Scrivi “iceberg?”')] },
+  effort: { title: 'Sforzo sul volume', fields: [col('effortColor', 'Colore'), { key: 'effortSize', label: 'Grandezza', min: 2, max: 10, step: 0.5, suffix: 'px' }] },
+  liquidations: {
+    title: 'Liquidazioni',
+    fields: [yes('liqLongs', 'Mostra i long liquidati'), yes('liqShorts', 'Mostra gli short liquidati'),
+      { key: 'liqMinUsd', label: 'Valore minimo', hint: 'Importo per quadrato (0 = tutte)', min: 0, max: 10_000_000, step: 1000, suffix: 'USD', int: true },
+      col('liqLongColor', 'Colore long liquidati'), col('liqShortColor', 'Colore short liquidati'), pctF('liqFill', 'Riempimento'),
+      { key: 'liqSize', label: 'Grandezza massima', min: 6, max: 40, step: 1, suffix: 'px', int: true }, yes('liqLabels', 'Scrivi l’importo sui quadrati grandi')],
+    note: 'Grandezza in proporzione all’importo, rispetto alla liquidazione più grande in vista.',
+  },
+  oi: { title: 'Open interest', fields: [col('oiColor', 'Colore'), swidth('oiWidth'), lstyle('oiStyle')] },
+  profile: {
+    title: 'Volume profile',
+    fields: [col('profColor', 'Colore delle barre'), col('profPocColor', 'Colore del POC'), pctF('profAlpha', 'Opacità in value area', undefined, 5, 80),
+      pctF('profWidth', 'Larghezza', 'Quota della larghezza del grafico', 4, 40), yes('profVaLines', 'Linee VAH e VAL')],
+  },
+  deltaProfile: {
+    title: 'Delta profile',
+    fields: [col('dpBuyColor', 'Colore delta positivo'), col('dpSellColor', 'Colore delta negativo'), pctF('dpAlpha', 'Opacità', undefined, 10, 100),
+      { key: 'dpWidth', label: 'Larghezza', min: 20, max: 200, step: 10, suffix: 'px', int: true }],
+  },
+  tpo: { title: 'TPO', fields: [col('tpoColor', 'Colore delle lettere'), col('tpoIbColor', 'Colore initial balance (A, B)'), col('tpoSingleColor', 'Colore single print')] },
+  sessionStats: { title: 'Statistiche di sessione', fields: [col('ssColor', 'Colore'), lstyle('ssStyle'), yes('ssIbEnd', 'Linea di fine initial balance'), yes('ssSep', 'Separatore della sessione (00:00 UTC)')] },
+  vwapBands: { title: 'Bande del VWAP', fields: [yes('vbOuter', 'Mostra la banda esterna'), col('vbColor', 'Colore'), pctF('vbFill', 'Riempimento tra le bande interne', undefined, 0, 40), width('vbWidth', 'Spessore', 4)] },
+  prevDay: {
+    title: 'Livelli di ieri',
+    fields: [yes('pdHL', 'Massimo e minimo'), yes('pdVwap', 'VWAP'), yes('pdPoc', 'POC'), yes('pdVa', 'VAH e VAL'),
+      col('pdColor', 'Colore massimo, minimo, VAH, VAL'), col('pdVwapColor', 'Colore VWAP'), col('pdPocColor', 'Colore POC')],
+  },
+  anchored: { title: 'Profilo ancorato', fields: [col('anBarColor', 'Colore delle barre'), col('anPocColor', 'Colore del POC'), pctF('anWidth', 'Larghezza', 'Quota della larghezza del grafico', 5, 40)] },
+  heatmap: {
+    title: 'Heatmap della liquidità',
+    fields: [pctF('hmMin', 'Nascondi sotto', 'Quote del book più piccole di questa percentuale del riferimento', 0, 90),
+      { key: 'hmRef', label: 'Contrasto', hint: 'Percentile usato come “massimo”: più basso = più colori accesi', min: 50, max: 100, step: 1, suffix: '°', int: true },
+      pctF('hmAlpha', 'Opacità', undefined, 10, 100)],
+  },
+  walls: { title: 'Muri di liquidità', fields: [col('wallBidColor', 'Colore lato acquisti (bid)'), col('wallAskColor', 'Colore lato vendite (ask)'), width('wallWidth', 'Spessore', 6), yes('wallLabels', 'Scrivi la quantità')] },
+  zones: { title: 'Zone di liquidità', fields: [col('zoneBidColor', 'Colore lato acquisti (bid)'), col('zoneAskColor', 'Colore lato vendite (ask)'), pctF('zoneAlpha', 'Riempimento', undefined, 0, 40), yes('zoneLabels', 'Scrivi “zona liquidità”')] },
+}
+for (const [k, v] of Object.entries(EXTRA)) {
+  const cur = PARAM_SPECS[k]
+  if (cur) cur.fields.push(...v.fields)
+  else PARAM_SPECS[k] = v
+}
+
+/** Colore di un parametro come prefisso rgba( , o il predefinito se non valido. */
+export function pcol(key: keyof IndParams): string {
+  const v = String(cur[key])
+  const h = /^#[0-9a-f]{6}$/i.test(v) ? v : String(DEFAULT_PARAMS[key])
+  const n = parseInt(h.slice(1, 7), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},`
+}
+/** Tratteggio del canvas per uno stile linea (0 continua, 1 tratteggiata, 2 punteggiata). */
+export const dashOf = (st: number): number[] => (st === 1 ? [5, 4] : st === 2 ? [1, 3] : [])
 
 let cur: IndParams = { ...DEFAULT_PARAMS }
 

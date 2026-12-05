@@ -1,4 +1,4 @@
-import { P, type IndParams } from '../lib/indParams'
+import { P, pcol, type IndParams } from '../lib/indParams'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { profileShort } from '../lib/profiles'
 import {
@@ -239,21 +239,24 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         }
         lastLen = n
       }
-      a.ema.applyOptions({ visible: ind.ema, title: `EMA${P().emaLen}` })
+      const pp = P()
+      a.ema.applyOptions({ visible: ind.ema, title: `EMA${pp.emaLen}`, color: pcol('emaColor') + '1)', lineWidth: lw(pp.emaWidth), lineStyle: ls(pp.emaStyle) })
       // VWAP di sessione giornaliera: su 1D e 1W coinciderebbe con la candela, quindi non si mostra
-      a.vwap.applyOptions({ visible: ind.vwap && d.barMs < 86_400_000 })
+      a.vwap.applyOptions({ visible: ind.vwap && d.barMs < 86_400_000, color: pcol('vwapColor') + '1)', lineWidth: lw(pp.vwapWidth), lineStyle: ls(pp.vwapStyle) })
       a.volume.applyOptions({ visible: ind.volume })
+      a.volume.priceScale().applyOptions({ scaleMargins: { top: 1 - Math.max(0.05, Math.min(0.5, pp.volHeight / 100)), bottom: 0 } })
       // footprint: candele ridotte a contorno per lasciare spazio alle celle
       // marcatori dei segnali
       a.markers.setMarkers(ind.markers ? d.markers
-        .filter((m) => d.candles.length && m.ts >= d.candles[0].ts)
+        .filter((m) => d.candles.length && m.ts >= d.candles[0].ts
+          && (m.kind === 'exit' ? pp.mkExits : m.kind === 'entry' ? pp.mkEntries : pp.mkSignals))
         .map((m) => ({
           time: T(barStart(m.ts, d.barMs)),
           position: m.kind === 'exit' ? (m.side === 'long' ? 'aboveBar' : 'belowBar') : m.side === 'long' ? 'belowBar' : 'aboveBar',
-          color: m.kind === 'exit' ? '#f0b43c' : m.kind === 'entry' ? '#ede4d1' : m.side === 'long' ? '#5cc98a' : '#f05d46',
+          color: pcol(m.kind === 'exit' ? 'mkExitColor' : m.kind === 'entry' ? 'mkEntryColor' : m.side === 'long' ? 'mkLongColor' : 'mkShortColor') + '1)',
           shape: m.kind === 'exit' ? 'square' : m.kind === 'entry' ? 'circle' : m.side === 'long' ? 'arrowUp' : 'arrowDown',
           text: m.kind === 'exit' ? 'Uscita' : m.kind === 'entry' ? 'Entrato' : m.side === 'long' ? 'L' : 'S',
-          size: m.kind === 'signal' ? 1.1 : 0.8,
+          size: (m.kind === 'signal' ? 1.1 : 0.8) * (pp.mkSize || 1),
         } as const))
         .sort((x, y) => (x.time as number) - (y.time as number)) : [])
       // pannello delta / CVD
@@ -271,7 +274,10 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
           requestAnimationFrame(fit)
         }
         const ds = deltaSeries(d.candles, d.fp, d.barMs)
-        a.delta.setData(ds.map((x) => (x.delta == null ? { time: T(x.ts) } : { time: T(x.ts), value: x.delta, color: x.delta >= 0 ? 'rgba(92,201,138,0.7)' : 'rgba(240,93,70,0.7)' })))
+        const da = pp.dAlpha / 100
+        a.delta.applyOptions({ visible: !!pp.deltaShow })
+        a.cvd!.applyOptions({ visible: !!pp.cvdShow, color: pcol('cvdColor') + '1)', lineWidth: lw(pp.cvdWidth), lineStyle: ls(pp.cvdStyle) })
+        a.delta.setData(ds.map((x) => (x.delta == null ? { time: T(x.ts) } : { time: T(x.ts), value: x.delta, color: (x.delta >= 0 ? pcol('dUpColor') : pcol('dDnColor')) + da + ')' })))
         a.cvd!.setData(ds.map((x) => (x.cvd == null ? { time: T(x.ts) } : { time: T(x.ts), value: x.cvd })))
       } else if (a.delta) {
         a.chart.removeSeries(a.delta)
@@ -294,6 +300,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
           fit()
           requestAnimationFrame(fit)
         }
+        a.oi.applyOptions({ color: pcol('oiColor') + '1)', lineWidth: lw(pp.oiWidth), lineStyle: ls(pp.oiStyle) })
         let j = 0
         const pts = d.candles.map((c) => {
           while (j + 1 < d.oi.length && d.oi[j + 1][0] <= c.ts + d.barMs) j++
@@ -1236,7 +1243,15 @@ function toBar(c: { ts: number; o: number; h: number; l: number; c: number }) {
   return { time: T(c.ts), open: c.o, high: c.h, low: c.l, close: c.c }
 }
 function toVol(c: { ts: number; o: number; c: number; vol: number }) {
-  return { time: T(c.ts), value: c.vol, color: c.c >= c.o ? 'rgba(92,201,138,0.28)' : 'rgba(240,93,70,0.28)' }
+  return { time: T(c.ts), value: c.vol, color: (c.c >= c.o ? pcol('volUpColor') : pcol('volDnColor')) + P().volAlpha / 100 + ')' }
+}
+/** Spessore per Lightweight Charts (interi da 1 a 4). */
+function lw(v: number) {
+  return Math.max(1, Math.min(4, Math.round(v || 1))) as 1 | 2 | 3 | 4
+}
+/** Stile linea dei parametri (0 continua, 1 tratteggiata, 2 punteggiata) → Lightweight Charts. */
+function ls(v: number) {
+  return v === 1 ? LineStyle.Dashed : v === 2 ? LineStyle.Dotted : LineStyle.Solid
 }
 function line(ts: number, v: number | null | undefined) {
   return v == null || !isFinite(v) ? { time: T(ts) } : { time: T(ts), value: v }

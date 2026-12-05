@@ -1,4 +1,4 @@
-import { P } from '../lib/indParams'
+import { P, dashOf, pcol } from '../lib/indParams'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import type { ChartData } from '../lib/chartData'
 import {
@@ -90,7 +90,11 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
   }
   if (!sample.length) return
   sample.sort((a, b) => a - b)
-  const ref = sample[Math.floor(sample.length * 0.96)] || 1
+  const hp = P()
+  const ref = sample[Math.min(sample.length - 1, Math.floor(sample.length * Math.max(0.5, Math.min(1, hp.hmRef / 100))))] || 1
+  const cut = Math.max(0, hp.hmMin) / 100
+  const ga = g.globalAlpha
+  g.globalAlpha = ga * Math.max(0.1, Math.min(1, hp.hmAlpha / 100))
   for (let i = 0; i < cols.length; i++) {
     const c = cols[i]
     const next = cols[i + 1]
@@ -108,12 +112,13 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
         const y1 = m.y(p)
         if (y0 == null || y1 == null) continue
         const t = Math.min(1, s / ref)
-        if (t < 0.1) continue
+        if (t < cut) continue
         g.fillStyle = HEAT[Math.round(t * 63)]
         g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
       }
     }
   }
+  g.globalAlpha = ga
 }
 
 export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {
@@ -122,9 +127,10 @@ export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: 
       const y0 = m.y(z.hi)
       const y1 = m.y(z.lo)
       if (y0 == null || y1 == null) continue
-      g.fillStyle = (z.side === 'bid' ? C.long : C.short) + '0.07)'
+      const zc = z.side === 'bid' ? pcol('zoneBidColor') : pcol('zoneAskColor')
+      g.fillStyle = zc + (P().zoneAlpha / 100) + ')'
       g.fillRect(0, y0, m.width, Math.max(2, y1 - y0))
-      g.strokeStyle = (z.side === 'bid' ? C.long : C.short) + '0.35)'
+      g.strokeStyle = zc + '0.35)'
       g.setLineDash([1, 3])
       g.beginPath()
       g.moveTo(0, y0 + 0.5)
@@ -133,7 +139,7 @@ export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: 
       g.lineTo(m.width, y1 - 0.5)
       g.stroke()
       g.setLineDash([])
-      label(g, 'zona liquidità', 6, y0 - 3, (z.side === 'bid' ? C.long : C.short) + '0.8)', 'left')
+      if (P().zoneLabels) label(g, 'zona liquidità', 6, y0 - 3, zc + '0.8)', 'left')
     }
   }
   if (L.walls && d.book.bids.length) {
@@ -142,15 +148,15 @@ export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: 
       for (const [p, s] of walls(levels)) {
         const y = m.y(p)
         if (y == null) continue
-        const col = side === 'bid' ? C.long : C.short
+        const col = side === 'bid' ? pcol('wallBidColor') : pcol('wallAskColor')
         g.strokeStyle = col + '0.85)'
-        g.lineWidth = 2
+        g.lineWidth = P().wallWidth || 2
         g.beginPath()
         g.moveTo(lastX, y)
         g.lineTo(m.width, y)
         g.stroke()
         g.lineWidth = 1
-        label(g, `muro ${compact(s)}`, m.width - 4, y - 4, col + '0.95)', 'right')
+        if (P().wallLabels) label(g, `muro ${compact(s)}`, m.width - 4, y - 4, col + '0.95)', 'right')
       }
     }
   }
@@ -180,6 +186,12 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const showText = m.spacing >= 64
   const gap = showText ? 3 : 1.5
   const fs = Math.min(11, Math.max(9, m.spacing / 11))
+  const fpP = P()
+  const cB = pcol('fpBuyColor')
+  const cS = pcol('fpSellColor')
+  const cPoc = pcol('fpPocColor')
+  const ia = Math.max(0.1, Math.min(1, fpP.fpAlpha / 100)) // intensità delle celle
+  const imb = Math.max(1.5, fpP.fpImb || 3)
   for (const c of d.candles) {
     if (c.ts < m.from - d.barMs || c.ts > m.to) continue
     const x = m.x(c.ts)
@@ -222,20 +234,20 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
       const yt = y0 + 0.75
       const ym = yt + h / 2
       if (mode === 'bidask') {
-        g.fillStyle = C.short + (0.14 + (s / (maxSide || 1)) * 0.6).toFixed(3) + ')'
+        g.fillStyle = cS + ((0.14 + (s / (maxSide || 1)) * 0.6) * ia).toFixed(3) + ')'
         g.fillRect(x0, yt, halfW, h)
-        g.fillStyle = C.long + (0.14 + (b / (maxSide || 1)) * 0.6).toFixed(3) + ')'
+        g.fillStyle = cB + ((0.14 + (b / (maxSide || 1)) * 0.6) * ia).toFixed(3) + ')'
         g.fillRect(mid + gap / 2, yt, halfW, h)
-        // squilibrio diagonale 3:1 (acquisti a p contro vendite a p - step, e viceversa)
+        // squilibrio diagonale (3:1 predefinito): acquisti a p contro vendite a p - step, e viceversa
         const below = agg.get(bucketOf(p - step, step))
-        if (below && b > 0 && b >= below[1] * 3) {
-          g.strokeStyle = C.long + '1)'
+        if (below && b > 0 && b >= below[1] * imb) {
+          g.strokeStyle = cB + '1)'
           g.lineWidth = 1.4
           g.strokeRect(mid + gap / 2 + 0.7, yt + 0.7, halfW - 1.4, h - 1.4)
         }
         const above = agg.get(bucketOf(p + step, step))
-        if (above && s > 0 && s >= above[0] * 3) {
-          g.strokeStyle = C.short + '1)'
+        if (above && s > 0 && s >= above[0] * imb) {
+          g.strokeStyle = cS + '1)'
           g.lineWidth = 1.4
           g.strokeRect(x0 + 0.7, yt + 0.7, halfW - 1.4, h - 1.4)
         }
@@ -250,8 +262,8 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
       } else {
         const t = mode === 'delta' ? Math.abs(b - s) / (maxAbsD || 1) : (b + s) / (maxV || 1)
         g.fillStyle = mode === 'delta'
-          ? (b >= s ? C.long : C.short) + (0.12 + t * 0.55).toFixed(3) + ')'
-          : C.bone + (0.06 + t * 0.3).toFixed(3) + ')'
+          ? (b >= s ? cB : cS) + ((0.12 + t * 0.55) * ia).toFixed(3) + ')'
+          : C.bone + ((0.06 + t * 0.3) * ia).toFixed(3) + ')'
         g.fillRect(x0, yt, right - x0, h)
         if (showText && h >= 9) {
           g.fillStyle = C.bone + '0.95)'
@@ -259,8 +271,8 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
           g.fillText(mode === 'delta' ? (b - s >= 0 ? '+' : '−') + compact(Math.abs(b - s)) : compact(b + s), (x0 + right) / 2, ym)
         }
       }
-      if (p === pocP) {
-        g.strokeStyle = C.sodium + '1)'
+      if (p === pocP && fpP.fpPoc) {
+        g.strokeStyle = cPoc + '1)'
         g.lineWidth = 1.6
         g.strokeRect(x0 - 0.5, yt - 0.5, right - x0 + 1, h + 1)
         g.lineWidth = 1
@@ -271,10 +283,10 @@ export function drawFootprint(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
       g.font = '650 8.5px Archivo'
       g.textBaseline = 'alphabetic'
       g.textAlign = 'right'
-      g.fillStyle = C.short + '0.95)'
+      g.fillStyle = cS + '0.95)'
       g.fillText('VEND.', mid - gap / 2 - 4, topY - 4)
       g.textAlign = 'left'
-      g.fillStyle = C.long + '0.95)'
+      g.fillStyle = cB + '0.95)'
       g.fillText('ACQ.', mid + gap / 2 + 4, topY - 4)
     }
   }
@@ -320,9 +332,11 @@ export function drawVolumeFootprint(g: CanvasRenderingContext2D, d: ChartData, m
   // righe fitte (≈9 px), più sottili delle celle del footprint bid/ask
   const step = niceStep(9 / pxPerPrice, tick)
   const colW = m.spacing * 0.92
-  const upC = rgbaPrefix(cc.up_body)
-  const dnC = rgbaPrefix(cc.down_body)
-  const showText = m.spacing >= 90
+  const vp = P()
+  const upC = vp.vfpCandle ? rgbaPrefix(cc.up_body) : pcol('vfpBuyColor')
+  const dnC = vp.vfpCandle ? rgbaPrefix(cc.down_body) : pcol('vfpSellColor')
+  const va = Math.max(0.1, Math.min(1, vp.vfpAlpha / 100))
+  const showText = m.spacing >= 90 && !!vp.vfpLabels
   for (const c of d.candles) {
     if (c.ts < m.from - d.barMs || c.ts > m.to) continue
     const x = m.x(c.ts)
@@ -362,10 +376,10 @@ export function drawVolumeFootprint(g: CanvasRenderingContext2D, d: ChartData, m
       const col = b >= s ? upC : dnC
       const poc = p === pocP
       const t = v / maxV
-      g.fillStyle = col + (poc ? 0.62 : 0.1 + t * 0.26).toFixed(3) + ')'
+      g.fillStyle = col + ((poc ? 0.62 : 0.1 + t * 0.26) * va).toFixed(3) + ')'
       g.fillRect(x0, y0 + 0.5, len, h)
       if (h >= 3 && len >= 3) {
-        g.strokeStyle = col + (poc ? '1)' : (0.45 + t * 0.4).toFixed(3) + ')')
+        g.strokeStyle = col + (poc ? va : (0.45 + t * 0.4) * va).toFixed(3) + ')'
         g.lineWidth = poc ? 1.3 : 1
         g.strokeRect(x0 + 0.5, y0 + 1, len - 1, h - 1)
         g.lineWidth = 1
@@ -400,12 +414,13 @@ function drawProfileBars(g: CanvasRenderingContext2D, pr: Profile, m: Mapper, st
     if (kind === 'volume') {
       const w = (l.v / (pr.max || 1)) * maxW
       const inVA = pr.val != null && pr.vah != null && l.p >= pr.val && l.p < pr.vah
-      g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : C.bone + (inVA ? '0.16)' : '0.07)')
+      const pa = P().profAlpha / 100
+      g.fillStyle = l.p === pr.poc ? pcol('profPocColor') + '0.8)' : pcol('profColor') + (inVA ? pa : pa * 0.44).toFixed(3) + ')'
       g.fillRect(right - w, y0, w, h)
     } else {
       const dlt = l.b - l.s
       const w = (Math.abs(dlt) / (pr.maxDelta || 1)) * maxW
-      g.fillStyle = (dlt >= 0 ? C.long : C.short) + '0.6)'
+      g.fillStyle = (dlt >= 0 ? pcol('dpBuyColor') : pcol('dpSellColor')) + (P().dpAlpha / 100) + ')'
       g.fillRect(dlt >= 0 ? right : right - w, y0, w, h)
     }
   }
@@ -415,33 +430,36 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   const { session, cs } = sessionCandles(d)
   if (!cs.length) return
   const step = profileStep(d, m)
+  const pw = P().profWidth / 100
+  const profW = Math.min(96 * pw / 0.12, m.width * pw) // larghezza del volume profile (predefinito 12%, max 96 px)
+  const dpW = P().dpWidth || 50
   if (L.profile || L.deltaProfile) {
     const pr = profile(d.candles, d.fp, session, session + 86_400_000, step, d.barMs)
     if (L.profile) {
-      drawProfileBars(g, pr, m, step, m.width - 2, Math.min(96, m.width * 0.12), 'volume')
-      for (const [p, name] of [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const) {
+      drawProfileBars(g, pr, m, step, m.width - 2, profW, 'volume')
+      for (const [p, name] of (P().profVaLines ? [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const : [])) {
         if (p == null) continue
         const y = m.y(p)
         if (y == null) continue
         g.strokeStyle = C.bone + '0.25)'
         g.setLineDash([3, 3])
         g.beginPath()
-        g.moveTo(m.width - Math.min(96, m.width * 0.12) - 8, y)
+        g.moveTo(m.width - profW - 8, y)
         g.lineTo(m.width, y)
         g.stroke()
         g.setLineDash([])
-        label(g, name, m.width - Math.min(96, m.width * 0.12) - 12, y + 3, C.bone + '0.6)', 'right')
+        label(g, name, m.width - profW - 12, y + 3, C.bone + '0.6)', 'right')
       }
       if (pr.estimated) label(g, 'profilo stimato dove mancano i trade registrati', m.width - 4, m.height - 6, C.bone + '0.4)', 'right')
     }
     if (L.deltaProfile) {
-      const cx = m.width - (L.profile ? Math.min(96, m.width * 0.12) + 60 : 60)
+      const cx = m.width - (L.profile ? profW + dpW + 10 : dpW + 10)
       g.strokeStyle = C.bone + '0.15)'
       g.beginPath()
       g.moveTo(cx, 0)
       g.lineTo(cx, m.height)
       g.stroke()
-      drawProfileBars(g, pr, m, step, cx, 50, 'delta')
+      drawProfileBars(g, pr, m, step, cx, dpW, 'delta')
     }
   }
   if (L.tpo && d.barMs <= 1_800_000) {  // con candele da 1h o 4h le mezz'ore non si distinguono
@@ -461,7 +479,7 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
         letters.forEach((ch, i) => {
           const x = x0 + i * 7
           if (x > m.width) return
-          g.fillStyle = isSingle ? C.sodium + '0.9)' : ch === 'A' || ch === 'B' ? C.vwap + '0.75)' : C.bone + '0.42)'
+          g.fillStyle = isSingle ? pcol('tpoSingleColor') + '0.9)' : ch === 'A' || ch === 'B' ? pcol('tpoIbColor') + '0.75)' : pcol('tpoColor') + '0.42)'
           g.fillText(ch, x, yc)
         })
       }
@@ -490,7 +508,8 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
     }
     // il profilo sta fisso sul bordo sinistro del grafico, sempre visibile
     const x0 = 0
-    const w = Math.max(60, Math.min(170, m.width * 0.15))
+    const aw = P().anWidth / 100
+    const w = Math.max(60, Math.min(170 * aw / 0.15, m.width * aw))
     const lvns = lowVolumeNodes(pr, step, P().lvnPct)
     const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
     const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
@@ -507,7 +526,7 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
       const y1 = m.y(l.p)
       if (y0 == null || y1 == null) continue
       const ww = (l.v / (pr.max || 1)) * w
-      g.fillStyle = l.p === pr.poc ? C.sodium + '0.8)' : inLvn(l.p) ? lc + '0.85)' : C.vwap + '0.32)'
+      g.fillStyle = l.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(l.p) ? lc + '0.85)' : pcol('anBarColor') + '0.32)'
       g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
     }
     // linee dei nodi: dal profilo fino al bordo destro, col prezzo
@@ -549,27 +568,28 @@ export function drawSessionLines(g: CanvasRenderingContext2D, d: ChartData, m: M
   if (!st) return
   const xs = m.x(session) ?? 0
   const xe = m.x(session + 3_600_000)
+  const sc = pcol('ssColor')
   for (const [p, name] of [[st.ibHigh, 'IB alto'], [st.ibLow, 'IB basso']] as const) {
     const y = m.y(p)
     if (y == null) continue
-    g.strokeStyle = C.vwap + '0.5)'
-    g.setLineDash([5, 4])
+    g.strokeStyle = sc + '0.5)'
+    g.setLineDash(dashOf(P().ssStyle))
     g.beginPath()
     g.moveTo(Math.max(0, xs), y + 0.5)
     g.lineTo(m.width, y + 0.5)
     g.stroke()
     g.setLineDash([])
-    label(g, name, Math.max(4, xs + 2), y - 3, C.vwap + '0.85)', 'left')
+    label(g, name, Math.max(4, xs + 2), y - 3, sc + '0.85)', 'left')
   }
-  if (xe != null && xe > 0 && xe < m.width) {
-    g.strokeStyle = C.vwap + '0.25)'
+  if (P().ssIbEnd && xe != null && xe > 0 && xe < m.width) {
+    g.strokeStyle = sc + '0.25)'
     g.beginPath()
     g.moveTo(xe, 0)
     g.lineTo(xe, m.height)
     g.stroke()
   }
   // separatore di sessione (00:00 UTC)
-  if (xs > 0 && xs < m.width) {
+  if (P().ssSep && xs > 0 && xs < m.width) {
     g.strokeStyle = C.bone + '0.18)'
     g.setLineDash([1, 3])
     g.beginPath()
@@ -707,16 +727,18 @@ export function drawIcebergs(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
     const x = m.xt(e.ts)
     const y = m.y(e.px)
     if (x == null || y == null) continue
-    g.strokeStyle = C.sodium + '0.95)'
+    const ic = pcol('iceColor')
+    const z = P().iceSize || 6
+    g.strokeStyle = ic + '0.95)'
     g.lineWidth = 1.4
     g.beginPath()
-    g.moveTo(x, y - 6)
-    g.lineTo(x + 6, y)
-    g.lineTo(x, y + 6)
-    g.lineTo(x - 6, y)
+    g.moveTo(x, y - z)
+    g.lineTo(x + z, y)
+    g.lineTo(x, y + z)
+    g.lineTo(x - z, y)
     g.closePath()
     g.stroke()
-    label(g, 'iceberg?', x + 8, y + 3, C.sodium + '0.85)', 'left')
+    if (P().iceLabels) label(g, 'iceberg?', x + z + 2, y + 3, ic + '0.85)', 'left')
   }
   g.lineWidth = 1
 }
@@ -724,24 +746,26 @@ export function drawIcebergs(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
 export function drawDivergencesAndEffort(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {
   if (L.divergences) {
     const ds = deltaSeries(d.candles, d.fp, d.barMs)
+    const dp = P()
     for (const dv of divergences(d.candles, ds)) {
+      if (dv.kind === 'ribassista' ? !dp.divBear : !dp.divBull) continue
       const xa = m.x(dv.a.ts)
       const xb = m.x(dv.b.ts)
       const ya = m.y(dv.a.p)
       const yb = m.y(dv.b.p)
       if (xa == null || xb == null || ya == null || yb == null) continue
       const off = dv.kind === 'ribassista' ? -8 : 8
-      const col = dv.kind === 'ribassista' ? C.short : C.long
+      const col = dv.kind === 'ribassista' ? pcol('divBearColor') : pcol('divBullColor')
       g.strokeStyle = col + '0.85)'
-      g.setLineDash([4, 3])
-      g.lineWidth = 1.3
+      g.setLineDash(dashOf(dp.divStyle))
+      g.lineWidth = dp.divWidth || 1.3
       g.beginPath()
       g.moveTo(xa, ya + off)
       g.lineTo(xb, yb + off)
       g.stroke()
       g.setLineDash([])
       g.lineWidth = 1
-      label(g, `div. ${dv.kind}`, xb + 4, yb + off + (off < 0 ? -2 : 10), col + '0.9)', 'left')
+      if (dp.divLabels) label(g, `div. ${dv.kind}`, xb + 4, yb + off + (off < 0 ? -2 : 10), col + '0.9)', 'left')
     }
   }
   if (L.effort) {
@@ -751,10 +775,11 @@ export function drawDivergencesAndEffort(g: CanvasRenderingContext2D, d: ChartDa
       const x = m.x(ts)
       const y = c ? m.y(c.h) : null
       if (x == null || y == null) continue
-      g.strokeStyle = C.sodium + '0.95)'
+      const er = P().effortSize || 3.5
+      g.strokeStyle = pcol('effortColor') + '0.95)'
       g.lineWidth = 1.4
       g.beginPath()
-      g.arc(x, y - 9, 3.5, 0, Math.PI * 2)
+      g.arc(x, y - 6 - er, er, 0, Math.PI * 2)
       g.stroke()
       g.lineWidth = 1
     }
@@ -763,41 +788,46 @@ export function drawDivergencesAndEffort(g: CanvasRenderingContext2D, d: ChartDa
 
 /** Liquidazioni forzate: quadrati (una posizione chiusa a forza). Rosso = long liquidati, verde = short liquidati. */
 export function drawLiquidations(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
-  const vis = d.liqs.filter((l) => l[0] >= m.from - d.barMs && l[0] <= m.to + d.barMs)
+  const lp = P()
+  const vis = d.liqs.filter((l) => l[0] >= m.from - d.barMs && l[0] <= m.to + d.barMs && l[1] * l[2] >= (lp.liqMinUsd || 0)
+    && (l[3] === 'long' ? lp.liqLongs !== 0 : lp.liqShorts !== 0))
   if (!vis.length) return
-  // soglia di visibilità: le liquidazioni piccole restano puntini
-  const usd = vis.map((l) => l[1] * l[2]).sort((a, b) => a - b)
-  const ref = usd[Math.floor(usd.length * 0.5)] || 1
+  const cL = pcol('liqLongColor') // long liquidati
+  const cSh = pcol('liqShortColor') // short liquidati
+  const sBig = Math.max(6, lp.liqSize || 20)
+  const fillA = Math.max(0, Math.min(100, lp.liqFill ?? 20)) / 100
   g.font = '650 9.5px Archivo'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   const square = (x: number, y: number, s: number, longs: number, shorts: number, total: number, label: boolean) => {
-    const col = longs >= shorts ? C.short : C.long
-    g.fillStyle = col + '0.2)'
+    const col = longs >= shorts ? cL : cSh
+    g.fillStyle = col + fillA + ')'
     g.fillRect(x - s, y - s, s * 2, s * 2)
     g.lineWidth = 1.6
     g.strokeStyle = col + '0.95)'
     g.strokeRect(x - s, y - s, s * 2, s * 2)
     // tacca: quota della parte minoritaria
     if (longs > 0 && shorts > 0) {
-      const minor = longs >= shorts ? C.long : C.short
+      const minor = longs >= shorts ? cSh : cL
       const frac = Math.min(longs, shorts) / (longs + shorts)
       g.fillStyle = minor + '0.95)'
       g.fillRect(x - s, y + s - 3, s * 2 * frac, 3)
     }
     g.lineWidth = 1
-    if (label) {
+    if (label && lp.liqLabels) {
       g.fillStyle = C.bone + '0.95)'
       g.fillText(compact(total), x, y)
     }
   }
   if (m.spacing >= BIG_GROUP_SPACING) {
+    // lato del quadrato in proporzione all'importo (area), rispetto alla liquidazione più grande in vista
+    const maxV = Math.max(...vis.map((l) => l[1] * l[2]))
     for (const [ts, px, sz, side] of vis) {
       const x = m.xt(ts)
       const y = m.y(px)
       if (x == null || y == null) continue
       const v = px * sz
-      const s = Math.max(3, Math.min(20, Math.sqrt(v / ref) * 4))
+      const s = Math.max(3, sBig * Math.sqrt(v / maxV))
       square(x, y, s, side === 'long' ? v : 0, side === 'short' ? v : 0, v, s >= 11)
     }
     return
@@ -814,12 +844,13 @@ export function drawLiquidations(g: CanvasRenderingContext2D, d: ChartData, m: M
     gr.v += v
     groups.set(k, gr)
   }
-  const sMax = Math.max(4, Math.min(20, 3 + m.spacing * 1.2))
+  const sMax = Math.max(4, Math.min(sBig, 3 + m.spacing * 1.2))
+  const maxG = Math.max(...[...groups.values()].map((x) => x.v))
   for (const [k, gr] of groups) {
     const x = m.x(k)
     const y = m.y(gr.pv / gr.v)
     if (x == null || y == null) continue
-    const s = Math.max(3, Math.min(sMax, Math.sqrt(gr.v / ref) * 3.5))
+    const s = Math.max(3, sMax * Math.sqrt(gr.v / maxG))
     square(x, y, s, gr.l, gr.s, gr.v, s >= 11)
   }
 }
@@ -841,10 +872,11 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
     }
     return out
   }
+  const vc = pcol('vbColor')
   const line = (p: [number, number][], alpha: number, dash: number[]) => {
-    g.strokeStyle = C.vwap + alpha + ')'
+    g.strokeStyle = vc + alpha + ')'
     g.setLineDash(dash)
-    g.lineWidth = 1.2
+    g.lineWidth = P().vbWidth || 1.2
     g.beginPath()
     let pen = false
     for (const [x, y] of p) {
@@ -864,7 +896,7 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const up1 = pts(k1)
   const dn1 = pts(-k1)
   // area tra ±1: il prezzo "normale" della sessione
-  g.fillStyle = C.vwap + '0.05)'
+  g.fillStyle = vc + (P().vbFill / 100) + ')'
   let seg: [number, number][] = []
   const flush = (i: number) => {
     if (seg.length > 1) {
@@ -880,13 +912,16 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   flush(up1.length)
   line(up1, 0.55, [4, 3])
   line(dn1, 0.55, [4, 3])
-  line(pts(k2), 0.4, [1, 3])
-  line(pts(-k2), 0.4, [1, 3])
+  const outer = !!P().vbOuter
+  if (outer) {
+    line(pts(k2), 0.4, [1, 3])
+    line(pts(-k2), 0.4, [1, 3])
+  }
   const last = d.candles.length - 1
   if (last >= 0) {
-    for (const k of [k2, k1, -k1, -k2]) {
+    for (const k of outer ? [k2, k1, -k1, -k2] : [k1, -k1]) {
       const y = m.y(bands[last].vwap + k * bands[last].sd)
-      if (y != null) label(g, `${k > 0 ? '+' : '−'}${String(Math.abs(k)).replace('.', ',')}σ`, m.width - 6, y - 3, C.vwap + '0.85)', 'right')
+      if (y != null) label(g, `${k > 0 ? '+' : '−'}${String(Math.abs(k)).replace('.', ',')}σ`, m.width - 6, y - 3, vc + '0.85)', 'right')
     }
   }
 }
@@ -898,16 +933,18 @@ export function drawPrevDay(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
   const pd = prevDayLevels(d.candles, d.fp, d.barMs, niceStep(5 / pxPerPrice, tick))
   if (!pd) return
   const xs = Math.max(0, m.x(pd.session + DAY_MS) ?? 0)
-  const items: [number | null, string, string, number[]][] = [
-    [pd.high, 'Max ieri', C.bone, [6, 3]],
-    [pd.low, 'Min ieri', C.bone, [6, 3]],
-    [pd.vwap, 'VWAP ieri', C.vwap, [2, 3]],
-    [pd.poc, 'POC ieri', C.sodium, [2, 3]],
-    [pd.vah, 'VAH ieri', C.bone, [1, 4]],
-    [pd.val, 'VAL ieri', C.bone, [1, 4]],
+  const pp = P()
+  const base = pcol('pdColor')
+  const items: [number | null, string, string, number[], number][] = [
+    [pd.high, 'Max ieri', base, [6, 3], pp.pdHL],
+    [pd.low, 'Min ieri', base, [6, 3], pp.pdHL],
+    [pd.vwap, 'VWAP ieri', pcol('pdVwapColor'), [2, 3], pp.pdVwap],
+    [pd.poc, 'POC ieri', pcol('pdPocColor'), [2, 3], pp.pdPoc],
+    [pd.vah, 'VAH ieri', base, [1, 4], pp.pdVa],
+    [pd.val, 'VAL ieri', base, [1, 4], pp.pdVa],
   ]
-  for (const [p, name, col, dash] of items) {
-    if (p == null) continue
+  for (const [p, name, col, dash, on] of items) {
+    if (p == null || !on) continue
     const y = m.y(p)
     if (y == null || y < -2 || y > m.height + 2) continue
     g.strokeStyle = col + (name.startsWith('VA') ? '0.35)' : '0.6)')
@@ -954,7 +991,7 @@ export function drawAlphaTrend(g: CanvasRenderingContext2D, d: ChartData, m: Map
     const [, z1] = pt(i, at[i - 2])
     if (x0 == null || x1 == null || y0 == null || y1 == null || z0 == null || z1 == null) continue
     const up = at[i] > at[i - 2] || (!(at[i] < at[i - 2]) && at[i - 1] > at[i - 3])
-    g.fillStyle = (up ? C.long : C.short) + '0.16)'
+    g.fillStyle = (up ? pcol('atUpColor') : pcol('atDnColor')) + (p.atFill / 100) + ')'
     g.beginPath()
     g.moveTo(x0, y0)
     g.lineTo(x1, y1)
@@ -980,8 +1017,10 @@ export function drawAlphaTrend(g: CanvasRenderingContext2D, d: ChartData, m: Map
     }
     g.stroke()
   }
-  line(2, C.short + '0.85)', 1.6)
-  line(0, C.vwap + '0.95)', 2)
+  const aw = p.atWidth || 2
+  line(2, pcol('atLagColor') + '0.85)', aw * 0.8)
+  line(0, pcol('atColor') + '0.95)', aw)
+  g.lineWidth = 1
   if (!p.atSignals) return
   g.font = '700 9.5px Archivo'
   g.textAlign = 'center'
@@ -993,7 +1032,7 @@ export function drawAlphaTrend(g: CanvasRenderingContext2D, d: ChartData, m: Map
     if (x == null || y0 == null) continue
     const y = y0 + (buy ? 14 : -14)
     const w = buy ? 28 : 30
-    g.fillStyle = buy ? C.long + '0.95)' : C.short + '0.95)'
+    g.fillStyle = buy ? pcol('atUpColor') + '0.95)' : pcol('atDnColor') + '0.95)'
     g.beginPath()
     g.roundRect(x - w / 2, y - 7, w, 14, 3)
     g.fill()
@@ -1023,7 +1062,7 @@ export function drawPivots(g: CanvasRenderingContext2D, d: ChartData, m: Mapper)
   const hc = hexOk(p.pvHighColor, '#f05d46')
   const lc = hexOk(p.pvLowColor, '#5cc98a')
   const tick = d.instrument?.tickSz
-  const s = Math.max(3.5, Math.min(6, m.spacing * 0.35))
+  const s = Math.max(Math.min(3.5, p.pvSize), Math.min(p.pvSize || 6, m.spacing * 0.35))
   for (const pv of pvCache.pv) {
     const c = cs[pv.i]
     const endTs = pv.broken != null ? cs[pv.broken].ts : null
@@ -1039,13 +1078,14 @@ export function drawPivots(g: CanvasRenderingContext2D, d: ChartData, m: Mapper)
       const xe = endTs != null ? (m.x(endTs) ?? m.width) : m.width
       const yy = Math.round(y) + 0.5
       g.strokeStyle = col + (endTs != null ? '0.35)' : '0.75)')
-      g.lineWidth = 1
+      g.lineWidth = p.pvWidth || 1
       g.setLineDash(endTs != null ? [2, 3] : [5, 3])
       g.beginPath()
       g.moveTo(xs, yy)
       g.lineTo(xe, yy)
       g.stroke()
       g.setLineDash([])
+      g.lineWidth = 1
     }
     if (x == null) continue
     // triangolo: punta verso la candela

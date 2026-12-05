@@ -357,7 +357,7 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
       ))}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
-        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool && !f.color && !f.options).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
+        <span className="faint">{spec.fields.filter((f) => !f.bool && !f.color && !f.options).length > 4 ? 'Ripristina torna ai valori iniziali' : 'Predefiniti: '}{spec.fields.filter((f) => !f.bool && !f.color && !f.options).length > 4 ? '' : spec.fields.filter((f) => !f.bool && !f.color && !f.options).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
         <button className="btn sm ghost" disabled={isDefault}
           onClick={() => onChange({ ...params, ...Object.fromEntries(spec.fields.map((f) => [f.key, DEFAULT_PARAMS[f.key]])) })}>Ripristina</button>
       </div>
