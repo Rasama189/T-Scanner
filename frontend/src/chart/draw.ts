@@ -54,15 +54,27 @@ const C = {
   vwap: 'rgba(141,185,218,',
 }
 
-// rampa del calore: fuliggine → brace → sodio → osso
-const HEAT: string[] = (() => {
-  const stops = [
-    [0, [40, 26, 16, 0]],
-    [0.25, [92, 38, 18, 0.16]],
-    [0.5, [176, 82, 28, 0.3]],
-    [0.75, [240, 180, 60, 0.46]],
-    [1, [250, 240, 214, 0.66]],
-  ] as const
+type Stop = readonly [number, readonly [number, number, number, number]]
+// rampa "brace" (la prima): fuliggine → brace → sodio → osso, trasparente
+const EMBER: readonly Stop[] = [
+  [0, [40, 26, 16, 0]],
+  [0.25, [92, 38, 18, 0.16]],
+  [0.5, [176, 82, 28, 0.3]],
+  [0.75, [240, 180, 60, 0.46]],
+  [1, [250, 240, 214, 0.66]],
+]
+// rampa "termica": poca liquidità blu notte → azzurro → giallo → arancio → rosso → quasi bianco, quasi opaca
+const THERMAL: readonly Stop[] = [
+  [0, [6, 20, 44, 0.55]],
+  [0.1, [10, 38, 78, 0.8]],
+  [0.3, [18, 96, 160, 0.88]],
+  [0.48, [52, 178, 226, 0.92]],
+  [0.64, [246, 226, 84, 0.96]],
+  [0.78, [250, 148, 34, 1]],
+  [0.92, [232, 48, 24, 1]],
+  [1, [255, 236, 220, 1]],
+]
+const ramp = (stops: readonly Stop[]): string[] => {
   const out: string[] = []
   for (let i = 0; i < 64; i++) {
     const t = i / 63
@@ -75,7 +87,9 @@ const HEAT: string[] = (() => {
     out.push(`rgba(${m(0) | 0},${m(1) | 0},${m(2) | 0},${m(3).toFixed(3)})`)
   }
   return out
-})()
+}
+const HEAT_EMBER = ramp(EMBER)
+const HEAT_THERMAL = ramp(THERMAL)
 
 export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const cols = d.heat
@@ -93,13 +107,17 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
   const hp = P()
   const ref = sample[Math.min(sample.length - 1, Math.floor(sample.length * Math.max(0.5, Math.min(1, hp.hmRef / 100))))] || 1
   const cut = Math.max(0, hp.hmMin) / 100
+  const thermal = hp.hmPalette !== 1
+  const HEAT = thermal ? HEAT_THERMAL : HEAT_EMBER
+  // termica: curva più morbida, così anche la liquidità media si vede (come nelle heatmap da desk)
+  const gamma = thermal ? 0.55 : 1
   const ga = g.globalAlpha
   g.globalAlpha = ga * Math.max(0.1, Math.min(1, hp.hmAlpha / 100))
   for (let i = 0; i < cols.length; i++) {
     const c = cols[i]
     const next = cols[i + 1]
     if (c.ts > m.to + d.barMs) break
-    const endTs = next ? Math.min(next.ts, c.ts + 15_000) : c.ts + 2000
+    const endTs = next ? Math.min(next.ts, c.ts + 60_000) : c.ts + 2000
     if (endTs < m.from - d.barMs) continue
     const x0 = m.xt(c.ts)
     const x1 = m.xt(endTs)
@@ -111,7 +129,7 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
         const y0 = m.y(p + c.step)
         const y1 = m.y(p)
         if (y0 == null || y1 == null) continue
-        const t = Math.min(1, s / ref)
+        const t = Math.pow(Math.min(1, s / ref), gamma)
         if (t < cut) continue
         g.fillStyle = HEAT[Math.round(t * 63)]
         g.fillRect(x0, y0, w, Math.max(1, y1 - y0))

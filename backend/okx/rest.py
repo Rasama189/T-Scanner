@@ -196,6 +196,14 @@ class OkxRest:
                             {"instId": inst, "period": period, "limit": str(limit)}, self.rl_misc)
         return sorted([[int(r[0]), float(r[2]), float(r[3])] for r in d], key=lambda r: r[0])
 
+    async def books_full(self, inst: str, sz: int = 5000) -> tuple[list, list]:
+        """Book completo (fino a 5000 livelli per lato, molto più largo del canale books): per la heatmap."""
+        d = await self._get("/api/v5/market/books-full", {"instId": inst, "sz": str(sz)}, self.rl_misc)
+        if not d:
+            return [], []
+        return ([[float(x[0]), float(x[1])] for x in d[0].get("bids", [])],
+                [[float(x[0]), float(x[1])] for x in d[0].get("asks", [])])
+
     async def ticker(self, inst: str) -> dict:
         d = await self._get("/api/v5/market/ticker", {"instId": inst}, self.rl_misc)
         return d[0] if d else {}

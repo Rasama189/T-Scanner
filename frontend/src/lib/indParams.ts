@@ -67,7 +67,7 @@ export const STYLE_DEFAULTS = {
   vbColor: '#8db9da', vbFill: 5, vbWidth: 1.2, vbOuter: 1,
   pdHL: 1, pdVwap: 1, pdPoc: 1, pdVa: 1, pdColor: '#ede4d1', pdVwapColor: '#8db9da', pdPocColor: '#f0b43c',
   anBarColor: '#8db9da', anPocColor: '#f0b43c', anWidth: 15,
-  hmMin: 10, hmRef: 96, hmAlpha: 100,
+  hmMin: 3, hmRef: 97, hmAlpha: 100, hmPalette: 0,
   wallBidColor: '#5cc98a', wallAskColor: '#f05d46', wallWidth: 2, wallLabels: 1,
   zoneBidColor: '#5cc98a', zoneAskColor: '#f05d46', zoneAlpha: 7, zoneLabels: 1,
 }
@@ -296,9 +296,11 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
   anchored: { title: 'Profilo ancorato', fields: [col('anBarColor', 'Colore delle barre'), col('anPocColor', 'Colore del POC'), pctF('anWidth', 'Larghezza', 'Quota della larghezza del grafico', 5, 40)] },
   heatmap: {
     title: 'Heatmap della liquidità',
-    fields: [pctF('hmMin', 'Nascondi sotto', 'Quote del book più piccole di questa percentuale del riferimento', 0, 90),
+    fields: [{ key: 'hmPalette', label: 'Colori', min: 0, max: 1, step: 1, int: true, options: [{ v: 0, label: 'Termica (blu → rosso)' }, { v: 1, label: 'Brace' }] },
+      pctF('hmMin', 'Nascondi sotto', 'Quote del book più piccole di questa percentuale del riferimento', 0, 90),
       { key: 'hmRef', label: 'Contrasto', hint: 'Percentile usato come “massimo”: più basso = più colori accesi', min: 50, max: 100, step: 1, suffix: '°', int: true },
       pctF('hmAlpha', 'Opacità', undefined, 10, 100)],
+    note: 'Termica: blu poca liquidità, giallo e arancio tanta, rosso e bianco i blocchi più grandi. Copre ±1,2% dal prezzo, dal book completo di OKX letto ogni 3 secondi; lo storico registrato prima di oggi copre solo pochi livelli vicino al prezzo.',
   },
   walls: { title: 'Muri di liquidità', fields: [col('wallBidColor', 'Colore lato acquisti (bid)'), col('wallAskColor', 'Colore lato vendite (ask)'), width('wallWidth', 'Spessore', 6), yes('wallLabels', 'Scrivi la quantità')] },
   zones: { title: 'Zone di liquidità', fields: [col('zoneBidColor', 'Colore lato acquisti (bid)'), col('zoneAskColor', 'Colore lato vendite (ask)'), pctF('zoneAlpha', 'Riempimento', undefined, 0, 40), yes('zoneLabels', 'Scrivi “zona liquidità”')] },

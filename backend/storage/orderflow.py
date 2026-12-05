@@ -17,6 +17,8 @@ from backend.okx.market import market
 from backend.storage.db import db
 
 BOOK_SNAPSHOT_MS = 5000
+FULL_BOOK_EVERY = 3.0  # secondi tra due letture del book completo (REST) per la heatmap
+HEAT_DEPTH = 0.012  # la heatmap copre ±1,2% dal prezzo medio
 CANDLE_MS = 180_000
 MIN_MS = 60_000
 ORDER_MIN_USD = 50.0  # ordini più piccoli non servono né ai big trades né alla soglia automatica (minimo 250 USDT)
@@ -54,6 +56,19 @@ def fp_step(px: float, tick: float) -> float:
 
 def bucket(px: float, step: float) -> float:
     return round(math.floor(px / step + 1e-9) * step, 10)
+
+
+def merge_books(ws: dict, full: dict | None) -> dict:
+    """Book del canale in diretta (preciso vicino al prezzo, ~400 livelli) completato con il book completo letto via
+    REST (fino a 5000 livelli, aggiornato ogni pochi secondi) oltre i livelli che il canale copre."""
+    if not full or not ws["bids"] or not ws["asks"]:
+        return ws
+    lo, hi = min(ws["bids"]), max(ws["asks"])
+    bids = {p: s for p, s in full["bids"].items() if p < lo}
+    bids.update(ws["bids"])
+    asks = {p: s for p, s in full["asks"].items() if p > hi}
+    asks.update(ws["asks"])
+    return {"bids": bids, "asks": asks, "ts": ws["ts"]}
 
 
 def bin_book(bk: dict, step: float, depth_pct: float = 0.03) -> dict:
@@ -107,6 +122,7 @@ class Recorder:
         self.push_trades: list[list] = []
         self.last_book_push = 0.0
         self.last_snapshot = 0
+        self.full: dict[str, dict] = {}  # inst -> book completo (REST) della coppia aperta, per la heatmap
         self.step: dict[str, float] = {}
         self.fstep: dict[str, float] = {}
         agg = db.get(AGG_KEY)
@@ -145,17 +161,40 @@ class Recorder:
         if inst not in self.step and bk["bids"] and bk["asks"]:
             self.step[inst] = nice_step((max(bk["bids"]) + min(bk["asks"])) / 2, tick)
         step = self.step.get(inst, tick)
-        if now - self.last_book_push >= 0.5:
+        push = now - self.last_book_push >= 0.5
+        snap = bk["ts"] - self.last_snapshot >= BOOK_SNAPSHOT_MS
+        if not (push or snap):
+            return
+        fb = self.full.get(inst)
+        wide = merge_books(bk, fb if fb and bk["ts"] - fb["ts"] < 30_000 else None)
+        binned = bin_book(wide, step, HEAT_DEPTH)
+        if push:
             self.last_book_push = now
             bids = sorted(bk["bids"].items(), key=lambda x: -x[0])[:40]
             asks = sorted(bk["asks"].items(), key=lambda x: x[0])[:40]
-            binned = bin_book(bk, step)
             hub.push("of_book", {"inst": inst, "ts": bk["ts"], "step": step, "bids": bids, "asks": asks,
                                  "heat": binned})
-        if bk["ts"] - self.last_snapshot >= BOOK_SNAPSHOT_MS:
+        if snap:
             self.last_snapshot = bk["ts"]
             db.x("INSERT INTO of_book(inst,ts,step,data) VALUES(?,?,?,?)",
-                 (inst, bk["ts"], step, json.dumps(bin_book(bk, step), separators=(",", ":"))))
+                 (inst, bk["ts"], step, json.dumps(binned, separators=(",", ":"))))
+
+    async def full_book_loop(self):
+        """Legge il book completo della coppia aperta ogni pochi secondi: la heatmap copre così ±1,2% dal prezzo,
+        non solo i pochi dollari del canale in diretta."""
+        from backend.okx.rest import rest
+        while True:
+            await asyncio.sleep(FULL_BOOK_EVERY)
+            inst = market.focus
+            if not inst:
+                continue
+            try:
+                ct = (market.spec(inst) or {}).get("ctVal", 1.0)
+                bids, asks = await rest.books_full(inst)
+                self.full = {inst: {"bids": {p: s * ct for p, s in bids if s > 0},
+                                    "asks": {p: s * ct for p, s in asks if s > 0}, "ts": int(time.time() * 1000)}}
+            except Exception as e:
+                log.debug("book completo %s: %s", inst, e)
 
     async def run(self):
         while True:

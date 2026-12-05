@@ -65,6 +65,7 @@ async def boot():
     market.listeners_state.append(lambda ok: hub.push("connection", {"connected": ok, "ts": now_ms()}))
     await paper.start()
     forever("registrazione order flow", recorder.run)
+    forever("book completo per la heatmap", recorder.full_book_loop)
     keep(recorder.backfill())  # una volta sola: aggregati dello storico già registrato
     forever("stato", status_loop)
     forever("registrazione trade preferiti", trade_watch_loop)
