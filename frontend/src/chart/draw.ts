@@ -587,7 +587,11 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   // storico registrato fino al primo trade arrivato in diretta, poi quelli in diretta
   const liveFrom = d.big.length ? d.big[0].ts : Infinity
   const all = d.bigHist.length ? [...d.bigHist.filter((t) => t.ts < liveFrom), ...d.big] : d.big
-  const visible = all.filter((t) => t.usd >= threshold && t.ts >= m.from - d.barMs && t.ts <= m.to + d.barMs)
+  // filtri scelti con "Modifica" sull'indicatore: soglia × moltiplicatore, valore minimo fisso, lati mostrati
+  const prm = P()
+  threshold = Math.max(threshold * Math.max(1, prm.bigMult || 1), prm.bigMinUsd || 0)
+  const visible = all.filter((t) => t.usd >= threshold && t.ts >= m.from - d.barMs && t.ts <= m.to + d.barMs
+    && (t.side > 0 ? prm.bigBuys !== 0 : prm.bigSells !== 0))
   if (!visible.length) return
 
   // Raggruppa per candela e, da vicino, per fasce di prezzo di pochi pixel: le esecuzioni vicine diventano un solo
@@ -611,7 +615,13 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const list = [...groups.values()].sort((a, b) => b.usd - a.usd)
   // etichetta solo sui gruppi più grandi in vista
   const labelMin = list[Math.min(list.length, 6) - 1].usd
-  const rMax = zoomed ? 16 : Math.max(5, Math.min(16, 3 + m.spacing * 0.9))
+  const hex = (v: string, def: string) => rgbaPrefix(/^#[0-9a-f]{6}$/i.test(v) ? v : def)
+  const cBuy = hex(prm.bigBuyColor, '#5cc98a')
+  const cSell = hex(prm.bigSellColor, '#f05d46')
+  const style = prm.bigStyle ?? 0 // 0 anello, 1 contorno, 2 piena, 3 torta
+  const fillA = Math.max(0, Math.min(100, prm.bigFill ?? 16)) / 100
+  const size = Math.max(6, prm.bigSize || 16)
+  const rMax = zoomed ? size : Math.max(5, Math.min(size, 3 + m.spacing * 0.9))
   g.font = '600 9.5px Archivo'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
@@ -623,27 +633,51 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
     if (x == null || y == null) continue
     const r = Math.max(3.5, Math.min(rMax, Math.sqrt(gr.usd / threshold) * 3.5))
     const buyShare = gr.buy / gr.usd
-    const dom = buyShare >= 0.5 ? C.long : C.short
+    const dom = buyShare >= 0.5 ? cBuy : cSell
     const strong = gr.usd >= labelMin
-    g.fillStyle = dom + (strong ? '0.16)' : '0.08)')
-    g.beginPath()
-    g.arc(x, y, r, 0, Math.PI * 2)
-    g.fill()
     const start = -Math.PI / 2
     const split = start + buyShare * Math.PI * 2
-    g.lineWidth = r >= 10 ? 1.8 : 1.2
-    const a = strong ? '0.9)' : '0.55)'
-    if (gr.buy > 0) {
-      g.strokeStyle = C.long + a
-      g.beginPath()
-      g.arc(x, y, r, start, split)
-      g.stroke()
+    // interno: tenue (anello), assente (contorno), pieno (piena) o a fette (torta)
+    const fa = style === 1 ? 0 : style === 0 ? fillA * (strong ? 1 : 0.5) : Math.min(1, fillA * (strong ? 3 : 2))
+    if (fa > 0) {
+      if (style === 3) {
+        for (const [c, a0, a1, v] of [[cBuy, start, split, gr.buy], [cSell, split, start + Math.PI * 2, gr.sell]] as const) {
+          if (v <= 0) continue
+          g.fillStyle = c + fa + ')'
+          g.beginPath()
+          g.moveTo(x, y)
+          g.arc(x, y, r, a0, a1)
+          g.closePath()
+          g.fill()
+        }
+      } else {
+        g.fillStyle = dom + fa + ')'
+        g.beginPath()
+        g.arc(x, y, r, 0, Math.PI * 2)
+        g.fill()
+      }
     }
-    if (gr.sell > 0) {
-      g.strokeStyle = C.short + a
+    const lw = prm.bigLine || 1.8
+    g.lineWidth = r >= 10 ? lw : Math.max(0.5, lw * 0.67)
+    const a = strong ? '0.9)' : '0.55)'
+    if (style === 2) {
+      g.strokeStyle = dom + a
       g.beginPath()
-      g.arc(x, y, r, split, start + Math.PI * 2)
+      g.arc(x, y, r, 0, Math.PI * 2)
       g.stroke()
+    } else {
+      if (gr.buy > 0) {
+        g.strokeStyle = cBuy + a
+        g.beginPath()
+        g.arc(x, y, r, start, split)
+        g.stroke()
+      }
+      if (gr.sell > 0) {
+        g.strokeStyle = cSell + a
+        g.beginPath()
+        g.arc(x, y, r, split, start + Math.PI * 2)
+        g.stroke()
+      }
     }
     drawn.push({ x, y, r, usd: gr.usd })
   }
@@ -651,7 +685,7 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   g.textAlign = 'left'
   const boxes: { x0: number; x1: number; y0: number; y1: number }[] = []
   for (const c of drawn) {
-    if (c.usd < labelMin) continue
+    if (c.usd < labelMin || P().bigLabels === 0) continue
     const txt = compact(c.usd)
     const w = g.measureText(txt).width
     const bx = { x0: c.x + c.r + 3, x1: c.x + c.r + 5 + w, y0: c.y - 6, y1: c.y + 6 }

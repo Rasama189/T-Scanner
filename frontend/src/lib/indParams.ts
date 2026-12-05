@@ -31,6 +31,17 @@ export interface IndParams {
   pvPrice: number
   pvHighColor: string
   pvLowColor: string
+  bigMult: number
+  bigMinUsd: number
+  bigBuys: number
+  bigSells: number
+  bigLabels: number
+  bigBuyColor: string
+  bigSellColor: string
+  bigStyle: number
+  bigFill: number
+  bigLine: number
+  bigSize: number
 }
 
 export const DEFAULT_PARAMS: IndParams = {
@@ -38,6 +49,8 @@ export const DEFAULT_PARAMS: IndParams = {
   effortRange: 0.6, wallsMult: 4, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
+  bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
+  bigBuyColor: '#5cc98a', bigSellColor: '#f05d46', bigStyle: 0, bigFill: 16, bigLine: 1.8, bigSize: 16,
 }
 
 export interface ParamField {
@@ -53,6 +66,8 @@ export interface ParamField {
   bool?: boolean
   /** colore, salvato come #rrggbb */
   color?: boolean
+  /** scelta tra poche voci, salvata come numero */
+  options?: { v: number; label: string }[]
 }
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
@@ -78,6 +93,24 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
       { key: 'pvLowColor', label: 'Colore swing low', min: 0, max: 0, step: 0, color: true },
     ],
     note: 'Come ta.pivothigh e ta.pivotlow di TradingView. Un pivot compare solo quando sono chiuse le candele a destra: con 5 arriva 5 candele dopo il massimo o il minimo.',
+  },
+  bigTrades: {
+    title: 'Big trades',
+    fields: [
+      { key: 'bigMult', label: 'Soglia', hint: 'Volte la soglia della coppia (automatica o fissa)', min: 1, max: 50, step: 0.5, suffix: '×' },
+      { key: 'bigMinUsd', label: 'Valore minimo', hint: 'Importo fisso per bolla, uguale per tutte le coppie (0 = non usato)', min: 0, max: 10_000_000, step: 10_000, suffix: 'USD', int: true },
+      { key: 'bigBuys', label: 'Mostra gli acquisti a mercato', min: 0, max: 1, step: 1, bool: true },
+      { key: 'bigSells', label: 'Mostra le vendite a mercato', min: 0, max: 1, step: 1, bool: true },
+      { key: 'bigLabels', label: 'Scrivi l’importo accanto alle bolle più grandi', min: 0, max: 1, step: 1, bool: true },
+      { key: 'bigBuyColor', label: 'Colore acquisti', min: 0, max: 0, step: 0, color: true },
+      { key: 'bigSellColor', label: 'Colore vendite', min: 0, max: 0, step: 0, color: true },
+      { key: 'bigStyle', label: 'Stile', min: 0, max: 3, step: 1, int: true,
+        options: [{ v: 0, label: 'Anello' }, { v: 1, label: 'Contorno' }, { v: 2, label: 'Piena' }, { v: 3, label: 'Torta' }] },
+      { key: 'bigFill', label: 'Riempimento', hint: 'Opacità dell’interno delle bolle', min: 0, max: 100, step: 5, suffix: '%', int: true },
+      { key: 'bigLine', label: 'Spessore del bordo', min: 0.5, max: 5, step: 0.5, suffix: 'px' },
+      { key: 'bigSize', label: 'Grandezza massima', hint: 'Raggio della bolla più grande', min: 6, max: 40, step: 1, suffix: 'px', int: true },
+    ],
+    note: 'Stili: Anello = interno tenue e bordo diviso tra acquisti e vendite; Contorno = solo il bordo; Piena = interno pieno del colore prevalente; Torta = interno diviso in fette di acquisti e vendite. Vale il filtro più severo tra soglia e valore minimo. La soglia della coppia è scritta in cima al Nastro; automatica o fissa si sceglie in Impostazioni → Order flow. Lo storico registrato arriva già filtrato alla soglia della coppia, quindi un filtro più basso non si può avere.',
   },
   ema: {
     title: 'EMA',

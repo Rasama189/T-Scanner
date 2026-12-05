@@ -1398,6 +1398,13 @@
   align-items: center;
   gap: 8px;
 }
+.ind-param-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+.ind-param-opts .seg button { flex: 1; }
 .ind-param-row {
   display: grid;
   grid-template-columns: 1fr 110px;

@@ -339,6 +339,13 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
       </div>
       {spec.fields.map((f) => f.bool ? (
         <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
+      ) : f.options ? (
+        <div key={f.key} className="ind-param-opts">
+          <span>{f.label}</span>
+          <div className="seg full">
+            {f.options.map((o) => <button key={o.v} className={params[f.key] === o.v ? 'on' : ''} onClick={() => onChange({ ...params, [f.key]: o.v })}>{o.label}</button>)}
+          </div>
+        </div>
       ) : f.color ? (
         <label key={f.key} className="ind-param-row">
           <span><span>{f.label}</span><span className="faint">{String(params[f.key]).toUpperCase()}</span></span>
@@ -350,7 +357,7 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
       ))}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
-        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool && !f.color).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
+        <span className="faint">Predefiniti: {spec.fields.filter((f) => !f.bool && !f.color && !f.options).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
         <button className="btn sm ghost" disabled={isDefault}
           onClick={() => onChange({ ...params, ...Object.fromEntries(spec.fields.map((f) => [f.key, DEFAULT_PARAMS[f.key]])) })}>Ripristina</button>
       </div>
