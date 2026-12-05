@@ -33,7 +33,7 @@ from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profile
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
               "1W": "1Wutc"}
 from backend.storage.db import db
-from backend.storage.orderflow import recorder
+from backend.storage.orderflow import BIG_HIST_MAX, keep_largest, recorder
 
 from logging.handlers import RotatingFileHandler
 
@@ -333,9 +333,10 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
                     if t["inst"] == inst and t["entry_ts"] >= start],
         "big_threshold": big_thr,
         "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
-        # il grafico disegna solo i big trade sopra la soglia: quelli più piccoli erano MB di dati inutili
-        "big": await asyncio.to_thread(recorder.big_trades, inst, start, now_ms() + 1,
-                                       max(100.0, big_thr)) if bar == "3m" else [],
+        # il grafico disegna solo i big trade sopra la soglia (quelli più piccoli erano MB di dati inutili), su ogni
+        # timeframe; sui timeframe lunghi restano i BIG_HIST_MAX più grandi, così le bolle non coprono il grafico
+        "big": keep_largest(await asyncio.to_thread(recorder.big_trades, inst, start, now_ms() + 1,
+                                                    max(100.0, big_thr)), BIG_HIST_MAX),
     }
 
 

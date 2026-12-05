@@ -72,6 +72,16 @@ def bin_book(bk: dict, step: float, depth_pct: float = 0.03) -> dict:
     return out
 
 
+BIG_HIST_MAX = 3000  # big trade storici mandati al grafico, al massimo
+
+
+def keep_largest(rows: list[dict], n: int) -> list[dict]:
+    """Le n esecuzioni più grandi per valore, rimesse in ordine di tempo (tutte se sono già meno di n)."""
+    if len(rows) <= n:
+        return rows
+    return sorted(sorted(rows, key=lambda r: r["usd"], reverse=True)[:n], key=lambda r: r["ts"])
+
+
 class Recorder:
     def __init__(self):
         self.buf: list[tuple] = []
