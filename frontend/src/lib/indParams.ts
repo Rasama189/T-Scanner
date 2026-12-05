@@ -325,7 +325,24 @@ let cur: IndParams = { ...DEFAULT_PARAMS }
 export const P = () => cur
 
 export function setParams(p: Partial<IndParams> | undefined) {
-  cur = { ...DEFAULT_PARAMS, ...(p ?? {}) }
+  cur = cleanParams(p)
+}
+
+/** Valori salvati ripuliti: un numero non valido (vuoto, NaN, testo) o un colore sbagliato tornano al predefinito,
+ * così un campo scritto male non spegne un indicatore. */
+export function cleanParams(p: Partial<IndParams> | undefined): IndParams {
+  const out: any = { ...DEFAULT_PARAMS }
+  for (const [k, v] of Object.entries(p ?? {})) {
+    const def = (DEFAULT_PARAMS as any)[k]
+    if (def === undefined) continue
+    if (typeof def === 'number') {
+      const n = typeof v === 'number' ? v : Number(v)
+      if (v !== null && v !== '' && Number.isFinite(n)) out[k] = n
+    } else if (typeof def === 'string') {
+      if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) out[k] = v
+    }
+  }
+  return out
 }
 
 export function clampParam(f: ParamField, v: number) {

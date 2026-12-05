@@ -3,7 +3,7 @@ import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Ruler, S
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { chart as store, loadChart, loadReplayHistory, setEmaLen } from '../lib/chartData'
-import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, setParams, type IndParams } from '../lib/indParams'
+import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
@@ -32,7 +32,7 @@ export function ChartPanel() {
   const [bar, setBar] = useState('3m')
   const [ind, setInd] = useState<Indicators>(() => {
     const saved = JSON.parse(localStorage.getItem('indicators') || '{}')
-    return { ...DEFAULT_IND, ...saved, params: { ...DEFAULT_PARAMS, ...(saved.params ?? {}) } }
+    return { ...DEFAULT_IND, ...saved, params: cleanParams(saved.params) }
   })
   // i calcoli degli indicatori leggono i parametri correnti; l'EMA del grafico si ricalcola se cambia la lunghezza
   setParams(ind.params)
@@ -353,7 +353,7 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
         </label>
       ) : (
         <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={Number(params[f.key])}
-          onCommit={(v) => onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
+          onCommit={(v) => Number.isFinite(v) && onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
       ))}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">

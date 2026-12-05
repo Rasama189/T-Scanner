@@ -636,25 +636,40 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
           gu.fillRect(x0, Math.min(yE, y2), width - x0, Math.abs(y2 - yE))
         }
       }
-      if (L.heatmap) {
+      // ogni livello per conto suo: se uno va in errore gli altri si disegnano lo stesso (prima un errore spegneva
+      // tutto quello che veniva dopo: bolle, liquidazioni, pivot…)
+      const layer = (name: string, fn: () => void) => {
+        try {
+          fn()
+        } catch (err) {
+          gu.globalAlpha = go.globalAlpha = 1
+          gu.setLineDash([])
+          go.setLineDash([])
+          if (!layerErr.has(name)) {
+            layerErr.add(name)
+            console.error(`Indicatore ${name} non disegnato`, err)
+          }
+        }
+      }
+      if (L.heatmap) layer('heatmap', () => {
         // con il footprint visibile la heatmap resta sullo sfondo, per non coprire i numeri
         gu.globalAlpha = fpOn ? 0.3 : vfpOn ? 0.55 : 1
         drawHeatmap(gu, d, m)
         gu.globalAlpha = 1
-      }
-      if (L.zones || L.walls) drawZonesAndWalls(gu, d, m, L)
-      if (L.profile || L.deltaProfile || L.tpo || L.anchored) drawProfiles(gu, d, m, L)
-      if (L.sessionStats) drawSessionLines(gu, d, m)
-      if (L.footprint && d.barMs <= 1_800_000) drawFootprint(go, d, m, L.fpMode, cc)
-      else if (L.volFootprint && d.barMs <= 1_800_000) drawVolumeFootprint(go, d, m, cc)
-      if (L.bigTrades) drawBigTrades(go, d, m, d.bigThreshold || bigRef.current)
-      if (L.icebergs) drawIcebergs(go, d, m)
-      if (L.divergences || L.effort) drawDivergencesAndEffort(go, d, m, L)
-      if (L.vwapBands) drawVwapBands(gu, d, m)
-      if (L.prevDay) drawPrevDay(gu, d, m)
-      if (L.alphaTrend) drawAlphaTrend(gu, d, m)
-      if (L.pivots) drawPivots(go, d, m)
-      if (L.liquidations) drawLiquidations(go, d, m)
+      })
+      if (L.zones || L.walls) layer('liquidità', () => drawZonesAndWalls(gu, d, m, L))
+      if (L.profile || L.deltaProfile || L.tpo || L.anchored) layer('profili', () => drawProfiles(gu, d, m, L))
+      if (L.sessionStats) layer('sessione', () => drawSessionLines(gu, d, m))
+      if (L.footprint && d.barMs <= 1_800_000) layer('footprint', () => drawFootprint(go, d, m, L.fpMode, cc))
+      else if (L.volFootprint && d.barMs <= 1_800_000) layer('volume footprint', () => drawVolumeFootprint(go, d, m, cc))
+      if (L.bigTrades) layer('big trades', () => drawBigTrades(go, d, m, d.bigThreshold || bigRef.current))
+      if (L.icebergs) layer('iceberg', () => drawIcebergs(go, d, m))
+      if (L.divergences || L.effort) layer('divergenze', () => drawDivergencesAndEffort(go, d, m, L))
+      if (L.vwapBands) layer('bande VWAP', () => drawVwapBands(gu, d, m))
+      if (L.prevDay) layer('livelli di ieri', () => drawPrevDay(gu, d, m))
+      if (L.alphaTrend) layer('AlphaTrend', () => drawAlphaTrend(gu, d, m))
+      if (L.pivots) layer('pivot', () => drawPivots(go, d, m))
+      if (L.liquidations) layer('liquidazioni', () => drawLiquidations(go, d, m))
       drawDrawings(go, m, drawings.get(), pending.current, d.instrument?.tickSz)
     }
     frame()
@@ -1238,6 +1253,8 @@ function sltpTitle(kind: 'sl' | 'tp', price: number, pos: { side: string; entry:
   const roe = pos.margin ? pnl / pos.margin : 0
   return `${kind === 'sl' ? 'Stop' : 'Target'} ${signed(pnl, 2)} USDT (${fmtPct(roe, 1)})`
 }
+
+const layerErr = new Set<string>()
 
 function toBar(c: { ts: number; o: number; h: number; l: number; c: number }) {
   return { time: T(c.ts), open: c.o, high: c.h, low: c.l, close: c.c }
