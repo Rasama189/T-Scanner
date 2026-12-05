@@ -123,12 +123,17 @@ export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
     const x1 = m.xt(endTs)
     if (x0 == null || x1 == null || x1 < 0 || x0 > m.width) continue
     const w = Math.max(1, x1 - x0 + 0.6)
-    for (const side of [c.b, c.a]) {
-      for (const [p, s] of side) {
-        if (p < m.pMin - c.step || p > m.pMax + c.step) continue
-        const y0 = m.y(p + c.step)
+    // fasce fini vicino al prezzo, fasce larghe (fs) fino a ±10%: la quantità delle larghe si divide per quante
+    // fasce fini contengono, così il colore misura la stessa densità di liquidità
+    const fs = c.fs || c.step
+    for (const [side, st] of [[c.b, c.step], [c.a, c.step], [c.fb ?? [], fs], [c.fa ?? [], fs]] as const) {
+      const per = st / c.step
+      for (const [p, s0] of side) {
+        if (p < m.pMin - st || p > m.pMax + st) continue
+        const y0 = m.y(p + st)
         const y1 = m.y(p)
         if (y0 == null || y1 == null) continue
+        const s = s0 / per
         const t = Math.pow(Math.min(1, s / ref), gamma)
         if (t < cut) continue
         g.fillStyle = HEAT[Math.round(t * 63)]

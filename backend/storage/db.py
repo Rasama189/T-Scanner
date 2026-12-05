@@ -146,7 +146,8 @@ class DB:
         self.x("DELETE FROM of_fp1m WHERE t < ?", (cutoff,))
         self.x("DELETE FROM of_orders WHERE ts < ?", (cutoff,))
         self.x("DELETE FROM of_min WHERE t < ?", (cutoff,))
-        self.x("DELETE FROM of_book WHERE ts < ?", (cutoff,))
+        # fotografie del book: solo gli ultimi giorni (la heatmap ne mostra poche ore, e da ±10% pesano)
+        self.x("DELETE FROM of_book WHERE ts < ?", (max(cutoff, int(time.time() * 1000) - 2 * 86_400_000),))
         self.x("DELETE FROM liquidations WHERE ts < ?", (cutoff,))
 
 

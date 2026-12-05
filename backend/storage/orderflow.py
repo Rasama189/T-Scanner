@@ -18,7 +18,9 @@ from backend.storage.db import db
 
 BOOK_SNAPSHOT_MS = 5000
 FULL_BOOK_EVERY = 3.0  # secondi tra due letture del book completo (REST) per la heatmap
-HEAT_DEPTH = 0.012  # la heatmap copre ±1,2% dal prezzo medio
+HEAT_NEAR = 0.012  # fasce fini fino a ±1,2% dal prezzo medio
+HEAT_DEPTH = 0.10  # la heatmap arriva a ±10%, con fasce larghe HEAT_FAR_MULT volte oltre HEAT_NEAR
+HEAT_FAR_MULT = 5
 CANDLE_MS = 180_000
 MIN_MS = 60_000
 ORDER_MIN_USD = 50.0  # ordini più piccoli non servono né ai big trades né alla soglia automatica (minimo 250 USDT)
@@ -69,6 +71,29 @@ def merge_books(ws: dict, full: dict | None) -> dict:
     asks = {p: s for p, s in full["asks"].items() if p > hi}
     asks.update(ws["asks"])
     return {"bids": bids, "asks": asks, "ts": ws["ts"]}
+
+
+def bin_book_wide(bk: dict, step: float, near_pct: float = HEAT_NEAR, depth_pct: float = HEAT_DEPTH,
+                  far_mult: int = HEAT_FAR_MULT) -> dict:
+    """Come bin_book fino a ±near_pct (fasce di step), poi fino a ±depth_pct in fasce di step × far_mult
+    ("fb"/"fa", fascia "fs"): così la heatmap copre ±10% senza riempire il database."""
+    out = bin_book(bk, step, near_pct)
+    if not bk["bids"] or not bk["asks"]:
+        return out
+    fs = step * far_mult
+    mid = (max(bk["bids"]) + min(bk["asks"])) / 2
+    n_lo, n_hi = mid * (1 - near_pct), mid * (1 + near_pct)
+    lo, hi = mid * (1 - depth_pct), mid * (1 + depth_pct)
+    for key, levels, fn, inside in (("fb", bk["bids"], math.floor, lambda p: lo <= p < n_lo),
+                                    ("fa", bk["asks"], math.ceil, lambda p: n_hi < p <= hi)):
+        acc: dict[float, float] = {}
+        for px, sz in levels.items():
+            if inside(px):
+                b = round(fn(px / fs) * fs, 10)
+                acc[b] = acc.get(b, 0.0) + sz
+        out[key] = sorted(([p, round(s, 6)] for p, s in acc.items()), key=lambda x: x[0], reverse=key == "fb")
+    out["fs"] = fs
+    return out
 
 
 def bin_book(bk: dict, step: float, depth_pct: float = 0.03) -> dict:
@@ -167,7 +192,7 @@ class Recorder:
             return
         fb = self.full.get(inst)
         wide = merge_books(bk, fb if fb and bk["ts"] - fb["ts"] < 30_000 else None)
-        binned = bin_book(wide, step, HEAT_DEPTH)
+        binned = bin_book_wide(wide, step)
         if push:
             self.last_book_push = now
             bids = sorted(bk["bids"].items(), key=lambda x: -x[0])[:40]
@@ -411,7 +436,7 @@ class Recorder:
         return [list(r) for r in reversed(rows)]
 
     @staticmethod
-    def heatmap(inst: str, start: int, end: int, max_cols: int = 1500) -> list[dict]:
+    def heatmap(inst: str, start: int, end: int, max_cols: int = 1000) -> list[dict]:
         rows = db.conn.execute("SELECT ts,step,data FROM of_book WHERE inst=? AND ts>=? AND ts<? ORDER BY ts",
                                (inst, start, end)).fetchall()
         if len(rows) > max_cols:

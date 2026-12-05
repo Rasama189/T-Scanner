@@ -300,7 +300,7 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
       pctF('hmMin', 'Nascondi sotto', 'Quote del book più piccole di questa percentuale del riferimento', 0, 90),
       { key: 'hmRef', label: 'Contrasto', hint: 'Percentile usato come “massimo”: più basso = più colori accesi', min: 50, max: 100, step: 1, suffix: '°', int: true },
       pctF('hmAlpha', 'Opacità', undefined, 10, 100)],
-    note: 'Termica: blu poca liquidità, giallo e arancio tanta, rosso e bianco i blocchi più grandi. Copre ±1,2% dal prezzo, dal book completo di OKX letto ogni 3 secondi; lo storico registrato prima di oggi copre solo pochi livelli vicino al prezzo.',
+    note: 'Termica: blu poca liquidità, giallo e arancio tanta, rosso e bianco i blocchi più grandi. Copre ±10% dal prezzo (fasce fini fino a ±1,2%, più larghe oltre), dal book completo di OKX letto ogni 3 secondi; lo storico registrato prima di oggi copre solo pochi livelli vicino al prezzo.',
   },
   walls: { title: 'Muri di liquidità', fields: [col('wallBidColor', 'Colore lato acquisti (bid)'), col('wallAskColor', 'Colore lato vendite (ask)'), width('wallWidth', 'Spessore', 6), yes('wallLabels', 'Scrivi la quantità')] },
   zones: { title: 'Zone di liquidità', fields: [col('zoneBidColor', 'Colore lato acquisti (bid)'), col('zoneAskColor', 'Colore lato vendite (ask)'), pctF('zoneAlpha', 'Riempimento', undefined, 0, 40), yes('zoneLabels', 'Scrivi “zona liquidità”')] },

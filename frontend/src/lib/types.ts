@@ -252,6 +252,10 @@ export interface HeatCol {
   step: number
   b: [number, number][]
   a: [number, number][]
+  /** fasce larghe (fs) oltre ±1,2% fino a ±10% dal prezzo */
+  fb?: [number, number][]
+  fa?: [number, number][]
+  fs?: number
 }
 
 export type Trade = [number, number, number, number] // ts, px, sz (base), lato (+1 acquisto aggressore)

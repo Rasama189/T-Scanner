@@ -261,7 +261,7 @@ link.on('of_book', (b) => {
   }
   if (b.ts - lastHeat >= 1000) {
     lastHeat = b.ts
-    data.heat.push({ ts: b.ts, step: b.step, b: b.heat.b, a: b.heat.a })
+    data.heat.push({ ts: b.ts, step: b.step, b: b.heat.b, a: b.heat.a, fb: b.heat.fb, fa: b.heat.fa, fs: b.heat.fs })
     if (data.heat.length > 6000) data.heat.splice(0, data.heat.length - 6000)
   }
   notify()
