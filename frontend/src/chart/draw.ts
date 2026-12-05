@@ -615,6 +615,7 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const list = [...groups.values()].sort((a, b) => b.usd - a.usd)
   // etichetta solo sui gruppi più grandi in vista
   const labelMin = list[Math.min(list.length, 6) - 1].usd
+  const maxUsd = list[0].usd
   const hex = (v: string, def: string) => rgbaPrefix(/^#[0-9a-f]{6}$/i.test(v) ? v : def)
   const cBuy = hex(prm.bigBuyColor, '#5cc98a')
   const cSell = hex(prm.bigSellColor, '#f05d46')
@@ -631,7 +632,9 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
     const x = zoomed ? m.xt(gr.tv / gr.usd) : m.x(gr.k)
     const y = m.y(gr.pv / gr.usd)
     if (x == null || y == null) continue
-    const r = Math.max(3.5, Math.min(rMax, Math.sqrt(gr.usd / threshold) * 3.5))
+    // area proporzionale all'importo, rispetto alla bolla più grande in vista (prima tutte quelle oltre ~20× la
+    // soglia toccavano il raggio massimo: 1M e 4M sembravano uguali)
+    const r = Math.max(3.5, rMax * Math.sqrt(gr.usd / maxUsd))
     const buyShare = gr.buy / gr.usd
     const dom = buyShare >= 0.5 ? cBuy : cSell
     const strong = gr.usd >= labelMin
