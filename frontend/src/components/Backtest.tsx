@@ -536,7 +536,4 @@ function Running({ prog }: { prog: Prog | null }) {
 }
 
 /** Apre il backtest dalla barra in alto. */
-export function openBacktest() {
-  setState({ backtestOpen: true })
-}
 

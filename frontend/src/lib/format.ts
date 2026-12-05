@@ -107,9 +107,3 @@ export function instKind(inst: string) {
 }
 
 // offset UTC → ora italiana per l'asse del grafico (lightweight-charts lavora in UTC)
-export function romeOffsetSec(ts: number) {
-  const d = new Date(ts)
-  const s = d.toLocaleString('en-US', { timeZone: 'Europe/Rome', hour12: false })
-  const local = Date.parse(s + ' UTC')
-  return Math.round((local - Math.floor(ts / 1000) * 1000) / 1000)
-}

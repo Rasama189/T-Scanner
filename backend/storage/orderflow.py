@@ -205,8 +205,8 @@ class Recorder:
                  (inst, bk["ts"], step, json.dumps(binned, separators=(",", ":"))))
 
     async def full_book_loop(self):
-        """Legge il book completo della coppia aperta ogni pochi secondi: la heatmap copre così ±1,2% dal prezzo,
-        non solo i pochi dollari del canale in diretta."""
+        """Legge il book completo della coppia aperta ogni pochi secondi: la heatmap copre così fino a ±10% dal prezzo
+        (entro i 5000 livelli per lato di OKX), non solo i pochi dollari del canale in diretta."""
         from backend.okx.rest import rest
         while True:
             await asyncio.sleep(FULL_BOOK_EVERY)

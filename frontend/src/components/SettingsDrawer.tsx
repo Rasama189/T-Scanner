@@ -10,7 +10,6 @@ import { Seg } from './ui'
 export function SettingsDrawer() {
   const open = useStore((s) => s.settingsOpen)
   const s = useStore((st) => st.settings)
-  const [token, setToken] = useState('')
   const [reset, setReset] = useState<string | null>(null)
   const close = () => setState({ settingsOpen: false })
   useEffect(() => {
@@ -109,14 +108,6 @@ export function SettingsDrawer() {
             <p className="muted set-p">
               Le news arrivano gratis, senza chiavi, da Google News e dai feed di CoinDesk, Cointelegraph, Decrypt, The Block e CryptoSlate. Restano solo i titoli che nominano la moneta (per nome completo o ticker) nelle ultime 24 ore.
             </p>
-            <p className="faint set-p">
-              CryptoPanic ora è solo a pagamento (dal piano Growth). Se un giorno lo attivi, incolla qui il suo auth_token: aggiunge le sue news e il sentiment. Non serve per usare il programma.
-            </p>
-            <div className="row-actions">
-              <input className="input" type="password" placeholder={s.cryptopanic_token_set ? 'Token salvato · incolla per sostituirlo' : 'Token CryptoPanic (facoltativo, a pagamento)'} value={token} onChange={(e) => setToken(e.target.value)} />
-              <button className="btn" disabled={!token.trim()} onClick={async () => { await save({ cryptopanic_token: token.trim() }); setToken(''); toast({ kind: 'info', title: 'Token salvato' }, 2500) }}>Salva</button>
-              {s.cryptopanic_token_set && <button className="btn ghost" onClick={() => save({ cryptopanic_token: '' })}>Rimuovi</button>}
-            </div>
           </section>
 
           <section className="set-group">

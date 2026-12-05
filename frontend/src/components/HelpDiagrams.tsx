@@ -529,10 +529,10 @@ function Heatmap() {
   ]
   const price: [number, number][] = [[10, 56], [50, 55.6], [90, 56.3], [130, 56.8], [160, 57.8], [190, 58.6], [215, 59.2], [245, 60.2], [275, 60.8], [300, 60.4], [330, 60.85], [360, 60.3], [390, 60.6]]
   return (
-    <Frame caption="Heatmap: gli ordini in attesa nel book nel tempo. Più chiaro = più quantità a quel prezzo.">
+    <Frame caption="Heatmap: gli ordini in attesa nel book nel tempo. Dal blu al giallo, arancio e rosso = più quantità a quel prezzo.">
       {bands.map((b, i) => (
         <rect key={i} x={b.from} y={y(b.p + 0.35)} width={b.to - b.from} height={y(b.p) - y(b.p + 0.35)}
-          fill={b.s > 0.75 ? 'rgba(250,240,214,0.55)' : b.s > 0.5 ? 'rgba(240,180,60,0.42)' : 'rgba(176,82,28,0.35)'} />
+          fill={b.s > 0.75 ? 'rgba(232,48,24,0.7)' : b.s > 0.5 ? 'rgba(250,148,34,0.6)' : b.s > 0.35 ? 'rgba(246,226,84,0.5)' : 'rgba(52,178,226,0.45)'} />
       ))}
       <Path pts={price.map(([xx, p]) => [xx, y(p)])} color={BONE} width={1.8} />
       <Note x={215} y={y(58.7)} tx={240} ty={150} text={['Livello consumato: il prezzo', 'lo ha rotto davvero']} />

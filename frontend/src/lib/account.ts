@@ -7,4 +7,3 @@ export function activeAccount(s: State): AccountName {
   return s.trading === 'okx_real' ? 'okx_real' : 'live'
 }
 
-export const isReal = (a: string) => a === 'okx_real'

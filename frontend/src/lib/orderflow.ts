@@ -367,8 +367,10 @@ export function effort(candles: Candle[], n = P().effortN): number[] {
 }
 
 /** Zone di liquidità: fasce con quantità in attesa persistentemente alta nella heatmap. */
-export function liquidityZones(cols: HeatCol[], lookback = P().zonesMin * 12) {
-  const recent = cols.slice(-lookback)
+export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin) {
+  // per tempo, non per numero di colonne: lo storico ha un'istantanea ogni 5 s, la diretta una al secondo
+  const lastTs = cols.length ? cols[cols.length - 1].ts : 0
+  const recent = cols.filter((c) => c.ts >= lastTs - minutes * 60_000)
   if (recent.length < 10) return []
   const step = recent[recent.length - 1].step
   const acc = new Map<number, { sum: number; side: number }>()

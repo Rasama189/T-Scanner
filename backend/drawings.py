@@ -129,10 +129,6 @@ class Drawings:
         self.items[inst] = [x for x in self.items.get(inst, []) if x["id"] != id]
         self._changed(inst)
 
-    def clear(self, inst: str) -> None:
-        self.items.pop(inst, None)
-        self._changed(inst)
-
     def _on_ticker(self, inst: str, t: dict) -> None:
         arr = self.items.get(inst)
         if not arr:
@@ -178,8 +174,3 @@ async def cmd_drawing_delete(inst: str, id: str):
     drawings.delete(inst, id)
     return True
 
-
-@hub.command("drawings_clear")
-async def cmd_drawings_clear(inst: str):
-    drawings.clear(inst)
-    return True

@@ -3,10 +3,6 @@ import { getState, setState, toast } from './store'
 import { link } from './ws'
 import { shortInst } from './format'
 
-export function isFavorite(inst: string) {
-  return getState().settings?.favorites?.includes(inst) ?? false
-}
-
 export async function toggleFavorite(inst: string) {
   const s = getState().settings
   if (!s) return

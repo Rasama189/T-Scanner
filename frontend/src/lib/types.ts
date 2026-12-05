@@ -18,7 +18,6 @@ export interface NewsItem {
   source: string
   ts: number
   url: string
-  sentiment: string | null
   provider: string
 }
 
@@ -159,7 +158,6 @@ export interface FavState {
 
 export interface Settings {
   favorites: string[]
-  cryptopanic_token_set: boolean
   quote_ccys: string[]
   excluded_instruments: string[]
   paper: {

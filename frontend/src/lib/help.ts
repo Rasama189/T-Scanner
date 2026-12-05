@@ -3,7 +3,7 @@
 
 export interface Help {
   title: string
-  kind: 'prezzo' | 'registrato' | 'stima' | 'sessione' | 'diretta'
+  kind: 'prezzo' | 'registrato' | 'book' | 'stima' | 'sessione' | 'diretta'
   what: string
   read: string[]
   use: string[]
@@ -13,6 +13,7 @@ export interface Help {
 export const KIND_LABEL: Record<Help['kind'], string> = {
   prezzo: 'Dalle candele',
   registrato: 'Dai trade registrati',
+  book: 'Dal book registrato',
   stima: 'Stima',
   sessione: 'Dalla sessione',
   diretta: 'In tempo reale',
@@ -51,7 +52,7 @@ export const HELP: Record<string, Help> = {
       'Ritorno al VWAP 1h: il VWAP è il target. Il segnale scatta quando una candela si allontana oltre 2 ATR dal VWAP e chiude girando verso di lui.',
       'Nelle prime ore dopo le 00:00 UTC il VWAP è ancora giovane: il Ritorno al VWAP non dà segnali nelle prime 2 ore della sessione.',
     ],
-    limits: 'Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
+    limits: 'Riparte ogni giorno, quindi non compare con candele giornaliere e settimanali. Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
   },
   volume: {
     title: 'Volume',
@@ -64,7 +65,7 @@ export const HELP: Record<string, Help> = {
     ],
     use: [
       '3 soldati/corvi 15m e ORB New York vogliono un volume almeno 1,5 volte la media delle 20 candele precedenti sulla candela del segnale: senza volume il pattern o il breakout valgono poco.',
-      'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di USDT spread e slittamento mangiano buona parte del vantaggio misurato nel backtest.',
+      'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di dollari spread e slittamento mangiano buona parte del vantaggio misurato nel backtest.',
     ],
   },
   markers: {
@@ -128,14 +129,14 @@ export const HELP: Record<string, Help> = {
       'Bid/Ask: in ogni colonna, casella rossa a sinistra = vendite a mercato, casella verde a destra = acquisti a mercato, per livello (intestazione VEND. / ACQ. in cima). Più la casella è accesa, più volume. La candela sta sul bordo sinistro della colonna e si ingrossa quando zoomi.',
       'Con il footprint visibile la heatmap resta attenuata sullo sfondo, per non coprire i numeri.',
       'Bordo giallo: il POC della candela, il livello con più volume.',
-      'Bordo verde o rosso: squilibrio diagonale 3:1 — gli acquisti a un livello superano di 3 volte le vendite al livello sotto (o viceversa). Più squilibri in fila = una parte domina.',
+      'Bordo verde o rosso: squilibrio diagonale (3:1 di default, si cambia con “Modifica”) — gli acquisti a un livello superano di 3 volte le vendite al livello sotto (o viceversa). Più squilibri in fila = una parte domina.',
       'Modalità Volume: solo il totale per livello. Modalità Delta: acquisti meno vendite per livello, verde se prevalgono gli acquisti.',
     ],
     use: [
       'Sulla candela di un breakout dell’ORB New York o di un 3 soldati, squilibri in acquisto in fila (per un long) confermano che i compratori hanno spinto davvero; squilibri in vendita al massimo avvertono che qualcuno sta assorbendo.',
       'Nessun profilo usa il footprint in automatico: è un controllo visivo prima di premere “Entrato”.',
     ],
-    limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti e le coppie in posizione, finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom.',
+    limits: 'OKX non fornisce lo storico dei trade: il footprint esiste solo per i periodi registrati dal programma (lo vedi in alto a destra sul grafico). Il programma registra sempre la coppia aperta nel grafico, i preferiti, le posizioni seguite e quelle del conto Paper (fino a 40 coppie), finché è acceso. Le candele senza trade registrati restano candele normali, senza celle. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   volFootprint: {
     title: 'Volume footprint',
@@ -152,7 +153,7 @@ export const HELP: Record<string, Help> = {
       'Molto volume al massimo di una candela long, con barre del colore ribassista: qualcuno vende in forza lì; spesso quel prezzo fa da resistenza e può essere un target più vicino di quello del profilo.',
       'È un controllo visivo: nessun profilo lo usa in automatico.',
     ],
-    limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom.',
+    limits: 'Esiste solo per i periodi registrati (lo vedi in alto a destra sul grafico): le candele senza trade registrati restano candele normali. Si disegna con candele da 3, 5, 15 e 30 minuti (con 1h e oltre le celle sarebbero illeggibili); con 30m serve molto zoom. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   cvd: {
     title: 'Delta per candela e CVD',
@@ -168,12 +169,12 @@ export const HELP: Record<string, Help> = {
       'Nel test sui trade OKX (BTC, ETH, SOL, 92 giorni) aggiungere la conferma del delta al breakout della sessione di New York non ha migliorato i risultati: usalo come controllo, non come regola.',
       'Durante una posizione seguita, un CVD che si gira contro di te è un avviso precoce, prima che scatti lo stop.',
     ],
-    limits: 'Le candele senza trade registrati restano vuote nel pannello.',
+    limits: 'Le candele senza trade registrati restano vuote nel pannello. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   divergences: {
     title: 'Divergenze di delta',
     kind: 'registrato',
-    what: 'Segnala quando prezzo e CVD vanno in direzioni opposte. Il programma cerca massimi e minimi “a pivot” (più alti/bassi delle 3 candele prima e dopo) nella stessa sessione e li confronta con il CVD negli stessi punti.',
+    what: 'Segnala quando prezzo e CVD vanno in direzioni opposte. Il programma cerca massimi e minimi “a pivot” (più alti/bassi delle 3 candele prima e dopo; il numero si cambia con “Modifica”) nella stessa sessione e li confronta con il CVD negli stessi punti.',
     read: [
       'Linea rossa tratteggiata sopra due massimi, “div. ribassista”: il prezzo ha fatto un massimo più alto ma il CVD un massimo più basso. Gli acquisti si stanno esaurendo.',
       'Linea verde sotto due minimi, “div. rialzista”: minimo più basso del prezzo con CVD più alto. Le vendite si stanno esaurendo.',
@@ -182,23 +183,24 @@ export const HELP: Record<string, Help> = {
       'Una divergenza contraria appena prima di un segnale (ribassista prima di un long) è un motivo per entrare più piccolo o aspettare.',
       'Da sola non basta: nel test sui trade OKX una strategia di sola divergenza di CVD, con target al VWAP, perdeva (profit factor 0,34 in verifica). Per questo non è un profilo.',
     ],
-    limits: 'Un pivot è confermato solo 3 candele dopo, quindi la divergenza compare con un po’ di ritardo. Serve il CVD registrato su entrambi i punti.',
+    limits: 'Un pivot è confermato solo 3 candele dopo (o quante ne hai scelte), quindi la divergenza compare con un po’ di ritardo. Serve il CVD registrato su entrambi i punti.',
   },
   bigTrades: {
     title: 'Big trades',
     kind: 'registrato',
     what: 'Bolle sul grafico per le esecuzioni grandi. Trade dello stesso lato nello stesso millisecondo vengono uniti, perché sono un unico ordine a mercato che ha “mangiato” più livelli.',
     read: [
-      'Bolla verde: grande acquisto a mercato. Rossa: grande vendita. La grandezza cresce con l’importo in USDT (scritto dentro le bolle più grandi).',
+      'Bolla verde: grande acquisto a mercato. Rossa: grande vendita. La grandezza è in proporzione all’importo in dollari, rispetto alla bolla più grande in vista: una da 1 milione è più piccola di una da 4 (l’importo è scritto accanto alle più grandi).',
       'La soglia è automatica per ogni coppia: conta come big trade l’1% delle esecuzioni più grandi delle ultime 3 ore (con pochi dati, una stima dal volume delle 24 ore). Così funziona sia su BTC sia sulle monete piccole. La soglia in uso è scritta in cima al Nastro; in Impostazioni → Order flow puoi passare a una soglia fissa.',
-      'Zoomando indietro (candele strette) le bolle di ogni candela si uniscono in un solo cerchio: grande quanto il totale dei big trade, posto al loro prezzo medio, con l’anello verde per la quota di acquisti e rosso per le vendite. Zoomando avanti tornano le bolle singole.',
+      'Zoomando indietro (candele strette) le bolle di ogni candela si uniscono in un solo cerchio: grande quanto il totale dei big trade, posto al loro prezzo medio, con la quota di acquisti e di vendite mostrata secondo lo stile scelto (anello, contorno, piena o torta). Zoomando avanti tornano le bolle singole.',
+      'Con “Modifica” scegli soglia (multiplo di quella della coppia) o valore minimo in dollari, solo acquisti o solo vendite, colori, stile e grandezza.',
     ],
     use: [
       'Big trade a favore nella candela del segnale: qualcuno di grosso è entrato nella stessa direzione.',
       'Big trade contrari che non muovono il prezzo: c’è un compratore (o venditore) passivo che assorbe, spesso un livello che tiene.',
       'Nel test sui trade OKX seguire i big trade netti sull’1h con stop mobile è stato l’unico uso dell’order flow con un risultato positivo (profit factor 1,34 in verifica), ma su 3 coppie e pochi trade: non è un profilo, guardalo come conferma.',
     ],
-    limits: 'Sul grafico vedi tutte le grandi esecuzioni registrate per lo strumento aperto, anche delle ore precedenti (sotto un quarto della soglia non vengono caricate dallo storico). Solo con candele da 3 minuti per lo storico.',
+    limits: 'Su ogni timeframe vedi le grandi esecuzioni registrate per lo strumento aperto, anche delle ore precedenti: dallo storico arrivano solo quelle sopra la soglia della coppia (al massimo le 3000 più grandi), quindi un filtro più basso della soglia non si può avere. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   icebergs: {
     title: 'Iceberg (stima)',
@@ -211,7 +213,7 @@ export const HELP: Record<string, Help> = {
       'Un iceberg in vendita appena sopra un segnale long è un ostacolo vicino, prima del target a 2R del profilo: valuta di uscire prima.',
       'Un iceberg in acquisto sotto la tua entrata long è un riferimento per lo stop (subito sotto).',
     ],
-    limits: 'È una stima: OKX non pubblica i singoli ordini (dati MBO), quindi possono esserci falsi positivi, soprattutto su coppie poco liquide. Gli iceberg si rilevano solo mentre il grafico è aperto e non vengono salvati: ricaricando la pagina ripartono da zero.',
+    limits: 'È una stima: OKX non pubblica i singoli ordini (dati MBO), quindi possono esserci falsi positivi, soprattutto su coppie poco liquide. Gli iceberg si rilevano solo mentre il grafico è aperto e non vengono salvati: ricaricando la pagina ripartono da zero. Sugli X-Perp il book è quello dell’X-Perp ma i trade vengono dal perpetual USDT, molto più scambiato: lì la stima è poco affidabile.',
   },
   effort: {
     title: 'Sforzo sul volume (stima)',
@@ -268,12 +270,12 @@ export const HELP: Record<string, Help> = {
       'Con “Modifica” puoi portare il periodo a 15 minuti per vedere il range d’apertura dell’ORB New York (30 minuti dalle 9:30 NY = due periodi da 15).',
       'I single print sopra o sotto il prezzo attuale sono possibili target: il prezzo tende a tornare a riempirli.',
     ],
-    limits: 'Calcolato dalle candele, quindi con la loro risoluzione: compare solo con candele da 3 o 15 minuti (con 1h e 4h le mezz’ore non si distinguono).',
+    limits: 'Calcolato dalle candele, quindi con la loro risoluzione: compare con candele da 3 a 30 minuti (con 1h e oltre le mezz’ore non si distinguono).',
   },
   sessionStats: {
     title: 'Statistiche di sessione',
     kind: 'sessione',
-    what: 'Riquadro in alto a sinistra e linee azzurre tratteggiate. Initial balance (IB) = massimo e minimo della prima ora di sessione (00:00–01:00 UTC). Range = massimo e minimo del giorno. Chiusure su = percentuale di candele chiuse in rialzo. Estensione = di quante volte l’ampiezza dell’IB il prezzo è uscito sopra (↑) o sotto (↓).',
+    what: 'Riquadro in alto a sinistra e linee azzurre tratteggiate. Initial balance (IB) = massimo e minimo della prima ora di sessione (00:00–01:00 UTC; la durata si cambia con “Modifica”). Range = massimo e minimo del giorno. Chiusure su = percentuale di candele chiuse in rialzo. Estensione = di quante volte l’ampiezza dell’IB il prezzo è uscito sopra (↑) o sotto (↓).',
     read: [
       'Estensione bassa (sotto 1×) e prezzo dentro l’IB: giornata di equilibrio, laterale.',
       'Estensione oltre 1,5–2× da un lato: giornata di trend in quella direzione.',
@@ -283,27 +285,27 @@ export const HELP: Record<string, Help> = {
       'L’initial balance qui parte dalle 00:00 UTC. Nel test il breakout del range d’apertura funziona sulla sessione di New York (è il profilo ORB NY), non su quella UTC né su Londra: usa queste statistiche come contesto, non come segnale.',
       'Nelle giornate di trend (estensione oltre 1,5–2×) privilegia i segnali nella direzione dell’estensione; nelle giornate laterali i breakout falliscono più spesso.',
     ],
-    limits: 'Non disponibili con candele da 4 ore: la prima ora non si ricava da una candela così lunga.',
+    limits: 'Non disponibili con candele da 4 ore, giornaliere e settimanali: la prima ora non si ricava da candele così lunghe.',
   },
   heatmap: {
     title: 'Heatmap della liquidità',
-    kind: 'registrato',
-    what: 'Gli ordini in attesa nel book di OKX disegnati nel tempo: ogni colonna è un’istantanea del book (entro il 3% sopra e sotto il prezzo), ogni rettangolo una fascia di prezzo. Il colore va dalla fuliggine al giallo e al bianco al crescere della quantità in attesa.',
+    kind: 'book',
+    what: 'Gli ordini in attesa nel book di OKX disegnati nel tempo: ogni colonna è un’istantanea del book, ogni rettangolo una fascia di prezzo. Copre fino al 10% sopra e sotto il prezzo: fasce fini fino all’1,2%, 5 volte più larghe oltre. Il book completo viene letto ogni 3 secondi e unito al canale in diretta. Colori termici: blu = poca quantità in attesa, poi azzurro, giallo, arancio, rosso e bianco per i blocchi più grandi (in “Modifica” puoi tornare ai colori Brace e regolare contrasto, soglia e opacità).',
     read: [
-      'Strisce orizzontali chiare e continue: grossi ordini che restano lì, livelli che il mercato rispetta.',
+      'Strisce orizzontali calde (giallo, arancio, rosso) e continue: grossi ordini che restano lì, livelli che il mercato rispetta.',
       'Una striscia che sparisce appena il prezzo si avvicina: ordine finto o ritirato (“spoofing”), non fidarti.',
       'Una striscia che viene mangiata dal prezzo: il livello è stato rotto davvero.',
     ],
     use: [
-      'Se tra l’ingresso e il target del profilo c’è una striscia chiara contraria, è probabile che il prezzo si fermi lì: valuta un’uscita prima.',
+      'Se tra l’ingresso e il target del profilo c’è una striscia calda contraria, è probabile che il prezzo si fermi lì: valuta un’uscita prima.',
       'Uno stop appena dietro una striscia che resiste da tempo è più protetto. È un controllo visivo: senza storico del book non si può testare né usare nei profili.',
     ],
-    limits: 'Il programma salva un’istantanea ogni 5 secondi (più una al secondo in diretta) e solo per lo strumento aperto: la heatmap si riempie col tempo. All’apertura del grafico si caricano le ultime 6 ore registrate. Con il footprint visibile resta attenuata.',
+    limits: 'Il programma salva un’istantanea ogni 5 secondi (più una al secondo in diretta) e solo per lo strumento aperto, e le tiene 2 giorni: la heatmap si riempie col tempo. All’apertura del grafico si caricano le ultime 6 ore registrate. OKX dà al massimo 5000 livelli per lato: sui mercati molto fitti (per esempio i perpetual USDT) arrivano a circa ±2–3% dal prezzo, non a ±10%. Lo storico registrato prima di questa versione copre solo pochi livelli vicino al prezzo. Con il footprint visibile resta attenuata.',
   },
   walls: {
     title: 'Muri di liquidità',
-    kind: 'registrato',
-    what: 'Livelli del book attuale con una quantità oltre 4 volte la media. Sul grafico si guardano i 40 livelli più vicini per lato (linea spessa con la quantità, dall’ultima candela verso destra); nel DOM le righe visibili, in grassetto.',
+    kind: 'diretta',
+    what: 'Livelli del book attuale con una quantità oltre 4 volte la media (soglia modificabile con “Modifica”). Sul grafico si guardano i 40 livelli più vicini per lato (linea spessa con la quantità, dall’ultima candela verso destra); nel DOM le righe visibili, in grassetto.',
     read: [
       'Muro verde sotto il prezzo: grosso ordine in acquisto, possibile supporto. Muro rosso sopra: grosso ordine in vendita, possibile resistenza.',
     ],
@@ -316,14 +318,14 @@ export const HELP: Record<string, Help> = {
   zones: {
     title: 'Zone di liquidità (stima)',
     kind: 'stima',
-    what: 'Fasce di prezzo dove negli ultimi minuti registrati (fino a 360 istantanee della heatmap) la quantità in attesa è stata in media oltre 3 volte la mediana. Sono le zone che il book ha difeso con costanza, non un singolo ordine.',
+    what: 'Fasce di prezzo dove negli ultimi 30 minuti di heatmap (modificabile con “Modifica”) la quantità in attesa è stata in media oltre 3 volte la mediana. Sono le zone che il book ha difeso con costanza, non un singolo ordine.',
     read: [
       'Banda verde: zona difesa in acquisto. Banda rossa: zona difesa in vendita. Vengono mostrate le 6 più forti.',
     ],
     use: [
       'Buoni riferimenti per stop (dietro una zona a favore) e target (prima di una zona contraria), da confrontare con stop e target suggeriti dal profilo.',
     ],
-    limits: 'Versione nostra dell’idea di “zone” dei software di order flow. Serve un po’ di storico della heatmap.',
+    limits: 'Versione nostra dell’idea di “zone” dei software di order flow. Serve un po’ di storico della heatmap. Considera le fasce fini vicino al prezzo (entro circa l’1,2%).',
   },
   anchored: {
     title: 'Profilo ancorato',
@@ -350,19 +352,19 @@ export const HELP: Record<string, Help> = {
       'Sopra il prezzo trovi le offerte in vendita (Ask, rosse), sotto le richieste in acquisto (Bid, verdi). La riga tratteggiata è il prezzo attuale.',
       'Barre più lunghe = più quantità in attesa a quel prezzo. Righe in grassetto = muri, oltre 4 volte la media delle righe visibili.',
       'Colonna Scambiato: dove si è scambiato di più oggi (come un volume profile in piccolo).',
-      'Prezzo sottolineato: il tuo prezzo di ingresso paper. Prezzo giallo: un tuo ordine in attesa.',
+      'Prezzo sottolineato: il tuo prezzo di ingresso. Prezzo giallo: un tuo ordine in attesa.',
     ],
     use: [
-      'Clic su una casella Bid: ordine limite paper di acquisto a quel prezzo, con l’importo del ticket. Clic su Ask: vendita limite.',
+      'Clic su una casella Bid: ordine limite di acquisto a quel prezzo, con l’importo del ticket, sul conto scelto in alto (Paper o Reale). Clic su Ask: vendita limite. Sul conto Reale ogni ordine chiede conferma, e serve una chiave con il permesso Trade.',
       'Maiuscolo + clic: ordine stop a quel prezzo (per entrare in rottura o per uscire).',
       'Prima di un ingresso su segnale guarda se c’è un muro contrario a pochi tick: lascia poco spazio al trade.',
     ],
-    limits: 'Solo in tempo reale e per lo strumento aperto nel grafico: OKX non fornisce lo storico del book, quindi nel replay il DOM non c’è. Mostra le 40 migliori quotazioni per lato.',
+    limits: 'Solo in tempo reale e per lo strumento aperto nel grafico: OKX non fornisce lo storico del book, quindi nel replay il DOM non c’è. Mostra le 40 migliori quotazioni per lato. Il book è quello dello strumento aperto; la colonna Scambiato, per gli X-Perp, viene dal perpetual USDT della stessa moneta.',
   },
   tape: {
     title: 'Nastro (Time & Sales)',
     kind: 'diretta',
-    what: 'L’elenco delle esecuzioni man mano che avvengono: ora, prezzo, quantità e importo in USDT. Trade dello stesso lato nello stesso millisecondo sono uniti in una riga, perché sono un unico ordine a mercato. Sopra l’elenco: velocità del nastro e bilancio acquisti/vendite.',
+    what: 'L’elenco delle esecuzioni man mano che avvengono: ora, prezzo, quantità e importo in dollari. Trade dello stesso lato nello stesso millisecondo sono uniti in una riga, perché sono un unico ordine a mercato. Sopra l’elenco: velocità del nastro e bilancio acquisti/vendite.',
     read: [
       'Riga verde: qualcuno ha comprato a mercato. Riga rossa: ha venduto a mercato.',
       'Riga in grassetto con sfondo: big trade, cioè esecuzione sopra la soglia della coppia (scritta in cima al nastro, automatica o fissa).',
@@ -374,14 +376,14 @@ export const HELP: Record<string, Help> = {
       'Nastro che rallenta molto dopo un movimento: il movimento perde forza, spesso arriva una pausa.',
       'Molti big trade contrari che non muovono il prezzo: qualcuno assorbe dall’altra parte.',
     ],
-    limits: 'Solo in tempo reale per lo strumento aperto; all’apertura carica le ultime 400 esecuzioni registrate. Non disponibile nel replay.',
+    limits: 'Solo in tempo reale per lo strumento aperto; all’apertura carica le ultime 400 esecuzioni registrate. Non disponibile nel replay. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   liquidations: {
     title: 'Liquidazioni',
     kind: 'diretta',
-    what: 'Posizioni chiuse a forza da OKX perché il margine non bastava più. Arrivano dal canale pubblico delle liquidazioni di OKX, per tutti i perpetual, e il programma le salva sempre; all’apertura del grafico carica anche le ultime 100 dell’exchange. Ogni quadrato è una liquidazione al prezzo di fallimento della posizione.',
+    what: 'Posizioni chiuse a forza da OKX perché il margine non bastava più. Arrivano dal canale pubblico delle liquidazioni di OKX, per tutti i perpetual, e il programma le salva sempre; all’apertura del grafico carica anche le ultime 100 dell’exchange. Ogni quadrato è una liquidazione al prezzo di fallimento della posizione. OKX non pubblica liquidazioni per X-Perp e future: per loro si usano quelle del perpetual USDT della stessa moneta.',
     read: [
-      'Quadrato rosso: long liquidati, cioè vendite forzate. Quadrato verde: short liquidati, acquisti forzati. Più grande il quadrato, più grande l’importo (scritto dentro i più grandi).',
+      'Quadrato rosso: long liquidati, cioè vendite forzate. Quadrato verde: short liquidati, acquisti forzati. Il quadrato è in proporzione all’importo, rispetto alla liquidazione più grande in vista (scritto dentro i più grandi). Con “Modifica” scegli un importo minimo, solo un lato, colori e grandezza.',
       'Zoomando indietro si uniscono in un quadrato per candela; la tacca in basso mostra la quota del lato minoritario.',
       'Una fila di quadrati rossi in discesa è una cascata di liquidazioni: il prezzo scende perché i long vengono chiusi a forza, non per scelta.',
     ],
@@ -394,7 +396,7 @@ export const HELP: Record<string, Help> = {
   oi: {
     title: 'Open interest',
     kind: 'diretta',
-    what: 'Il valore totale dei contratti aperti sulla coppia, in USDT, da OKX (un punto ogni 5 minuti, l’ultimo aggiornato in diretta). Sta in un pannello sotto il grafico; in basso a sinistra un riquadro confronta l’ultima ora di open interest con il prezzo e scrive cosa significa.',
+    what: 'Il valore totale dei contratti aperti sulla coppia, in dollari, da OKX (un punto ogni 5 minuti, l’ultimo aggiornato in diretta). Sta in un pannello sotto il grafico; in basso a sinistra un riquadro confronta l’ultima ora di open interest con il prezzo e scrive cosa significa.',
     read: [
       'Prezzo su e OI su: entrano nuove posizioni long, il rialzo ha “benzina”.',
       'Prezzo su e OI giù: il rialzo viene dagli short che chiudono, è più fragile.',
@@ -405,7 +407,7 @@ export const HELP: Record<string, Help> = {
       'Prendi i breakout (ORB New York, Trend 1h) quando prezzo e open interest salgono insieme: entrano posizioni nuove.',
       'Un segnale long con OI in calo (solo short che chiudono) merita un target più vicino. È un controllo visivo: OKX dà solo circa 60 giorni di storico orario, non abbastanza per testarlo.',
     ],
-    limits: 'Lo storico copre le ultime 8 ore circa (100 punti da 5 minuti), poi si allunga finché il grafico resta aperto.',
+    limits: 'Lo storico copre le ultime 24 ore (288 punti da 5 minuti), poi si allunga finché il grafico resta aperto. Per X-Perp e future in USD è l’open interest del perpetual USDT della stessa moneta.',
   },
   vwapBands: {
     title: 'Bande del VWAP',

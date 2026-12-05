@@ -25,7 +25,7 @@ A personal tool, not a product for sale: one strategy, executed exactly and fast
 ## Operating Context
 
 - Long sessions with the dashboard open next to the exchange; notifications and sound pull attention back on new signals and exits.
-- Data from OKX public API v5 (REST + WebSocket) and news from CryptoPanic (free token, "Powered by CryptoPanic") with Google News RSS fallback.
+- Data from OKX public API v5 (REST + WebSocket) and news from Google News RSS and the RSS feeds of major crypto outlets (free, no keys).
 - Leo is an OKX Europe user (X-Perps, max 10x leverage); the scanner still covers all global perpetuals (confirmed 2026-12-01).
 
 ## Capabilities and Constraints
@@ -34,7 +34,7 @@ A personal tool, not a product for sale: one strategy, executed exactly and fast
 - Three zones: signals left, chart centre, account/positions right; side columns must collapse on a laptop screen.
 - Trades and book only for the instrument open in the chart; order-flow history exists only from when the program recorded it.
 - Out of scope for v1: equities, AI news summaries, real orders, signal filters (an empty filter panel is reserved).
-- Open: real OKX fee tier, VWAP volume unit (contracts vs base currency) to confirm against TradingView, CryptoPanic token not yet created.
+- Open: real OKX fee tier, VWAP volume unit (contracts vs base currency) to confirm against TradingView.
 
 ## Brand Commitments
 

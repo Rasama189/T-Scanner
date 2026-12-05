@@ -71,12 +71,6 @@ export async function deleteDrawing(id: string) {
   await link.call('drawing_delete', { inst, id })
 }
 
-export async function clearDrawings() {
-  const inst = state.inst
-  set({ items: [], selected: null })
-  await link.call('drawings_clear', { inst })
-}
-
 /** Prezzo della linea all'istante ts (la trendline continua verso destra). */
 export function linePrice(d: Drawing, ts: number): number | null {
   if (d.kind === 'hline') return d.price ?? null

@@ -36,12 +36,10 @@ Il programma lavora solo finché il PC è acceso e non in sospensione.
 
 Gratuite e senza chiavi: Google News più i feed RSS di CoinDesk, Cointelegraph, Decrypt, The Block e CryptoSlate. Restano solo i titoli delle ultime 24 ore che nominano la moneta, per nome completo (preso da CoinGecko, es. SOL → Solana) o per ticker in maiuscolo.
 
-CryptoPanic è diventato solo a pagamento: non serve. Se un giorno attivi un piano, incolla il suo `auth_token` in ⚙ Impostazioni → News per aggiungere le sue news e il sentiment. Il token resta in `data/config.json`, mai nel codice.
-
 ## Come si usa
 
 - **Preferiti.** Tocca la stella accanto a una coppia (nei segnali, accanto al nome nel grafico o nella ricerca strumenti). La scheda con la stella nella colonna sinistra mostra per ogni preferito prezzo, variazione da 00:00 UTC, se l'ultima chiusura è sopra o sotto il VWAP, la distanza EMA9/VWAP e l'ultimo segnale. Scrivendo nella ricerca di quella scheda puoi aggiungerne di nuovi. I preferiti sono salvati nel programma.
-- **Guida degli indicatori.** Nel menu "Indicatori" ogni voce ha un tasto **?**: spiega cos'è, come si legge, come usarlo con la strategia EMA9 × VWAP e i limiti. Con le frecce passi da un indicatore all'altro.
+- **Guida degli indicatori.** Nel menu "Indicatori" ogni voce ha un tasto **?**: spiega cos'è, come si legge, come usarlo con i profili segnale e i limiti. Con le frecce passi da un indicatore all'altro.
 - **Colonna sinistra · Segnali.** "Attivi" mostra i segnali dell'ultima candela chiusa; restano attivi fino alla chiusura successiva, poi passano nello "Storico". Clic su una riga: lo strumento si apre nel grafico con le sue news. Nello storico puoi mostrare anche gli incroci *non confermati* (registrati ma senza segnale).
 - **In posizione (in cima alla colonna sinistra).** Ogni trade paper che apri (ticket, DOM o tasto destro sul grafico) diventa "Entrato" da solo e la coppia resta fissa in cima alla colonna sinistra, qualunque scheda sia aperta, con P&L in USDT e in percentuale. Quando la posizione si chiude (a mano, stop, target o liquidazione) esce da sola e finisce nel diario. Se inverti da long a short, il tracking si chiude e riparte sul nuovo lato. "Uscito" su un trade paper lo chiude a mercato.
 - **Entrato.** Apre una finestrella con prezzo e orario precompilati e l'opzione per aprire anche la posizione paper. Da lì lo strumento passa in "Posizioni seguite" (colonna destra) con P&L teorico; a ogni chiusura lo scanner controlla l'uscita e ti avvisa con suono, notifica e riga evidenziata. "Uscito" chiude il tracking e salva nel diario.

@@ -146,7 +146,7 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
   ema: {
     title: 'EMA',
     fields: [{ key: 'emaLen', label: 'Periodi', hint: 'Candele della media', min: 2, max: 500, step: 1, int: true }],
-    note: 'Cambia solo la linea sul grafico: i segnali del profilo EMA9/VWAP 3m restano calcolati con l’EMA9.',
+    note: 'Cambia solo la linea sul grafico: i segnali del Trend 1h usano i periodi scelti nella scheda Profili.',
   },
   vwapBands: {
     title: 'Bande del VWAP',

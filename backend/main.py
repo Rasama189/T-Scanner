@@ -253,14 +253,6 @@ async def cmd_favorite(inst: str, on: bool = True):
     return favs
 
 
-@hub.command("favorites_order")
-async def cmd_favorites_order(order: list[str]):
-    favs = [f for f in order if f in config["favorites"]] + [f for f in config["favorites"] if f not in order]
-    config.update({"favorites": favs})
-    hub.push("favorites", favorites_state())
-    return favs
-
-
 @hub.command("signals")
 async def cmd_signals(include_unconfirmed: bool = False, before: int | None = None, limit: int = 300):
     return scanner.signals(limit=limit, include_unconfirmed=include_unconfirmed, before=before)
@@ -400,8 +392,7 @@ async def cmd_info(inst: str):
 @hub.command("news")
 async def cmd_news(inst: str, force: bool = False):
     items = await news.for_currency(inst.split("-")[0], force)
-    return {"items": items, "error": news.last_error if not items else None,
-            "provider": "cryptopanic" if config["cryptopanic_token"] else "google"}
+    return {"items": items, "error": news.last_error if not items else None}
 
 
 @hub.command("enter")
@@ -449,11 +440,6 @@ async def cmd_exit_tracked(id: int, px: float | None = None):
         px_ = row["closed_px"] or row["entry_px"]
         return {"ok": True, "pnl_pct": (px_ / row["entry_px"] - 1) * (1 if row["side"] == "long" else -1), "paper": True}
     return await scanner.exit(id, px)
-
-
-@hub.command("tracked_history")
-async def cmd_tracked_history():
-    return scanner.tracked(include_closed=True)
 
 
 def _paper_call(fn):
@@ -592,7 +578,6 @@ async def cmd_settings(patch: dict):
         hub.push("active", scanner.signals(active_only=True))
     for a in paper.accounts.values():
         a.settings = config["paper"]
-    news.cache.clear() if "cryptopanic_token" in patch else None
     hub.push("settings", config.public())
     return config.public()
 
@@ -610,12 +595,6 @@ async def cmd_replay_control(action: str, value: float | None = None):
 @hub.command("replay_stop")
 async def cmd_replay_stop():
     return await replay.stop()
-
-
-@hub.command("focus")
-async def cmd_focus(inst: str | None = None):
-    await market.set_focus(inst)
-    return {"focus": market.focus}
 
 
 # ---------------------------------------------------------------- frontend

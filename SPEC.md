@@ -92,7 +92,7 @@ Una candela successiva all'ingresso chiude sopra l'EMA9 |
 
 ## Dati e fonti
 
-Tutti i dati di mercato arrivano dalle API pubbliche di OKX (v5) e le news da CryptoPanic: nessun costo e nessuna chiave per i prezzi.
+Tutti i dati di mercato arrivano dalle API pubbliche di OKX (v5) e le news da Google News e dai feed RSS delle testate crypto: nessun costo e nessuna chiave per i prezzi.
 
 | 
 
@@ -148,9 +148,8 @@ Info nel pannello strumento |
 - **Storico order flow:** OKX non fornisce lo storico completo dei trade e del book. Footprint e heatmap si costruiscono da quando il programma è acceso e vanno salvati su disco per accumulare storico.
 
 **News**
-- **CryptoPanic API gratuita:** serve un token gratuito e la dicitura "Powered by CryptoPanic" nella sezione news. Filtro per la valuta base dello strumento (es. `SOL` da `SOL-USDT-SWAP`), ultime 24 ore.
-- **Riserva:** Google News RSS con il nome della moneta, se CryptoPanic non restituisce nulla.
-- **Mostrato:** titolo, fonte, orario, link e, se presente, il sentiment di CryptoPanic.
+- **Fonti gratuite, senza chiavi:** Google News RSS e i feed RSS di CoinDesk, Cointelegraph, Decrypt, The Block e CryptoSlate. Restano i titoli delle ultime 24 ore che nominano la moneta (nome completo da CoinGecko o ticker).
+- **Mostrato:** titolo, fonte, orario, link.
 
 **Da verificare: cosa può negoziare un utente italiano.** Da utente dello Spazio Economico Europeo, Leo accede a OKX Europe. I derivati sono offerti come "X-Perps", su un elenco di strumenti più ristretto di quello globale e con leva massima 10x (fonte). L'API pubblica globale elenca anche perpetual non negoziabili dall'Italia: vedi i punti aperti.
 
@@ -471,7 +470,7 @@ scanner-okx/
     indicators/        EMA, VWAP, footprint, CVD, profili
     scanner/           regole, segnali, posizioni seguite
     paper/             motore ordini, conto, diario, replay
-    news/              CryptoPanic, Google News RSS
+    news/              Google News RSS e feed delle testate crypto
     storage/           database SQLite e registrazione order flow
     tests/
   frontend/
@@ -482,7 +481,7 @@ scanner-okx/
 
 - **Avvio:** un doppio clic su `avvio.bat` (Windows) o `avvio.sh` (Mac) avvia il programma e apre `http://localhost:8000`.
 - **Spazio su disco:** le registrazioni di trade e book crescono nel tempo. Nelle impostazioni c'è quanti giorni conservarle (predefinito 30).
-- **Configurazione:** impostazioni e token CryptoPanic in un file `config` locale, mai nel codice.
+- **Configurazione:** impostazioni in un file `config` locale, mai nel codice.
 
 ## Interfaccia della dashboard
 
@@ -519,7 +518,7 @@ Il programma si consegna completo, ma Claude Code lo costruisce in passi verific
 - **Indicatori:** EMA9 e VWAP di sessione con test su dati di esempio, poi confronto manuale con TradingView su 3 strumenti.
 - **Connessione OKX:** elenco strumenti, candele storiche e live, riconnessione automatica.
 - **Scanner e segnali:** regole d'ingresso e uscita, lista segnali, notifiche.
-- **News:** CryptoPanic + Google News RSS allegati ai segnali.
+- **News:** Google News RSS e feed delle testate crypto allegati ai segnali.
 - **"Entrato" e posizioni seguite**, salvate su database.
 - **Grafico:** candele, EMA9, VWAP, marcatori dei segnali.
 - **Paper trading:** impostazioni, ordini, SL/TP, linee trascinabili, diario, statistiche.
@@ -541,7 +540,6 @@ Il programma si consegna completo, ma Claude Code lo costruisce in passi verific
 - **Universo degli strumenti:** scansionare tutti i perpetual globali di OKX o solo quelli negoziabili da OKX Europe? Verificare dall'account di Leo quali strumenti vede e se l'API pubblica europea li elenca.
 - **Sistema operativo del PC** (Windows o Mac), per lo script di avvio.
 - **Commissioni reali** del livello di Leo su OKX, da inserire come predefinite.
-- **Token CryptoPanic** gratuito da creare.
 - **Unità di volume per il VWAP** (contratti o valuta base) da confermare nel test con TradingView.
 
 **Sviluppi futuri**

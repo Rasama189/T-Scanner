@@ -23,7 +23,6 @@ OKX_PRIV_REST = "https://eea.okx.com"
 OKX_WS_PRIVATE = ["wss://wseea.okx.com/ws/v5/private"]
 
 DEFAULTS: dict = {
-    "cryptopanic_token": "",
     "quote_ccys": ["USDT", "USDC"],
     "excluded_instruments": [],
     "favorites": [],
@@ -128,6 +127,7 @@ class Config:
         if path.exists():
             try:
                 self.data = _merge(DEFAULTS, json.loads(path.read_text(encoding="utf-8")))
+                self.data.pop("cryptopanic_token", None)  # CryptoPanic tolto il 2026-12-05
             except Exception:
                 pass
         self.save()
@@ -142,11 +142,8 @@ class Config:
         return self.data
 
     def public(self) -> dict:
-        """Impostazioni da mandare al browser (il token viene solo segnalato come presente)."""
-        d = copy.deepcopy(self.data)
-        tok = d.pop("cryptopanic_token", "")
-        d["cryptopanic_token_set"] = bool(tok)
-        return d
+        """Impostazioni da mandare al browser."""
+        return copy.deepcopy(self.data)
 
     def __getitem__(self, k):
         return self.data[k]

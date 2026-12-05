@@ -2,7 +2,6 @@
 
 - Il nome completo della moneta (es. SOL → Solana) arriva da CoinGecko (gratuito) e viene salvato su disco per 7 giorni.
 - Una news vale per la moneta solo se il titolo contiene il nome o il ticker (ticker in maiuscolo, parola intera).
-- CryptoPanic resta facoltativo: si usa solo se è presente un token di un piano a pagamento.
 Mostrati: titolo, fonte, orario, link (nessun riassunto nella v1).
 """
 from __future__ import annotations
@@ -13,12 +12,12 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 
 import httpx
 
-from backend.config import DATA_DIR, config
+from backend.config import DATA_DIR
 
 log = logging.getLogger("news")
 TTL = 600  # cache per moneta: 10 minuti
@@ -125,8 +124,7 @@ class NewsService:
         await self._load_names()
         async with self.sem:
             match = self._matcher(base)
-            results = await asyncio.gather(self._google(base, match), self._feeds(match, force),
-                                           self._cryptopanic(base) if config["cryptopanic_token"] else _empty())
+            results = await asyncio.gather(self._google(base, match), self._feeds(match, force))
         items: list[dict] = []
         seen: set[str] = set()
         for group in results:
@@ -163,7 +161,7 @@ class NewsService:
                 if not match(title):
                     continue
                 out.append({"title": title, "source": src, "ts": _parse_ts(item.findtext("pubDate")),
-                            "url": item.findtext("link") or "", "sentiment": None, "provider": "google"})
+                            "url": item.findtext("link") or "", "provider": "google"})
             return out
         except Exception as e:
             self.last_error = f"Google News: {e}"
@@ -179,7 +177,7 @@ class NewsService:
                         r.raise_for_status()
                         return [{"title": (i.findtext("title") or "").strip(), "source": src,
                                  "ts": _parse_ts(i.findtext("pubDate")), "url": (i.findtext("link") or "").strip(),
-                                 "sentiment": None, "provider": "rss"} for i in ET.fromstring(r.content).iter("item")]
+                                 "provider": "rss"} for i in ET.fromstring(r.content).iter("item")]
                     except Exception as e:
                         log.warning("feed %s: %s", src, e)
                         return []
@@ -188,36 +186,6 @@ class NewsService:
                 if items:
                     self._feed_items, self._feeds_at = items, time.time()
         return [i for i in self._feed_items if match(i["title"])]
-
-    async def _cryptopanic(self, base: str) -> list[dict]:
-        """Solo con un token di un piano a pagamento CryptoPanic."""
-        tok = config["cryptopanic_token"]
-        for plan in ("growth", "developer", "enterprise"):
-            url = f"https://cryptopanic.com/api/{plan}/v2/posts/"
-            try:
-                r = await self.client.get(url, params={"auth_token": tok, "currencies": base, "public": "true"})
-                if r.status_code != 200:
-                    continue
-                out = []
-                for p in r.json().get("results", []):
-                    votes = p.get("votes") or {}
-                    pos, neg = votes.get("positive", 0) or 0, votes.get("negative", 0) or 0
-                    sentiment = None
-                    if pos or neg:
-                        sentiment = "positivo" if pos > neg else "negativo" if neg > pos else "neutro"
-                    ts = datetime.fromisoformat(p["published_at"].replace("Z", "+00:00")).timestamp() * 1000
-                    src = (p.get("source") or {}).get("title") or "CryptoPanic"
-                    out.append({"title": p.get("title", ""), "source": src, "ts": int(ts),
-                                "url": p.get("original_url") or p.get("url") or "", "sentiment": sentiment,
-                                "provider": "cryptopanic"})
-                return out
-            except Exception as e:
-                self.last_error = f"CryptoPanic: {e}"
-        return []
-
-
-async def _empty():
-    return []
 
 
 news = NewsService()
