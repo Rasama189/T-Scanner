@@ -169,7 +169,7 @@ export const HELP: Record<string, Help> = {
       'Nel test sui trade OKX (BTC, ETH, SOL, 92 giorni) aggiungere la conferma del delta al breakout della sessione di New York non ha migliorato i risultati: usalo come controllo, non come regola.',
       'Durante una posizione seguita, un CVD che si gira contro di te è un avviso precoce, prima che scatti lo stop.',
     ],
-    limits: 'Le candele senza trade registrati restano vuote nel pannello. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
+    limits: 'Funziona su ogni timeframe, dai trade registrati. Le candele senza trade registrati restano vuote nel pannello. Per X-Perp e future in USD i trade vengono dal perpetual USDT della stessa moneta (prezzi riportati in scala), perché sugli X-Perp si scambia poco: lo indica “dati da …” in alto sul grafico.',
   },
   divergences: {
     title: 'Divergenze di delta',
@@ -285,7 +285,7 @@ export const HELP: Record<string, Help> = {
       'L’initial balance qui parte dalle 00:00 UTC. Nel test il breakout del range d’apertura funziona sulla sessione di New York (è il profilo ORB NY), non su quella UTC né su Londra: usa queste statistiche come contesto, non come segnale.',
       'Nelle giornate di trend (estensione oltre 1,5–2×) privilegia i segnali nella direzione dell’estensione; nelle giornate laterali i breakout falliscono più spesso.',
     ],
-    limits: 'Non disponibili con candele da 4 ore, giornaliere e settimanali: la prima ora non si ricava da candele così lunghe.',
+    limits: 'Servono candele non più lunghe dell’initial balance (con la prima ora: fino a 1h) e lo storico dall’inizio della sessione: con candele da 4 ore, giornaliere e settimanali non ci sono.',
   },
   heatmap: {
     title: 'Heatmap della liquidità',
@@ -399,7 +399,7 @@ export const HELP: Record<string, Help> = {
   oi: {
     title: 'Open interest',
     kind: 'diretta',
-    what: 'Il valore totale dei contratti aperti sulla coppia, in dollari, da OKX (un punto ogni 5 minuti, l’ultimo aggiornato in diretta). Sta in un pannello sotto il grafico; in basso a sinistra un riquadro confronta l’ultima ora di open interest con il prezzo e scrive cosa significa.',
+    what: 'Il valore totale dei contratti aperti sulla coppia, in dollari, da OKX (un punto ogni 5 minuti, l’ultimo aggiornato in diretta). Sta in un pannello sotto il grafico; in basso a sinistra un riquadro confronta l’ultima ora di open interest (in quantità di moneta, così non sale solo perché sale il prezzo) con il prezzo e scrive cosa significa.',
     read: [
       'Prezzo su e OI su: entrano nuove posizioni long, il rialzo ha “benzina”.',
       'Prezzo su e OI giù: il rialzo viene dagli short che chiudono, è più fragile.',
@@ -426,6 +426,7 @@ export const HELP: Record<string, Help> = {
       'Un breakout dell’ORB New York nato già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP prima del target.',
       'Con “Modifica” puoi spostare le bande (per esempio ±1,5σ e ±3σ).',
     ],
+    limits: 'Come il VWAP, ripartono ogni giorno: con candele giornaliere e settimanali non compaiono.',
   },
   prevDay: {
     title: 'Livelli di ieri',
@@ -440,6 +441,6 @@ export const HELP: Record<string, Help> = {
       'Usali come target alternativi: un long che parte sotto il POC di ieri ha un primo obiettivo lì, spesso prima del target a 2R del profilo.',
       'Uno stop appena oltre il max o il min di ieri è protetto da un livello che tutti vedono.',
     ],
-    limits: 'Il profilo di ieri è esatto solo dove i trade erano registrati; altrove è stimato dalle candele.',
+    limits: 'Il profilo di ieri è esatto solo dove i trade erano registrati; altrove è stimato dalle candele. Servono almeno 12 ore di candele di ieri sul grafico, quindi non compaiono con candele giornaliere e settimanali.',
   },
 }

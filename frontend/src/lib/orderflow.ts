@@ -67,7 +67,7 @@ export function profile(candles: Candle[], fp: Map<number, Levels>, from: number
     } else acc.set(k, { p: k, v, b, s })
   }
   for (const c of candles) {
-    if (c.ts < from || c.ts > to) continue
+    if (c.ts < from || c.ts > to) continue // to compreso (profilo ancorato): chi chiama passa la fine giusta
     const lv = fpFor(fp, c.ts, barMs)
     if (lv && lv.size) {
       for (const [p, [b, s]] of lv) add(p, b + s, b, s)
@@ -210,27 +210,16 @@ export function highVolumeNodesOutsideVA(pr: Profile, step: number, pct: number)
   return out
 }
 
-/** Footprint per una candela del timeframe visualizzato (unisce le candele 3m registrate). */
-/** Durata dei blocchi del footprint in memoria: la candela stessa fino a 30m, blocchi da 3m oltre (solo trade dal vivo). */
-export const fpMsFor = (barMs: number) => (barMs <= 1_800_000 ? barMs : 180_000)
+const WEEK = 7 * DAY
+/** Inizio della candela che contiene ts (UTC; la settimanale parte il lunedì, l'epoca Unix è un giovedì). */
+export function barStartOf(ts: number, barMs: number) {
+  const off = barMs === WEEK ? 4 * DAY : 0
+  return Math.floor((ts - off) / barMs) * barMs + off
+}
 
-export function fpFor(fp: Map<number, Levels>, ts: number, barMs: number): Levels | undefined {
-  const k = fpMsFor(barMs)
-  if (k === barMs) return fp.get(ts)
-  let out: Levels | undefined
-  for (let t = ts; t < ts + barMs; t += k) {
-    const lv = fp.get(t)
-    if (!lv) continue
-    if (!out) out = new Map()
-    for (const [p, [b, s]] of lv) {
-      const v = out.get(p)
-      if (v) {
-        v[0] += b
-        v[1] += s
-      } else out.set(p, [b, s])
-    }
-  }
-  return out
+/** Footprint della candela che inizia a ts: storico e trade in diretta sono salvati per inizio candela. */
+export function fpFor(fp: Map<number, Levels>, ts: number, _barMs: number): Levels | undefined {
+  return fp.get(ts)
 }
 
 /** TPO: lettere per periodo da 30 minuti su ogni fascia di prezzo toccata. */
@@ -268,11 +257,13 @@ export interface SessionStats {
 }
 
 /** Statistiche di sessione: initial balance (prima ora), range, % chiusure al rialzo, estensione. */
-export function sessionStats(candles: Candle[], session: number): SessionStats | null {
+export function sessionStats(candles: Candle[], session: number, barMs = 180_000): SessionStats | null {
   const cs = candles.filter((c) => sessionOf(c.ts) === session)
   if (!cs.length) return null
   const ibEnd = session + P().ibMin * 60_000
   const ib = cs.filter((c) => c.ts < ibEnd)
+  // senza le candele della prima parte della sessione (storico che parte dopo) l'initial balance non si conosce
+  if (!ib.length || ib[0].ts !== session) return null
   const ibHigh = Math.max(...ib.map((c) => c.h))
   const ibLow = Math.min(...ib.map((c) => c.l))
   const high = Math.max(...cs.map((c) => c.h))
@@ -282,7 +273,7 @@ export function sessionStats(candles: Candle[], session: number): SessionStats |
     session,
     ibHigh,
     ibLow,
-    ibDone: cs[cs.length - 1].ts + 180_000 >= ibEnd,
+    ibDone: cs[cs.length - 1].ts + barMs >= ibEnd,
     high,
     low,
     upPct: cs.filter((c) => c.c > c.o).length / cs.length,
@@ -373,20 +364,19 @@ export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin) {
   const recent = cols.filter((c) => c.ts >= lastTs - minutes * 60_000)
   if (recent.length < 10) return []
   const step = recent[recent.length - 1].step
+  // chiave = bordo inferiore della fascia: i bid sono arrotondati per difetto ([p, p+passo]), gli ask per eccesso ([p−passo, p])
   const acc = new Map<number, { sum: number; side: number }>()
+  const add = (lo: number, s: number, sign: number) => {
+    const k = Math.round(lo * 1e10) / 1e10
+    const x = acc.get(k) ?? { sum: 0, side: 0 }
+    x.sum += s
+    x.side += sign * s
+    acc.set(k, x)
+  }
   for (const c of recent) {
-    for (const [p, s] of c.b) {
-      const x = acc.get(p) ?? { sum: 0, side: 0 }
-      x.sum += s
-      x.side += s
-      acc.set(p, x)
-    }
-    for (const [p, s] of c.a) {
-      const x = acc.get(p) ?? { sum: 0, side: 0 }
-      x.sum += s
-      x.side -= s
-      acc.set(p, x)
-    }
+    if (c.step !== step) continue
+    for (const [p, s] of c.b) add(p, s, 1)
+    for (const [p, s] of c.a) add(p - step, s, -1)
   }
   const vals = [...acc.values()].map((x) => x.sum).sort((a, b) => a - b)
   const med = vals[Math.floor(vals.length / 2)] || 0
@@ -395,7 +385,7 @@ export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin) {
   for (const [p, x] of hot) {
     const last = zones[zones.length - 1]
     const side = x.side >= 0 ? 'bid' : 'ask'
-    if (last && Math.abs(p - last.hi) <= step * 1.01 && last.side === side) {
+    if (last && Math.abs(p - last.hi) <= step * 0.01 && last.side === side) {
       last.hi = p + step
       last.strength += x.sum
     } else zones.push({ lo: p, hi: p + step, side, strength: x.sum })
@@ -628,7 +618,7 @@ export function prevDayLevels(candles: Candle[], fp: Map<number, Levels>, barMs:
   if (!last) return null
   const session = sessionOf(last.ts) - DAY
   const cs = candles.filter((c) => sessionOf(c.ts) === session)
-  if (cs.length < 10) return null
+  if (barMs >= DAY || cs.length * barMs < 12 * 3_600_000) return null // serve almeno mezza giornata di candele
   let pv = 0
   let vv = 0
   for (const c of cs) {

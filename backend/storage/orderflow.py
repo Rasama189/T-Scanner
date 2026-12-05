@@ -22,6 +22,8 @@ HEAT_NEAR = 0.012  # fasce fini fino a ±1,2% dal prezzo medio
 HEAT_DEPTH = 0.10  # la heatmap arriva a ±10%, con fasce larghe HEAT_FAR_MULT volte oltre HEAT_NEAR
 HEAT_FAR_MULT = 5
 CANDLE_MS = 180_000
+WEEK_MS = 7 * 86_400_000
+WEEK_OFFSET_MS = 4 * 86_400_000  # le candele settimanali OKX (1Wutc) partono il lunedì, l'epoca Unix è un giovedì
 MIN_MS = 60_000
 ORDER_MIN_USD = 50.0  # ordini più piccoli non servono né ai big trades né alla soglia automatica (minimo 250 USDT)
 log = logging.getLogger("orderflow")
@@ -351,15 +353,18 @@ class Recorder:
                 raise
 
     # ---------- storico ----------
-    def footprint(self, inst: str, start: int, end: int, bar_ms: int = CANDLE_MS) -> list[dict]:
-        """Footprint per candela del timeframe (3m di default) dagli aggregati per minuto. Le candele OKX fino a 30m
-        iniziano a multipli esatti della loro durata (UTC), quindi ogni minuto cade in una sola candela."""
+    def footprint(self, inst: str, start: int, end: int, bar_ms: int = CANDLE_MS, px_step: float = 0.0) -> list[dict]:
+        """Footprint per candela del timeframe (3m di default) dagli aggregati per minuto. Le candele OKX iniziano a
+        multipli esatti della loro durata (UTC; la settimanale dal lunedì), quindi ogni minuto cade in una sola candela.
+        px_step > 0 raggruppa i prezzi in fasce più larghe (candele lunghe: servono delta e profili, non le celle)."""
         bar_ms = int(bar_ms)
+        off = WEEK_OFFSET_MS if bar_ms == WEEK_MS else 0
         if not self.agg_done:
             return self._footprint_raw(inst, start, end, bar_ms)
+        pxe = f"CAST(px / {px_step!r} AS INTEGER) * {px_step!r}" if px_step > 0 else "px"
         rows = db.conn.execute(
-            f"""SELECT t - t % {bar_ms} AS c, px, SUM(b), SUM(s) FROM of_fp1m
-                WHERE inst=? AND t>=? AND t<? GROUP BY c, px ORDER BY c, px""",
+            f"""SELECT (t - {off}) - (t - {off}) % {bar_ms} + {off} AS c, {pxe} AS p, SUM(b), SUM(s) FROM of_fp1m
+                WHERE inst=? AND t>=? AND t<? GROUP BY c, p ORDER BY c, p""",
             (inst, start - start % MIN_MS, end)).fetchall()
         out: list[dict] = []
         for c, px, b, sl in rows:
@@ -372,7 +377,8 @@ class Recorder:
     def _footprint_raw(inst: str, start: int, end: int, bar_ms: int) -> list[dict]:
         """Come footprint, ma dai singoli trade (finché gli aggregati non sono pronti)."""
         rows = db.conn.execute(
-            f"""SELECT ts - ts % {bar_ms} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
+            f"""SELECT (ts - {WEEK_OFFSET_MS if bar_ms == WEEK_MS else 0}) - (ts - {WEEK_OFFSET_MS if bar_ms == WEEK_MS else 0}) % {bar_ms}
+                       + {WEEK_OFFSET_MS if bar_ms == WEEK_MS else 0} AS t, px, SUM(CASE WHEN side > 0 THEN sz ELSE 0 END),
                        SUM(CASE WHEN side > 0 THEN 0 ELSE sz END)
                 FROM of_trades WHERE inst=? AND ts>=? AND ts<? GROUP BY t, px ORDER BY t, px""", (inst, start, end)
         ).fetchall()

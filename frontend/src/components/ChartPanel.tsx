@@ -3,7 +3,7 @@ import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Ruler, S
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { chart as store, loadChart, loadReplayHistory, setEmaLen } from '../lib/chartData'
-import { DEFAULT_PARAMS, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
+import { DEFAULT_PARAMS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
@@ -202,7 +202,7 @@ function SessionBox() {
   const d = store.get()
   const st = useMemo(() => {
     const last = d.candles[d.candles.length - 1]
-    return last && d.barMs <= 3_600_000 ? sessionStats(d.candles, sessionOf(last.ts)) : null
+    return last && d.barMs <= 3_600_000 && d.barMs <= P().ibMin * 60_000 ? sessionStats(d.candles, sessionOf(last.ts), d.barMs) : null
   }, [d.version - (d.version % 8), d.structVersion])
   if (!st) return null
   const tick = d.instrument?.tickSz
@@ -223,10 +223,10 @@ function OiBox() {
   if (d.mode !== 'live' || d.oi.length < 3 || !d.candles.length) return null
   const now = d.oi[d.oi.length - 1]
   const back = d.oi.find((o) => o[0] >= now[0] - 3_600_000) ?? d.oi[0]
-  const oiCh = back[2] ? now[2] / back[2] - 1 : 0
-  const last = d.candles[d.candles.length - 1]
-  const ref = d.candles.find((c) => c.ts >= back[0]) ?? d.candles[0]
-  const prCh = ref.o ? last.c / ref.o - 1 : 0
+  // contratti aperti in quantità (moneta), non in dollari: in dollari l'OI salirebbe anche solo perché sale il prezzo
+  const oiCh = back[1] ? now[1] / back[1] - 1 : 0
+  // prezzo negli stessi istanti, dal rapporto dollari / quantità dell'OI: vale su ogni timeframe del grafico
+  const prCh = back[1] && now[1] && back[2] ? (now[2] / now[1]) / (back[2] / back[1]) - 1 : 0
   const r = oiReading(prCh, oiCh)
   return (
     <div className={`oi-box ${r.tone}`} title="Open interest = contratti aperti in totale. Fonte: OKX, punti ogni 5 minuti">

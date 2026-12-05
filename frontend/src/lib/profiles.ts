@@ -92,5 +92,6 @@ export function exitRule(t: Pick<Tracked, 'profile' | 'stop' | 'target'>): strin
       ? `Stop mobile a ${px(t.stop)}: a ogni chiusura ${t.profile === 'alphatrend_4h' ? 'delle 4 ore' : 'dell’ora'} lo avvicino seguendo il prezzo e ti avviso quando viene toccato.`
       : `Ti avviso allo stop (${px(t.stop)}) o al target (${px(t.target)}).`
   }
+  if (t.profile === 'manual') return 'Posizione aperta senza un segnale dello scanner: nessun avviso di uscita.'
   return 'Ti avviso quando una candela chiude oltre l’EMA9.'
 }

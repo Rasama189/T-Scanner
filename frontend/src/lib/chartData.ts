@@ -1,6 +1,6 @@
 // Dati del grafico per lo strumento aperto: candele, EMA9, VWAP, footprint, book, nastro. Aggiornati in tempo reale.
 import { link } from './ws'
-import { IcebergDetector, aggregateTrades, fpMsFor, sessionOf, type BigTrade, type Levels } from './orderflow'
+import { IcebergDetector, aggregateTrades, barStartOf, sessionOf, type BigTrade, type Levels } from './orderflow'
 import type { Candle, FootprintCandle, HeatCol, Instrument, Ticker, Trade } from './types'
 import { getState } from './store'
 
@@ -270,8 +270,7 @@ link.on('of_book', (b) => {
 link.on('of_trades', ({ inst, trades }: { inst: string; trades: Trade[] }) => {
   if (data.mode !== 'live' || inst !== data.inst) return
   for (const [ts, p, sz, side] of trades) {
-    const fpMs = fpMsFor(data.barMs)
-    const ct = ts - (ts % fpMs)
+    const ct = barStartOf(ts, data.barMs)
     let lv = data.fp.get(ct)
     if (!lv) {
       lv = new Map()

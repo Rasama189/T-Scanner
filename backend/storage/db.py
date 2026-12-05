@@ -113,6 +113,10 @@ class DB:
                          ("exit_reason", "TEXT")):
             if col not in tcols:
                 self.conn.execute(f"ALTER TABLE tracked ADD COLUMN {col} {ddl}")
+        # posizioni aperte senza segnale dello scanner: prima prendevano la regola EMA9 del vecchio profilo 3m e
+        # davano avvisi d'uscita che con la loro strategia non c'entrano; ora sono "manual", senza avvisi
+        self.conn.execute("""UPDATE tracked SET profile='manual', exit_signal_ts=NULL, exit_signal_px=NULL, exit_reason=NULL
+                             WHERE status='open' AND signal_id IS NULL AND COALESCE(profile,'ema_vwap_3m')='ema_vwap_3m'""")
         self.lock = threading.RLock()
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:

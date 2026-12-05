@@ -12,7 +12,8 @@ export function Tape() {
   const period = useStore((s) => s.settings?.orderflow.tape_speed_seconds ?? 10)
   const tick = d.instrument?.tickSz
   const rows = d.big.slice(-120).reverse()
-  const now = d.big.length ? d.big[d.big.length - 1].ts : Date.now()
+  // orologio reale (non l'ultimo trade): con il mercato fermo la velocità deve scendere a zero
+  const now = Math.max(Date.now(), d.big.length ? d.big[d.big.length - 1].ts : 0)
   let count = 0
   let buy = 0
   let sell = 0
@@ -28,7 +29,7 @@ export function Tape() {
   useEffect(() => {
     const id = setInterval(() => {
       const dd = chart.get()
-      const n = dd.big.length ? dd.big[dd.big.length - 1].ts : 0
+      const n = Math.max(Date.now(), dd.big.length ? dd.big[dd.big.length - 1].ts : 0)
       let c = 0
       for (let i = dd.big.length - 1; i >= 0 && n - dd.big[i].ts <= 1000; i--) c++
       hist.current = [...hist.current.slice(-59), c]

@@ -2,7 +2,7 @@ import { P, dashOf, pcol } from '../lib/indParams'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import type { ChartData } from '../lib/chartData'
 import {
-  aggregate, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
+  aggregate, barStartOf, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
   sessionStats, tpo, liquidityWalls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
 import { compact, ddhhmm, duration, hhmm, px } from '../lib/format'
 import { rgbaPrefix } from '../lib/candleColors'
@@ -464,7 +464,7 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   const profW = Math.min(96 * pw / 0.12, m.width * pw) // larghezza del volume profile (predefinito 12%, max 96 px)
   const dpW = P().dpWidth || 50
   if (L.profile || L.deltaProfile) {
-    const pr = profile(d.candles, d.fp, session, session + 86_400_000, step, d.barMs)
+    const pr = profile(d.candles, d.fp, session, session + 86_400_000 - 1, step, d.barMs)
     if (L.profile) {
       drawProfileBars(g, pr, m, step, m.width - 2, profW, 'volume')
       for (const [p, name] of (P().profVaLines ? [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const : [])) {
@@ -592,12 +592,13 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
 }
 
 export function drawSessionLines(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
-  if (d.barMs > 3_600_000) return // la prima ora non si ricava da candele da 4h
+  // l'initial balance si ricava solo da candele non più lunghe del suo periodo (prima ora di default)
+  if (d.barMs > 3_600_000 || d.barMs > P().ibMin * 60_000) return
   const { session } = sessionCandles(d)
-  const st = sessionStats(d.candles, session)
+  const st = sessionStats(d.candles, session, d.barMs)
   if (!st) return
   const xs = m.x(session) ?? 0
-  const xe = m.x(session + 3_600_000)
+  const xe = m.xt(session + P().ibMin * 60_000)
   const sc = pcol('ssColor')
   for (const [p, name] of [[st.ibHigh, 'IB alto'], [st.ibLow, 'IB basso']] as const) {
     const y = m.y(p)
@@ -650,7 +651,7 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const BAND = 16 // px
   const groups = new Map<string, { k: number; buy: number; sell: number; pv: number; usd: number; tv: number }>()
   for (const t of visible) {
-    const k = t.ts - (t.ts % d.barMs)
+    const k = barStartOf(t.ts, d.barMs)
     const y = m.y(t.px)
     if (y == null) continue
     const key = zoomed ? `${k}:${Math.round(y / BAND)}` : String(k)
@@ -865,7 +866,7 @@ export function drawLiquidations(g: CanvasRenderingContext2D, d: ChartData, m: M
   // zoom indietro: un quadrato per candela
   const groups = new Map<number, { l: number; s: number; pv: number; v: number }>()
   for (const [ts, px, sz, side] of vis) {
-    const k = ts - (ts % d.barMs)
+    const k = barStartOf(ts, d.barMs)
     const gr = groups.get(k) ?? { l: 0, s: 0, pv: 0, v: 0 }
     const v = px * sz
     if (side === 'long') gr.l += v
@@ -887,6 +888,7 @@ export function drawLiquidations(g: CanvasRenderingContext2D, d: ChartData, m: M
 
 /** Bande del VWAP a ±1 e ±2 deviazioni standard. */
 export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  if (d.barMs >= DAY_MS) return // VWAP di sessione giornaliera: con candele da 1D o 1W non ha senso, come la linea
   const bands = vwapBands(d.candles)
   const pts = (k: number) => {
     const out: [number, number][] = []

@@ -33,6 +33,7 @@ D1_KEEP = 400  # candele giornaliere per la Triple RSI (SMA150 + margine)
 H4 = 14_400_000
 H4_KEEP = 800  # candele 4h per AlphaTrend 4h: con 800 l'EMA200 coincide con quella calcolata su tutto lo storico
 EMA_EXIT = "chiusura oltre EMA9"
+MANUAL = "manual"  # posizione seguita aperta senza un segnale dello scanner
 
 
 def now_ms() -> int:
@@ -598,7 +599,9 @@ class Scanner:
                                               t.get("profile") in trsi.TRSI_PROFILES) else "stop")
             elif t.get("profile") in trsi.TRSI_PROFILES:
                 hit = None  # uscita sull'RSI giornaliero (check_day_exits)
-            elif st.exit_triggered(t["side"], t["candle_ts"]):
+            elif t.get("profile") == "ema_vwap_3m" and t.get("signal_id") and st.exit_triggered(t["side"], t["candle_ts"]):
+                # solo per i trade presi su un segnale EMA9/VWAP: le posizioni aperte senza un segnale dello
+                # scanner ("manual") non hanno una regola d'uscita e non danno avvisi
                 hit = (c[4], EMA_EXIT)
             if hit:
                 px, why = hit
@@ -657,13 +660,16 @@ class Scanner:
                     paper_pos: bool = False) -> dict:
         st = self.ind.get(inst)
         candle_ts = (entry_ts // BAR) * BAR - BAR  # ultima candela chiusa al momento dell'ingresso
-        profile, stop, target = "ema_vwap_3m", None, None
+        # senza un segnale dello scanner nella stessa direzione la posizione è "manual": nessun avviso d'uscita
+        profile, stop, target = MANUAL, None, None
         if signal_id:
             sig = db.q("SELECT ts, side, profile, stop, target FROM signals WHERE id=?", (signal_id,))
-            if sig:
+            if sig and sig[0]["side"] == side:
                 candle_ts = max(candle_ts, sig[0]["ts"])
-                if sig[0]["profile"] in LEVEL_PROFILES and sig[0]["side"] == side:
+                if sig[0]["profile"] in LEVEL_PROFILES:
                     profile, stop, target = sig[0]["profile"], sig[0]["stop"], sig[0]["target"]
+                elif (sig[0]["profile"] or "ema_vwap_3m") == "ema_vwap_3m":
+                    profile = "ema_vwap_3m"
         tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos,profile,stop,target)
                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
                    (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0, profile, stop, target))

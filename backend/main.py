@@ -33,7 +33,7 @@ from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profile
 CHART_BARS = {"3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1H", "4H": "4H", "1D": "1Dutc",
               "1W": "1Wutc"}
 from backend.storage.db import db
-from backend.storage.orderflow import BIG_HIST_MAX, keep_largest, recorder, scale_footprint, scale_px, scale_rows
+from backend.storage.orderflow import BIG_HIST_MAX, fp_step, keep_largest, recorder, scale_footprint, scale_px, scale_rows
 
 from logging.handlers import RotatingFileHandler
 
@@ -317,8 +317,15 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
             k = r if 0.9 < r < 1.1 else 1.0
         except Exception as e:
             log.warning("rapporto prezzi %s/%s: %s", inst, src, e)
-    fp = (await asyncio.to_thread(recorder.footprint, src, start, now_ms() + 1, BAR_MS[bar])
-          if bar in ("3m", "5m", "15m", "30m") else [])
+    # oltre i 30m le celle non si disegnano, ma delta, CVD, divergenze e profili usano gli stessi trade registrati:
+    # prezzi in fasce più larghe per non mandare al browser migliaia di livelli per candela
+    coarse = 0.0
+    if BAR_MS[bar] > 1_800_000:
+        ref_px = float((market.tickers.get(src) or {}).get("last") or (closed[-1]["c"] / k if closed else 0) or 0)
+        if ref_px > 0:
+            coarse = fp_step(ref_px, float((market.spec(src) or {}).get("tickSz") or 0) or ref_px * 1e-6) * (
+                10 if BAR_MS[bar] <= 4 * 3_600_000 else 50)
+    fp = await asyncio.to_thread(recorder.footprint, src, start, now_ms() + 1, BAR_MS[bar], coarse)
     heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
     tk = market.tickers.get(inst)
     if config["orderflow"].get("big_trade_auto", True):
