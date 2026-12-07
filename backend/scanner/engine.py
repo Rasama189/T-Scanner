@@ -11,7 +11,7 @@ import logging
 import math
 import time
 
-from backend.config import config
+from backend.config import config, passes_min_vol
 from backend.hub import hub
 from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
                                       aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
@@ -172,6 +172,11 @@ class Scanner:
     def enabled(pid: str) -> bool:
         return bool(config["profiles"].get(pid, {}).get("enabled", True))
 
+    @staticmethod
+    def vol_ok(inst: str) -> bool:
+        """Filtro comune: lo strumento scambia almeno il volume minimo nelle 24 ore (Filtri nella dashboard)."""
+        return passes_min_vol(market.vol24h.get(inst), config["filters"])
+
     def enabled_profiles(self) -> list[str]:
         return [p for p in PROFILES if self.enabled(p)]
 
@@ -239,7 +244,7 @@ class Scanner:
             if st.last_ts != closed_ts or not on3:
                 continue
             ev = st.evaluate_entry()
-            if not ev:
+            if not ev or not self.vol_ok(inst):
                 continue
             c = st.candles[-1]
             rec = {"ts": closed_ts, "close_ts": closed_ts + BAR, "inst": inst, "side": ev["side"],
@@ -316,7 +321,7 @@ class Scanner:
                     out += [(inst, pid, s) for s in self._lib_eval(pid, inst, cs, M15)]
             return out
         found = await asyncio.to_thread(evaluate)
-        return [self._insert_level_signal(inst, pid, "15m", q_ts, M15, s) for inst, pid, s in found]
+        return [self._insert_level_signal(inst, pid, "15m", q_ts, M15, s) for inst, pid, s in found if self.vol_ok(inst)]
 
     def _lib_eval(self, pid: str, inst: str, cs: list[list[float]], bar_ms: int) -> list[dict]:
         """Segnale di un profilo della libreria sull'ultima candela chiusa. I profili di order flow girano solo se i
@@ -396,7 +401,7 @@ class Scanner:
                     out += [(inst, pid, s) for s in self._lib_eval(pid, inst, h, H1)]
             return out
         found = await asyncio.to_thread(evaluate)
-        return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found]
+        return [self._insert_level_signal(inst, pid, "1H", hour_ts, H1, s) for inst, pid, s in found if self.vol_ok(inst)]
 
     async def _scan_4h(self, h4_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura delle 4 ore (00, 04, 08, 12, 16, 20 UTC, come le candele 4H di OKX): aggiorna le candele 4h dalle
@@ -442,7 +447,7 @@ class Scanner:
         def evaluate():
             return [(inst, pid, s) for pid, inst, h in jobs for s in self._lib_eval(pid, inst, h, H4)]
         found = await asyncio.to_thread(evaluate)
-        return [self._insert_level_signal(inst, pid, "4H", h4_ts, H4, s) for inst, pid, s in found]
+        return [self._insert_level_signal(inst, pid, "4H", h4_ts, H4, s) for inst, pid, s in found if self.vol_ok(inst)]
 
     def update_trails_bar(self, bar_ts: int, bar: str):
         """Stop mobile dei profili della libreria con uscita "trail" su un timeframe superiore all'ora (4h): chandelier
@@ -510,7 +515,7 @@ class Scanner:
                     out += [(inst, pid, s) for s in trsi.signals(pid, rows, only_last=True)]
             return out
         found = await asyncio.to_thread(evaluate)
-        return [self._insert_level_signal(inst, pid, "1D", day_ts, DAY_MS, s) for inst, pid, s in found]
+        return [self._insert_level_signal(inst, pid, "1D", day_ts, DAY_MS, s) for inst, pid, s in found if self.vol_ok(inst)]
 
     def check_day_exits(self, day_ts: int):
         """Posizioni seguite dei profili Triple RSI: uscita se l'RSI chiude oltre la soglia, altrimenti stop mobile
@@ -721,6 +726,10 @@ class Scanner:
                 args += [pid, self.active_h1_ts if bar == "1H" else self.active_d1_ts if bar == "1D"
                          else self.active_h4_ts if bar == "4H" else self.active_15m_ts]
             where.append("(" + (" OR ".join(act) or "0") + ")")
+            min_vol = float(config["filters"].get("min_vol24h") or 0)
+            if min_vol > 0:  # filtro cambiato dopo il segnale: gli attivi sotto soglia escono subito dall'elenco
+                where.append("(vol24h IS NULL OR vol24h>=?)")
+                args.append(min_vol)
         if before:
             where.append("ts<?")
             args.append(before)

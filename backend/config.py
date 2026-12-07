@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import threading
 from pathlib import Path
@@ -77,7 +78,8 @@ DEFAULTS: dict = {
         "trsi_crypto": {"enabled": True},
         "trsi_stock": {"enabled": True},
     },
-    "filters": {},  # riservato per la v2
+    # filtri comuni a tutti i profili. min_vol24h: volume scambiato nelle 24 ore, in dollari (0 = spento)
+    "filters": {"min_vol24h": 150_000},
 }
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -93,6 +95,26 @@ def clean_chart(patch: dict) -> dict:
             raise ValueError(f"Colore non valido: {v!r}")
         out[k] = v.lower()
     return out
+
+
+def clean_filters(patch: dict) -> dict:
+    """Filtri comuni: solo il volume minimo delle 24 ore, numero ≥ 0 (0 = spento)."""
+    out = {}
+    if "min_vol24h" in (patch or {}):
+        try:
+            v = float(patch["min_vol24h"])
+        except (TypeError, ValueError):
+            v = float("nan")
+        if not math.isfinite(v) or v < 0:
+            raise ValueError("Volume minimo non valido: serve un numero da 0 in su")
+        out["min_vol24h"] = v
+    return out
+
+
+def passes_min_vol(vol24h: float | None, filters: dict) -> bool:
+    """True se lo strumento supera il volume minimo. Un volume non ancora letto non fa scartare il segnale."""
+    m = float((filters or {}).get("min_vol24h") or 0)
+    return m <= 0 or vol24h is None or vol24h >= m
 
 
 def clean_okx(patch: dict) -> dict:

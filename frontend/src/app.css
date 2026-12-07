@@ -201,6 +201,15 @@
   min-width: 0;
   white-space: nowrap;
 }
+/* riga del segnale: nella colonna stretta la scritta «Vol. 24h» sparisce prima che si taglino i numeri */
+.sig-main {
+  container: sigmain / inline-size;
+}
+@container sigmain (max-width: 345px) {
+  .sig-vol-lbl {
+    display: none;
+  }
+}
 .sig-line > * {
   flex-shrink: 0;
 }

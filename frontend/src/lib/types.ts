@@ -187,6 +187,8 @@ export interface Settings {
   }
   notifications: { new_signal: boolean; exit_signal: boolean; paper_fill: boolean; disconnect: boolean; line_alert?: boolean; sound: boolean }
   okx?: { max_order_usdt: number }
+  /** Filtri comuni a tutti i profili. min_vol24h: volume minimo delle 24 ore in dollari (0 = spento). */
+  filters?: { min_vol24h?: number }
   orderflow: { retention_days: number; big_trade_usd: number; big_trade_auto: boolean; tape_speed_seconds: number }
   chart?: CandleColors
   profiles?: {

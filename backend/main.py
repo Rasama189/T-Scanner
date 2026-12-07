@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import FRONTEND_DIST, clean_chart, clean_okx, config
+from backend.config import FRONTEND_DIST, clean_chart, clean_filters, clean_okx, config
 from backend.hub import hub, local_request_ok
 from backend.indicators.core import ema_series, evaluate_series, vwap_series
 from backend.news.service import news
@@ -594,8 +594,10 @@ async def cmd_settings(patch: dict):
         patch["okx"] = clean_okx(patch["okx"])
     if "profiles" in patch:
         patch["profiles"] = clean_profiles(patch["profiles"])
+    if "filters" in patch:
+        patch["filters"] = clean_filters(patch["filters"])
     config.update(patch)
-    if "profiles" in patch:  # profilo acceso o spento: l'elenco dei segnali attivi cambia subito
+    if "profiles" in patch or "filters" in patch:  # profilo acceso/spento o filtro cambiato: i segnali attivi cambiano subito
         hub.push("active", scanner.signals(active_only=True))
     for a in paper.accounts.values():
         a.settings = config["paper"]

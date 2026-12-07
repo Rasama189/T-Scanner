@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Newspaper, Search, SlidersHorizontal, Star } from 'lucide-react'
-import { select, setState, useStore } from '../lib/store'
+import { select, setState, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
 import type { Signal, SoldiersProfile, TrendProfile } from '../lib/types'
@@ -169,7 +169,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
           ) : (
             <span className="num faint sig-shrink" title="Distanza EMA9 / VWAP">{pct(dist, 2)}</span>
           )}
-          <span className="faint num sig-shrink" title="Volume 24 ore">{compact(s.vol24h)}</span>
+          <span className="faint num sig-shrink" title="Volume scambiato nelle ultime 24 ore, in dollari"><span className="sig-vol-lbl">Vol. 24h </span>{compact(s.vol24h)}</span>
           <span className="grow" />
           <span className={`sig-news ${s.news?.length ? '' : 'faint'}`} title={s.news == null ? 'Ricerca news in corso' : `${s.news.length} news nelle ultime 24 ore`}>
             <Newspaper size={12} /> {s.news == null ? '…' : s.news.length}
@@ -326,16 +326,26 @@ function ParamNum({ label, hint, value, step, onCommit }: { label: string; hint?
 }
 
 function FiltersStub() {
+  const minVol = useStore((s) => s.settings?.filters?.min_vol24h ?? 150000)
+  const saveMinVol = (v: number) => link.call('settings', { patch: { filters: { min_vol24h: v } } })
+    .catch((e: any) => toast({ kind: 'error', title: 'Filtro non salvato', body: e.message }))
   return (
     <div>
       <p className="muted" style={{ marginTop: 2, lineHeight: 1.55 }}>
-        Filtri comuni a tutti i profili: predisposti, arriveranno con una versione successiva.
+        Filtri comuni a tutti i profili.
       </p>
-      <div className="filters-stub" aria-disabled="true">
-        <div className="field">
-          <span className="label">Volume minimo 24 h</span>
-          <div className="input-wrap"><input className="input" disabled placeholder="es. 5 000 000" /><span className="suffix">USDT</span></div>
+      <div className="prof-card">
+        <div className="prof-params" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+          <ParamNum label="Volume minimo 24 h" hint="in dollari, 0 = spento" value={minVol} step={10000} onCommit={saveMinVol} />
+          <p className="faint prof-desc">
+            {minVol > 0
+              ? `Passano solo i segnali su strumenti che nelle ultime 24 ore hanno scambiato almeno ${compact(minVol)} di dollari: sotto questa soglia lo scanner non crea il segnale né la notifica. I segnali attivi sotto soglia escono subito dall’elenco; lo storico resta com’è.`
+              : 'Spento: passano i segnali di tutti gli strumenti, anche quelli che scambiano pochissimo.'}
+          </p>
         </div>
+      </div>
+      <p className="muted" style={{ marginTop: 12, lineHeight: 1.55 }}>Predisposti, arriveranno con una versione successiva:</p>
+      <div className="filters-stub" aria-disabled="true">
         <div className="field">
           <span className="label">Quotazione</span>
           <div className="seg full"><button disabled className="on">Tutte</button><button disabled>Solo USDT</button><button disabled>Solo USDC</button></div>
