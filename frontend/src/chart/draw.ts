@@ -634,6 +634,17 @@ export function drawSessionLines(g: CanvasRenderingContext2D, d: ChartData, m: M
 /** Sotto questa larghezza di candela i big trade si uniscono in un solo cerchio per candela. */
 export const BIG_GROUP_SPACING = 48
 
+/** Importo in forma corta per stare dentro una bolla: 22,5M · 3,4M · 850k · 7,5k (senza spazio, una cifra decimale). */
+export function bubbleAmount(usd: number): string {
+  const f = (v: number, unit: string) => (v >= 99.95 ? String(Math.round(v)) : v.toFixed(1).replace('.', ',').replace(/,0$/, '')) + unit
+  if (usd >= 999_500_000) return f(usd / 1e9, 'Mld')
+  if (usd >= 999_500) return f(usd / 1e6, 'M')
+  if (usd >= 1000) return f(usd / 1e3, 'k')
+  return String(Math.round(usd))
+}
+const BUBBLE_FONT_MAX = 9.5
+const BUBBLE_FONT_MIN = 7.5
+
 export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, threshold: number) {
   // storico registrato fino al primo trade arrivato in diretta, poi quelli in diretta
   const liveFrom = d.big.length ? d.big[0].ts : Infinity
@@ -674,21 +685,31 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const fillA = Math.max(0, Math.min(100, prm.bigFill ?? 16)) / 100
   const size = Math.max(6, prm.bigSize || 16)
   const rMax = zoomed ? size : Math.max(5, Math.min(size, 3 + m.spacing * 0.9))
-  g.font = '600 9.5px Archivo'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
+  const labels = prm.bigLabels !== 0
   // dal più grande al più piccolo: i piccoli restano visibili sopra
-  const drawn: { x: number; y: number; r: number; usd: number }[] = []
+  const drawn: { x: number; y: number; r: number; usd: number; txt: string; font: number }[] = []
   for (const gr of list) {
     const x = zoomed ? m.xt(gr.tv / gr.usd) : m.x(gr.k)
     const y = m.y(gr.pv / gr.usd)
     if (x == null || y == null) continue
     // area proporzionale all'importo, rispetto alla bolla più grande in vista (prima tutte quelle oltre ~20× la
     // soglia toccavano il raggio massimo: 1M e 4M sembravano uguali)
-    const r = Math.max(3.5, rMax * Math.sqrt(gr.usd / maxUsd))
+    let r = Math.max(3.5, rMax * Math.sqrt(gr.usd / maxUsd))
+    const strong = gr.usd >= labelMin
+    // l'importo sta dentro la bolla: il carattere si stringe fino a un minimo, poi è la bolla ad allargarsi quel tanto
+    let txt = ''
+    let font = BUBBLE_FONT_MAX
+    if (strong && labels) {
+      txt = bubbleAmount(gr.usd)
+      g.font = `600 ${BUBBLE_FONT_MAX}px Archivo`
+      const w = g.measureText(txt).width
+      font = Math.max(BUBBLE_FONT_MIN, Math.min(BUBBLE_FONT_MAX, (BUBBLE_FONT_MAX * (2 * r - 5)) / w))
+      r = Math.max(r, (w * font) / BUBBLE_FONT_MAX / 2 + 2.5)
+    }
     const buyShare = gr.buy / gr.usd
     const dom = buyShare >= 0.5 ? cBuy : cSell
-    const strong = gr.usd >= labelMin
     const start = -Math.PI / 2
     const split = start + buyShare * Math.PI * 2
     // interno: tenue (anello), assente (contorno), pieno (piena) o a fette (torta)
@@ -733,22 +754,26 @@ export function drawBigTrades(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
         g.stroke()
       }
     }
-    drawn.push({ x, y, r, usd: gr.usd })
+    drawn.push({ x, y, r, usd: gr.usd, txt, font })
   }
-  // etichette accanto al cerchio (non dentro, dove coprirebbero le candele), senza sovrapporsi tra loro
-  g.textAlign = 'left'
+  // importi al centro delle bolle, sopra tutti i cerchi, senza sovrapporsi tra loro (vince la bolla più grande);
+  // il bordo scuro li tiene leggibili anche sopra una candela
   const boxes: { x0: number; x1: number; y0: number; y1: number }[] = []
+  g.lineJoin = 'round'
   for (const c of drawn) {
-    if (c.usd < labelMin || P().bigLabels === 0) continue
-    const txt = compact(c.usd)
-    const w = g.measureText(txt).width
-    const bx = { x0: c.x + c.r + 3, x1: c.x + c.r + 5 + w, y0: c.y - 6, y1: c.y + 6 }
+    if (!c.txt) continue
+    g.font = `600 ${c.font}px Archivo`
+    const w = g.measureText(c.txt).width
+    const bx = { x0: c.x - w / 2 - 1, x1: c.x + w / 2 + 1, y0: c.y - 6, y1: c.y + 6 }
     if (boxes.some((b) => bx.x0 < b.x1 && bx.x1 > b.x0 && bx.y0 < b.y1 && bx.y1 > b.y0)) continue
     boxes.push(bx)
-    g.fillStyle = C.bone + '0.85)'
-    g.fillText(txt, bx.x0, c.y)
+    g.lineWidth = 2.5
+    g.strokeStyle = 'rgba(17,16,14,0.8)'
+    g.strokeText(c.txt, c.x, c.y + 0.5)
+    g.fillStyle = C.bone + '0.95)'
+    g.fillText(c.txt, c.x, c.y + 0.5)
   }
-  g.textAlign = 'center'
+  g.lineJoin = 'miter'
   g.lineWidth = 1
 }
 

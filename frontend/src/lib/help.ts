@@ -190,7 +190,7 @@ export const HELP: Record<string, Help> = {
     kind: 'registrato',
     what: 'Bolle sul grafico per le esecuzioni grandi. Trade dello stesso lato nello stesso millisecondo vengono uniti, perché sono un unico ordine a mercato che ha “mangiato” più livelli.',
     read: [
-      'Bolla verde: grande acquisto a mercato. Rossa: grande vendita. La grandezza è in proporzione all’importo in dollari, rispetto alla bolla più grande in vista: una da 1 milione è più piccola di una da 4 (l’importo è scritto accanto alle più grandi).',
+      'Bolla verde: grande acquisto a mercato. Rossa: grande vendita. La grandezza è in proporzione all’importo in dollari, rispetto alla bolla più grande in vista: una da 1 milione è più piccola di una da 4 (l’importo è scritto dentro le più grandi, che per farcelo stare non scendono sotto una grandezza minima).',
       'La soglia è automatica per ogni coppia: conta come big trade l’1% delle esecuzioni più grandi delle ultime 3 ore (con pochi dati, una stima dal volume delle 24 ore). Così funziona sia su BTC sia sulle monete piccole. La soglia in uso è scritta in cima al Nastro; in Impostazioni → Order flow puoi passare a una soglia fissa.',
       'Zoomando indietro (candele strette) le bolle di ogni candela si uniscono in un solo cerchio: grande quanto il totale dei big trade, posto al loro prezzo medio, con la quota di acquisti e di vendite mostrata secondo lo stile scelto (anello, contorno, piena o torta). Zoomando avanti tornano le bolle singole.',
       'Con “Modifica” scegli soglia (multiplo di quella della coppia) o valore minimo in dollari, solo acquisti o solo vendite, colori, stile e grandezza.',

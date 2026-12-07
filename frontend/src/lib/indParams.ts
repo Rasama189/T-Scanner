@@ -134,7 +134,7 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
       { key: 'bigMinUsd', label: 'Valore minimo', hint: 'Importo fisso per bolla, uguale per tutte le coppie (0 = non usato)', min: 0, max: 10_000_000, step: 10_000, suffix: 'USD', int: true },
       { key: 'bigBuys', label: 'Mostra gli acquisti a mercato', min: 0, max: 1, step: 1, bool: true },
       { key: 'bigSells', label: 'Mostra le vendite a mercato', min: 0, max: 1, step: 1, bool: true },
-      { key: 'bigLabels', label: 'Scrivi l’importo accanto alle bolle più grandi', min: 0, max: 1, step: 1, bool: true },
+      { key: 'bigLabels', label: 'Scrivi l’importo dentro le bolle più grandi', min: 0, max: 1, step: 1, bool: true },
       { key: 'bigBuyColor', label: 'Colore acquisti', min: 0, max: 0, step: 0, color: true },
       { key: 'bigSellColor', label: 'Colore vendite', min: 0, max: 0, step: 0, color: true },
       { key: 'bigStyle', label: 'Stile', min: 0, max: 3, step: 1, int: true,
