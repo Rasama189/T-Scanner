@@ -657,7 +657,7 @@ class Scanner:
         return r[0]["id"] if r else None
 
     async def enter(self, inst: str, side: str, entry_px: float, entry_ts: int, signal_id: int | None,
-                    paper_pos: bool = False) -> dict:
+                    paper_pos: bool = False, real_pos: bool = False) -> dict:
         st = self.ind.get(inst)
         candle_ts = (entry_ts // BAR) * BAR - BAR  # ultima candela chiusa al momento dell'ingresso
         # senza un segnale dello scanner nella stessa direzione la posizione è "manual": nessun avviso d'uscita
@@ -670,9 +670,10 @@ class Scanner:
                     profile, stop, target = sig[0]["profile"], sig[0]["stop"], sig[0]["target"]
                 elif (sig[0]["profile"] or "ema_vwap_3m") == "ema_vwap_3m":
                     profile = "ema_vwap_3m"
-        tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos,profile,stop,target)
-                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                   (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0, profile, stop, target))
+        tid = db.x("""INSERT INTO tracked(signal_id,inst,side,entry_px,entry_ts,candle_ts,paper_pos,real_pos,profile,stop,target)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                   (signal_id, inst, side, entry_px, entry_ts, candle_ts, 1 if paper_pos else 0, 1 if real_pos else 0,
+                    profile, stop, target))
         await market.need_ticker(inst, "tracked", True)
         hub.push("tracked", self.tracked())
         return db.q("SELECT * FROM tracked WHERE id=?", (tid,))[0]

@@ -63,7 +63,8 @@ function TrackedRow({ t }: { t: Tracked }) {
         <div className="sig-line">
           <span className="strong">{shortInst(t.inst)}</span>
           <Dir side={t.side} />
-          {t.paper_pos ? <span className="tag" title="Aperta anche in paper trading">paper</span> : null}
+          {t.real_pos ? <span className="tag acct-real" title="Posizione aperta sul conto OKX reale">Reale</span> : null}
+          {t.paper_pos ? <span className="tag acct-paper" title="Aperta anche in paper trading">Paper</span> : null}
           {t.profile && LEVEL_PROFILES.includes(t.profile) ? <span className="tag" title={`${profileName(t.profile)} · ${levelsText(t)}`}>{profileShort(t.profile)}</span> : null}
           <span className="grow" />
           <span className={`num strong ${pnl == null ? '' : pnl >= 0 ? 'up' : 'down'}`}>{pct(pnl)}</span>
@@ -73,7 +74,8 @@ function TrackedRow({ t }: { t: Tracked }) {
           <span>{px(last)}</span>
           <span className="faint">{duration(now - t.entry_ts)}</span>
           <span className="grow" />
-          <button className="btn sm" onClick={(e) => { e.stopPropagation(); setExit(e.currentTarget.getBoundingClientRect()) }}>Uscito</button>
+          <button className="btn sm" disabled={!!t.real_pos} title={t.real_pos ? 'Posizione del conto reale: esce da qui quando la chiudi (pannello Reale o OKX)' : undefined}
+            onClick={(e) => { e.stopPropagation(); setExit(e.currentTarget.getBoundingClientRect()) }}>Uscito</button>
         </div>
         {exitSig && (
           <div className="exit-flag"><BellRing size={12} /> Segnale di uscita: {exitText(t).replace(/^./, (c) => c.toLowerCase())}</div>

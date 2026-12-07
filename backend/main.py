@@ -436,6 +436,10 @@ async def cmd_enter(inst: str, side: str, entry_px: float, entry_ts: int | None 
 @hub.command("exit_tracked")
 async def cmd_exit_tracked(id: int, px: float | None = None):
     rows = db.q("SELECT * FROM tracked WHERE id=?", (id,))
+    if rows and rows[0].get("real_pos") and rows[0]["inst"] in okx_real.positions:
+        # segue una posizione del conto reale: "Uscito" non chiude soldi veri, l'elenco si aggiorna da solo
+        raise ValueError("È una posizione del conto reale: chiudila dal pannello Posizioni (Reale) o su OKX, "
+                         "qui esce da sola")
     if rows and rows[0]["paper_pos"] and rows[0]["inst"] in paper.accounts["live"].positions:
         # collegata a una posizione paper: "Uscito" chiude il trade a mercato e il tracking si chiude da sé
         inst = rows[0]["inst"]

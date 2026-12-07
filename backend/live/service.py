@@ -30,7 +30,67 @@ def _flush():
     if okx_real.rest is not None:
         hub.push("paper", okx_real.snapshot())
         real_journal.snap(okx_real)
+        _schedule_tracking()
     hub.push("okx_status", {"real": okx_real.status()})
+
+
+# ---------- posizione reale aperta = "Entrato" automatico (come per il paper) ----------
+_real_seen: dict[str, str] | None = None  # ultime posizioni reali allineate: strumento -> lato
+_track_lock = asyncio.Lock()
+RECENT_MS = 10 * 60_000  # solo una posizione appena aperta viene collegata a un segnale dello scanner
+
+
+def _schedule_tracking():
+    if not okx_real.synced:
+        return
+    if _track_lock.locked() or {i: p["side"] for i, p in okx_real.positions.items()} == _real_seen:
+        return
+    from backend.supervise import keep
+    keep(sync_tracking())
+
+
+async def sync_tracking():
+    """Allinea le posizioni seguite alle posizioni del conto reale: si aprono, si invertono e si chiudono da sole.
+    Non tocca mai gli ordini su OKX: aggiorna solo l'elenco "In posizione"."""
+    global _real_seen
+    from backend.paper.engine import paper
+    from backend.scanner.engine import now_ms, scanner
+    from backend.storage.db import db
+
+    async with _track_lock:
+        if not okx_real.synced:  # scollegato nel frattempo: le posizioni in memoria non valgono
+            return
+        cur = {i: dict(p) for i, p in okx_real.positions.items()}
+        try:
+            rows = db.q("SELECT * FROM tracked WHERE status='open'")
+            changed = False
+            for t in rows:
+                p = cur.get(t["inst"])
+                if not t["real_pos"] or (p and p["side"] == t["side"]):
+                    continue
+                pp = paper.accounts["live"].positions.get(t["inst"])
+                if t["paper_pos"] and pp and pp.side == t["side"]:  # resta seguita per la posizione paper
+                    db.x("UPDATE tracked SET real_pos=0 WHERE id=?", (t["id"],))
+                    changed = True
+                else:
+                    px, reason = okx_real.last_fill.get(t["inst"], (None, "chiusura"))
+                    await scanner.exit(t["id"], px, "reale: inversione" if p else f"reale: {reason}")
+            for inst, p in cur.items():
+                same = [t for t in rows if t["inst"] == inst and t["side"] == p["side"]]
+                if same:
+                    if not same[0]["real_pos"]:  # già seguita (segnata con "Entrato" o aperta in paper): la collega
+                        db.x("UPDATE tracked SET real_pos=1 WHERE id=?", (same[0]["id"],))
+                        changed = True
+                    continue
+                opened = int(p.get("open_ts") or 0) or now_ms()
+                sig = scanner.recent_signal(inst, p["side"]) if now_ms() - opened < RECENT_MS else None
+                await scanner.enter(inst, p["side"], p["entry"], opened, sig, real_pos=True)
+            if changed:
+                hub.push("tracked", scanner.tracked())
+        except Exception as e:  # un errore qui non deve ripetersi a ogni aggiornamento del conto
+            log.warning("posizioni seguite del conto reale: %s", e)
+        finally:
+            _real_seen = {i: p["side"] for i, p in cur.items()}
 
 
 def _on_change():

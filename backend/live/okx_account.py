@@ -53,6 +53,7 @@ class OkxAccount:
         self.attached: dict[str, tuple[float | None, float | None]] = {}  # clOrdId -> SL/TP agganciati
         self.last_fill: dict[str, tuple[float, str]] = {}
         self.can_trade = False
+        self.synced = False  # True dopo la prima lettura completa di posizioni e ordini
         self.connected = False
         self.tested = False
         self.error: str | None = None
@@ -187,6 +188,7 @@ class OkxAccount:
         self.algos = {}
         for a in algos:
             self._set_algo(a)
+        self.synced = True  # da qui le posizioni in memoria sono quelle di OKX
         self._changed()
 
     def _set_position(self, p: dict) -> dict | None:
@@ -527,7 +529,7 @@ class OkxAccount:
         if self.rest and hasattr(self.rest, "close"):
             await self.rest.close()
         self.rest = None
-        self.connected = self.tested = self.can_trade = False
+        self.connected = self.tested = self.can_trade = self.synced = False
         self.positions, self.orders, self.algos = {}, {}, {}
         self.allowed = None
         self.error = None

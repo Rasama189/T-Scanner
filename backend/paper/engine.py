@@ -103,7 +103,11 @@ class PaperEngine:
         # posizione chiusa o invertita: chiude il tracking collegato al vecchio lato
         for t in open_rows:
             if t["paper_pos"] and (not pos or pos.side != t["side"]):
-                await scanner.exit(t["id"], exit_px, "paper: inversione" if pos else f"paper: {reason}")
+                if t.get("real_pos"):  # seguita anche sul conto reale: resta aperta, si scollega solo dal paper
+                    db.x("UPDATE tracked SET paper_pos=0 WHERE id=?", (t["id"],))
+                    hub.push("tracked", scanner.tracked())
+                else:
+                    await scanner.exit(t["id"], exit_px, "paper: inversione" if pos else f"paper: {reason}")
         if not pos:
             return
         same = [t for t in open_rows if t["side"] == pos.side]

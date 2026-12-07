@@ -115,7 +115,7 @@ class DB:
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_journal_ext ON journal(ext_id) WHERE ext_id IS NOT NULL")
         tcols = {r[1] for r in self.conn.execute("PRAGMA table_info(tracked)")}
         for col, ddl in (("profile", "TEXT DEFAULT 'ema_vwap_3m'"), ("stop", "REAL"), ("target", "REAL"),
-                         ("exit_reason", "TEXT")):
+                         ("exit_reason", "TEXT"), ("real_pos", "INTEGER DEFAULT 0")):
             if col not in tcols:
                 self.conn.execute(f"ALTER TABLE tracked ADD COLUMN {col} {ddl}")
         # posizioni aperte senza segnale dello scanner: prima prendevano la regola EMA9 del vecchio profilo 3m e

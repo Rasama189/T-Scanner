@@ -9,7 +9,8 @@ import { Tick, useNow } from './ui'
 
 /**
  * Le coppie che stai tradando restano sempre in cima alla colonna sinistra, qualunque scheda sia aperta.
- * Una posizione paper aperta diventa "Entrato" da sola; quando si chiude, esce da qui.
+ * Una posizione aperta, paper o sul conto reale, diventa "Entrato" da sola; quando si chiude, esce da qui.
+ * L'etichetta dice su quale conto è aperta.
  */
 export function InPosition() {
   const tracked = useStore((s) => s.tracked)
@@ -34,7 +35,7 @@ export function InPosition() {
 function InPosRow({ t }: { t: Tracked }) {
   const selected = useStore((s) => s.selected === t.inst)
   const price = useStore((s) => s.prices[t.inst])
-  const pos = useStore((s) => s.paper.live?.positions.find((p) => p.inst === t.inst && p.side === t.side))
+  const pos = useStore((s) => (t.real_pos ? s.paper.okx_real : s.paper.live)?.positions.find((p) => p.inst === t.inst && p.side === t.side))
   const last = pos?.mark ?? (tickerFor(t.inst) ?? price)?.last
   const move = last ? (last / t.entry_px - 1) * (t.side === 'long' ? 1 : -1) : null
   const exit = !!t.exit_signal_ts
@@ -46,9 +47,11 @@ function InPosRow({ t }: { t: Tracked }) {
       <Tick state={exit ? 'new' : 'active'} color={exit ? 'var(--sodium)' : t.side === 'long' ? 'var(--long)' : 'var(--short)'} />
       <span className="inpos-name"><span className="strong">{base}</span><span className="faint">-{quote}</span></span>
       <span className={`tag ${t.side}`}>{t.side === 'long' ? 'L' : 'S'}</span>
+      {t.real_pos ? <span className="tag acct-real" title="Posizione aperta sul conto OKX reale">Reale</span> : null}
+      {t.paper_pos ? <span className="tag acct-paper" title="Posizione aperta sul conto paper">Paper</span> : null}
       {exit && <BellRing size={12} className="ev" />}
       <span className="grow" />
-      {pos && <span className="num faint" title="P&L paper non realizzato (USDT)">{signed(pos.upnl, 2)}</span>}
+      {pos && <span className="num faint inpos-upnl" title={`P&L non realizzato sul conto ${t.real_pos ? 'reale' : 'paper'}`}>{signed(pos.upnl, 2)}</span>}
       <span className={`num strong inpos-pct ${move == null ? 'faint' : move >= 0 ? 'up' : 'down'}`}>{pct(move)}</span>
     </div>
   )

@@ -51,6 +51,7 @@ export interface Tracked {
   exit_signal_ts: number | null
   exit_signal_px: number | null
   paper_pos: number
+  real_pos?: number
   status: string
   profile?: ProfileKey
   stop?: number | null

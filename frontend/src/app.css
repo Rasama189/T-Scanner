@@ -1543,6 +1543,7 @@
 
 /* ------------------------------------------------------------ in posizione (colonna sinistra) */
 .inpos {
+  container: inpos / inline-size;
   flex: none;
   max-height: 38%;
   display: flex;
@@ -1598,6 +1599,26 @@
 .inpos-pct {
   min-width: 52px;
   text-align: right;
+}
+/* su quale conto è aperta la posizione seguita: il reale si deve notare, il paper resta in sottofondo */
+.tag.acct-real {
+  color: #fff;
+  border-color: #e0341f;
+  background: #e0341f;
+}
+.tag.acct-paper {
+  color: var(--bone-3);
+  border-style: dashed;
+}
+.inpos-row .tag.acct-real,
+.inpos-row .tag.acct-paper {
+  height: 15px;
+  padding: 0 4px;
+  font-size: 9px;
+}
+/* colonna stretta: prima sparisce il P&L in dollari, il nome della coppia resta intero */
+@container inpos (max-width: 345px) {
+  .inpos-upnl { display: none; }
 }
 
 .tab-help {
