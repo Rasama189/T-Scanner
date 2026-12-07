@@ -468,3 +468,39 @@ def test_one_of_two_separate_positions_is_closed_by_its_own_size():
     with pytest.raises(ValueError, match="non c'è più"):
         run(acc.position_action("BTC-USDT-SWAP", "close_part", "zzz"))
     assert len(rest.posts()) == 1
+
+
+def test_sltp_refused_on_separate_positions_is_explained():
+    acc, rest = make()
+    run(acc.on_positions_msg([prow("a", "12", "43765.3"), prow("b", "24", "43649.2")], "snapshot", "1", True))
+    rest.fail["/api/v5/trade/order-algo"] = OkxApiError("51023", "Position doesn't exist.")
+    with pytest.raises(ValueError, match="2 posizioni separate"):
+        run(acc.set_sltp("BTC-USDT-SWAP", sl=40000.0))
+    acc2, rest2 = make()  # su una posizione normale l'errore di OKX resta com'è
+    run(acc2.on_positions_msg([pos("long")], "snapshot", "1", True))
+    rest2.fail["/api/v5/trade/order-algo"] = OkxApiError("51023", "Position doesn't exist.")
+    with pytest.raises(ValueError, match="51023"):
+        run(acc2.set_sltp("BTC-USDT-SWAP", sl=90000.0))
+
+
+def test_every_trade_request_is_written_to_the_log(caplog):
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    with caplog.at_level("INFO", logger="okx.account"):
+        run(acc.set_sltp("BTC-USDT-SWAP", sl=90000.0))
+        rest.fail["/api/v5/trade/order-algo"] = OkxApiError("51088", "You can only place 1 TP/SL order")
+        with pytest.raises(ValueError):
+            run(acc.set_sltp("BTC-USDT-SWAP", sl=91000.0))
+    text = caplog.text
+    assert "/api/v5/trade/order-algo" in text and "BTC-USDT-SWAP" in text and "accettato" in text
+    assert "rifiutato" in text and "51088" in text
+    assert "GET" not in text  # le letture non riempiono il registro
+
+
+def test_while_the_account_is_still_connecting_the_message_says_so():
+    acc = OkxAccount(rest=FakeRest(), instrument=INSTS.get, settings=lambda: SETTINGS, cap=lambda: 10.0,
+                     price=lambda inst: 100000.0)  # mai verificato: come nei primi secondi dopo l'avvio
+    with pytest.raises(ValueError, match="non è ancora collegato"):
+        run(acc.set_sltp("BTC-USDT-SWAP", sl=90000.0))

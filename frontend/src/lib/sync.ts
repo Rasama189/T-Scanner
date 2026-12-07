@@ -33,13 +33,15 @@ export async function loadState() {
   }
 }
 
-/** Stato del conto OKX: senza collegamento si torna sul paper e il conto sparisce dai pannelli. */
+/** Stato del conto OKX: senza collegamento si torna sul paper e il conto sparisce dai pannelli.
+ *  Mentre il programma si sta riavviando (pending) la scelta Reale resta: tornare su Paper da soli
+ *  manderebbe sul conto paper le modifiche fatte credendo di essere sul reale. */
 export function applyOkxStatus(real: OkxStatus | null) {
   setState((s) => {
     const usable = !!real?.set && !!real?.tested
     const paper = { ...s.paper }
     if (!real?.set) delete paper.okx_real
-    return { okxStatus: real, paper, trading: usable ? s.trading : 'paper' }
+    return { okxStatus: real, paper, trading: usable || real?.pending ? s.trading : 'paper' }
   })
 }
 

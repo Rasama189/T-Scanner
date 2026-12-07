@@ -150,6 +150,8 @@ export interface OkxStatus {
   set: boolean
   connected: boolean
   tested: boolean
+  /** Il programma è appena partito e sta ancora collegando il conto: non è "scollegato". */
+  pending?: boolean
   can_trade: boolean
   error: string | null
   acct_ok: boolean | null

@@ -18,6 +18,14 @@ from backend.live.okx_map import px as fmt_px
 from backend.okx.private import Creds, OkxApiError, PrivateRest, ws_login_args
 
 log = logging.getLogger("okx.account")
+_BRIEF = ("instId", "side", "ordType", "sz", "px", "reduceOnly", "closeFraction", "ordId", "algoId", "triggerPx",
+          "slTriggerPx", "tpTriggerPx", "newSlTriggerPx", "newTpTriggerPx", "newTriggerPx", "newPx", "mgnMode")
+
+
+def _brief(body) -> str:
+    """Il succo di una richiesta d'ordine per il registro: strumento, lato, quantità, prezzi. Nessuna chiave."""
+    rows = body if isinstance(body, list) else [body or {}]
+    return "; ".join(" ".join(f"{k}={r[k]}" for k in _BRIEF if r.get(k) not in (None, "")) for r in rows if isinstance(r, dict))
 
 _seq = itertools.count(int(time.time()) % 1_000_000)
 READ_ONLY_CODES = ("50120", "50121")
@@ -124,14 +132,20 @@ class OkxAccount:
         try:
             if method == "GET":
                 return await self.rest.get(path, params)
-            return await self.rest.post(path, body)
+            res = await self.rest.post(path, body)
+            log.info("OKX %s %s: accettato", path, _brief(body))
+            return res
         except OkxApiError as e:
+            if method != "GET":  # ogni richiesta che tocca ordini resta nel registro, con la risposta di OKX
+                log.warning("OKX %s %s: rifiutato (%s: %s)", path, _brief(body), e.code, e.msg)
             if e.code in READ_ONLY_CODES:
                 self.can_trade = False
                 self._changed()
             raise ValueError(err_text(e.code, e.msg)) from None
 
     def _need_trade(self):
+        if not self.tested:  # primi secondi dopo l'avvio, o chiave non ancora verificata
+            raise ValueError("Il conto OKX non è ancora collegato: riprova tra qualche secondo")
         if not self.can_trade:
             raise ValueError("Chiave in sola lettura: abilita il permesso Trade su OKX")
 
@@ -391,8 +405,15 @@ class OkxAccount:
                 await self._call("POST", "/api/v5/trade/amend-algos", body)
             ids = [a["id"] for a in old[1:]] + extra
         else:
-            await self._call("POST", "/api/v5/trade/order-algo",
-                             position_sltp_body(ins, p["mode"], p["side"], sl, tp, _cl()))
+            try:
+                await self._call("POST", "/api/v5/trade/order-algo",
+                                 position_sltp_body(ins, p["mode"], p["side"], sl, tp, _cl()))
+            except ValueError as e:
+                if "51023" in str(e) and p.get("parts"):  # "Position doesn't exist": OKX non vede una posizione unica
+                    raise ValueError(f"OKX non accetta uno stop o un target unico qui: su questo strumento hai "
+                                     f"{len(p['parts'])} posizioni separate. Mettilo su ciascuna dalla sua riga su OKX "
+                                     f"(OKX 51023)") from None
+                raise
             ids = extra
         if ids:
             await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": inst_id, "algoId": i[2:]} for i in ids])

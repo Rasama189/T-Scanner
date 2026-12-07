@@ -31,7 +31,7 @@ def _flush():
         hub.push("paper", okx_real.snapshot())
         real_journal.snap(okx_real)
         _schedule_tracking()
-    hub.push("okx_status", {"real": okx_real.status()})
+    hub.push("okx_status", _status())
 
 
 # ---------- posizione reale aperta = "Entrato" automatico (come per il paper) ----------
@@ -161,19 +161,27 @@ okx_real.on_event = _on_event
 okx_real.on_allowed = _on_allowed
 
 
+_start_done = False  # False finché il collegamento iniziale del conto non è finito (bene o male)
+
+
 async def start():
     """All'avvio: se la chiave è salvata, collega il conto (in background, senza bloccare)."""
-    if not keystore.has("real"):
-        return
-    creds = keystore.load("real")
-    if not creds:
-        log.warning("chiave OKX presente ma non leggibile (utente Windows diverso?)")
-        return
+    global _start_done
     try:
-        await okx_real.connect(creds)
-    except Exception as e:
-        log.warning("collegamento conto OKX: %s", type(e).__name__)
-        return
+        if not keystore.has("real"):
+            return
+        creds = keystore.load("real")
+        if not creds:
+            log.warning("chiave OKX presente ma non leggibile (utente Windows diverso?)")
+            return
+        try:
+            await okx_real.connect(creds)
+        except Exception as e:
+            log.warning("collegamento conto OKX: %s", type(e).__name__)
+            return
+    finally:
+        _start_done = True
+        hub.push("okx_status", _status())  # da qui "in collegamento" non vale più
     await sync_journal(force=True)
 
 
@@ -209,7 +217,10 @@ async def position_action(inst, action, pos_id=""):
 
 # ---------- chiavi e stato ----------
 def _status() -> dict:
-    return {"real": okx_real.status()}
+    # pending: la chiave è salvata ma il conto non è ancora verificato perché il programma è appena partito.
+    # La dashboard resta sul conto scelto invece di tornare su Paper da sola.
+    st = okx_real.status()
+    return {"real": {**st, "pending": not _start_done and not st.get("tested") and keystore.has("real")}}
 
 
 @hub.command("okx_link_status")

@@ -114,3 +114,28 @@ def test_row_open_on_both_accounts_survives_the_real_close(env):
     sync()
     rows = env.scanner.tracked()
     assert env.scanner.exits == [] and rows[0]["real_pos"] == 0 and rows[0]["paper_pos"] == 1
+
+
+def test_status_says_the_account_is_still_connecting_until_startup_ends(monkeypatch):
+    """Nei primi secondi dopo l'avvio la chiave c'è ma il conto non è ancora verificato: la dashboard deve saperlo,
+    altrimenti torna su Paper da sola e gli spostamenti di SL/TP finiscono sul conto sbagliato."""
+    monkeypatch.setattr(service.keystore, "has", lambda name: True)
+    monkeypatch.setattr(service, "okx_real", SimpleNamespace(status=lambda: {"set": False, "tested": False}, tested=False))
+    monkeypatch.setattr(service, "_start_done", False)
+    assert service._status()["real"]["pending"] is True
+    monkeypatch.setattr(service, "_start_done", True)
+    assert service._status()["real"]["pending"] is False
+    monkeypatch.setattr(service, "_start_done", False)
+    monkeypatch.setattr(service.keystore, "has", lambda name: False)
+    assert service._status()["real"]["pending"] is False
+
+
+def test_status_pushed_during_startup_also_says_still_connecting(monkeypatch):
+    """Il collegamento iniziale azzera il conto e manda subito lo stato: anche quello deve dire "in collegamento"."""
+    sent = []
+    monkeypatch.setattr(service.hub, "push", lambda kind, data: sent.append((kind, data)))
+    monkeypatch.setattr(service.keystore, "has", lambda name: True)
+    monkeypatch.setattr(service, "okx_real", SimpleNamespace(status=lambda: {"set": False, "tested": False}, rest=None))
+    monkeypatch.setattr(service, "_start_done", False)
+    service._flush()
+    assert sent == [("okx_status", {"real": {"set": False, "tested": False, "pending": True}})]
