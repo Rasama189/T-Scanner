@@ -2074,3 +2074,17 @@ fieldset.pp-actions:disabled { opacity: 0.45; }
 .okx-link-wrap { position: fixed; z-index: 10001; }
 .mx-form.on { opacity: 1; }
 .okx-status dd { display: flex; align-items: center; gap: 5px; }
+
+/* scorrendo a sinistra: avviso mentre arrivano le candele precedenti */
+.chart-more {
+  position: absolute;
+  left: 10px;
+  bottom: 34px;
+  z-index: 4;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: rgba(11, 10, 9, 0.85);
+  border: 1px solid rgba(237, 228, 209, 0.12);
+  border-radius: 4px;
+  pointer-events: none;
+}

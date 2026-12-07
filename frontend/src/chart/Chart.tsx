@@ -5,7 +5,7 @@ import {
   CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Logical, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
-import { chart as store, type ChartData } from '../lib/chartData'
+import { chart as store, loadMore, type ChartData } from '../lib/chartData'
 import { deltaSeries } from '../lib/orderflow'
 import { decimalsFor, pct as fmtPct, px as fmtPx, qty as fmtQty, signed } from '../lib/format'
 import { getState, toast, useStore } from '../lib/store'
@@ -189,7 +189,11 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const c = d.candles[i]
       setLegend({ o: c.o, h: c.h, l: c.l, c: c.c, ema: d.ema[i], vwap: d.vwap[i], t: ms })
     })
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => (dirty.current = true))
+    chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+      dirty.current = true
+      // vicino al bordo sinistro: chiede le candele precedenti (solo il grafico in diretta; in replay non fa nulla)
+      if (r && r.from < 40) loadMore()
+    })
     return () => {
       chart.remove()
       api.current = null
@@ -220,11 +224,14 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         lastLen = d.candles.length
         // nuova coppia o timeframe: scale dei prezzi di nuovo automatiche (una scala trascinata a mano
         // resterebbe sui prezzi della coppia precedente e le candele finirebbero fuori vista)
-        a.candles.priceScale().applyOptions({ autoScale: true })
-        a.volume.priceScale().applyOptions({ autoScale: true })
-        a.delta?.priceScale().applyOptions({ autoScale: true })
-        a.cvd?.priceScale().applyOptions({ autoScale: true })
-        if (d.candles.length) a.chart.timeScale().scrollToRealTime()
+        // candele vecchie aggiunte in testa: stesso grafico, la vista resta dov'è (scala e posizione comprese)
+        if (d.keepView !== d.structVersion) {
+          a.candles.priceScale().applyOptions({ autoScale: true })
+          a.volume.priceScale().applyOptions({ autoScale: true })
+          a.delta?.priceScale().applyOptions({ autoScale: true })
+          a.cvd?.priceScale().applyOptions({ autoScale: true })
+          if (d.candles.length) a.chart.timeScale().scrollToRealTime()
+        }
         // il profilo ancorato resta: l'intervallo è in orari assoluti e lo sceglie il pannello per ogni coppia
         dirty.current = true
       } else if (d.candles.length) {

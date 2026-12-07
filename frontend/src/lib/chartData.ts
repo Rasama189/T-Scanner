@@ -48,6 +48,8 @@ export interface ChartData {
   icebergs: IcebergDetector
   version: number // cambia a ogni aggiornamento
   structVersion: number // cambia quando cambiano strumento/storico
+  more: 'idle' | 'busy' | 'done' // candele più vecchie: da chiedere, in arrivo, storico finito
+  keepView: number // structVersion dell'ultima aggiunta di candele vecchie: il grafico non deve tornare all'ultima candela
 }
 
 let verSeq = 0
@@ -57,7 +59,7 @@ function empty(inst: string, bar: string): ChartData {
   return {
     inst, bar, barMs: BAR_MS[bar], mode: 'live', loading: true, error: null, instrument: null, candles: [], ema: [], vwap: [],
     markers: [], fp: new Map(), trades: [], big: [], bigHist: [], ofSource: null, bigThreshold: 0, bigAuto: true, liqs: [], oi: [], ctx4h: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
-    coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq,
+    coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq, more: 'idle', keepView: -1,
   }
 }
 
@@ -229,6 +231,79 @@ export async function loadChart(inst: string, bar = '3m') {
     notify(true)
   }
   void prevInst
+}
+
+const MORE_COUNT = 600
+const MORE_MAX = 4000 // oltre il grafico rallenta (sul 3m ogni candela porta centinaia di livelli di footprint): più indietro si guarda su un timeframe più lungo
+
+function vwapOf(cs: Candle[]): (number | null)[] {
+  let sess = -1
+  let pv = 0
+  let vv = 0
+  return cs.map((c) => {
+    if (!c.confirm) return null
+    const s = sessionOf(c.ts)
+    if (s !== sess) {
+      sess = s
+      pv = 0
+      vv = 0
+    }
+    const src = (c.o + c.h + c.l + c.c) / 4
+    pv += src * c.vol
+    vv += c.vol
+    return vv > 0 ? pv / vv : src
+  })
+}
+
+/** Candele più vecchie di quelle caricate, messe in testa al grafico (si chiama scorrendo verso sinistra). */
+export async function loadMore() {
+  if (data.mode !== 'live' || data.loading || data.error || data.more !== 'idle' || !data.candles.length) return
+  if (data.candles.length >= MORE_MAX) {
+    data.more = 'done'
+    return
+  }
+  const id = reqSeq
+  const d = data
+  d.more = 'busy'
+  notify()
+  try {
+    const r: any = await link.call('chart_more', { inst: d.inst, bar: d.bar, before: d.candles[0].ts, count: MORE_COUNT })
+    if (id !== reqSeq || d !== data) return
+    const first = d.candles[0].ts
+    const older: Candle[] = (r.candles ?? []).filter((c: Candle) => c.ts < first)
+    if (!older.length) {
+      d.more = 'done'
+      notify()
+      return
+    }
+    d.candles = [...older, ...d.candles]
+    // EMA e VWAP ripartono dal nuovo inizio: il primo tratto di prima era calcolato su una storia più corta
+    d.ema = emaOf(d.candles, emaLen)
+    d.vwap = vwapOf(d.candles)
+    const fresh: Marker[] = (r.markers ?? []).map((m: any) => ({ ts: m.ts, side: m.side, price: m.price, kind: 'signal' }))
+    for (const t of r.tracked ?? []) {
+      fresh.push({ ts: Math.floor(t.entry_ts / 180_000) * 180_000, side: t.side, price: t.entry_px, kind: 'entry' })
+      if (t.exit_signal_ts) fresh.push({ ts: t.exit_signal_ts, side: t.side, price: t.exit_signal_px, kind: 'exit' })
+    }
+    d.markers = [...fresh.filter((m) => m.ts < first), ...d.markers]
+    d.bigHist = [...(r.big ?? []), ...d.bigHist]
+    d.liqs = [...(r.liquidations ?? []), ...d.liqs]
+    for (const f of r.footprint ?? []) if (!d.fp.has(f.t)) addFootprint(f)
+    rebuildAcc()
+    const last = d.candles.length - 1
+    if (!d.candles[last].confirm) {
+      const v = formingValues(d.candles[last])
+      d.ema[last] = v.ema
+      d.vwap[last] = v.vwap
+    }
+    d.more = r.done || d.candles.length >= MORE_MAX ? 'done' : 'idle'
+    d.keepView = structSeq + 1
+    notify(true)
+  } catch {
+    if (d !== data) return
+    d.more = 'idle' // rete o programma occupato: si riprova al prossimo scorrimento
+    notify()
+  }
 }
 
 export function loadReplayHistory(h: { inst: string; candles: Candle[]; ema: number[]; vwap: number[] }, instrument: Instrument | null) {

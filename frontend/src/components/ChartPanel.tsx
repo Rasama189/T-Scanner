@@ -124,6 +124,7 @@ export function ChartPanel() {
 
       <div className="chart-area">
         {d.loading && <div className="chart-loading"><div className="skeleton" style={{ width: 180, height: 10 }} /><span className="faint">Carico le candele di {shortInst(d.inst)}…</span></div>}
+        {d.more === 'busy' && <div className="chart-more faint">Carico le candele precedenti…</div>}
         {d.error && (
           <div className="chart-loading">
             <span className="down">Grafico non caricato: {d.error}</span>

@@ -290,6 +290,48 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
     ema = ema_series([r[4] for r in rows])
     vw = vwap_series(rows)
+    marks = await _chart_marks(bar, spec, rows)
+    forming = [c for c in cs if not c["confirm"]]
+    start = closed[0]["ts"] if closed else now_ms() - 86_400_000
+    # footprint storico per candela del grafico, fino a 30m (oltre le celle non si leggono)
+    k = market.of_ratio(inst)
+    if src != inst and k == 1.0:  # appena aperto: il rapporto dai prezzi REST, se i ticker non sono ancora arrivati
+        try:
+            ta, tb = await asyncio.gather(rest.ticker(inst), rest.ticker(src))
+            r = float(ta["last"]) / float(tb["last"])
+            k = r if 0.9 < r < 1.1 else 1.0
+        except Exception as e:
+            log.warning("rapporto prezzi %s/%s: %s", inst, src, e)
+    # oltre i 30m le celle non si disegnano, ma delta, CVD, divergenze e profili usano gli stessi trade registrati:
+    # prezzi in fasce più larghe per non mandare al browser migliaia di livelli per candela
+    coarse = _fp_coarse(bar, src, closed[-1]["c"] / k if closed else 0)
+    fp = await asyncio.to_thread(recorder.footprint, src, start, now_ms() + 1, BAR_MS[bar], coarse)
+    heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
+    tk = market.tickers.get(inst)
+    big_thr = await _big_threshold(src)
+    return {
+        "inst": inst, "bar": bar, "candles": closed + forming, "ema": ema, "vwap": vw, "markers": marks,
+        "instrument": spec, "ticker": tk, "footprint": scale_footprint(fp, k), "heatmap": heat,
+        "of_source": src if src != inst else None, "of_ratio": k,
+        "trades": scale_rows(await asyncio.to_thread(recorder.recent_trades, src, 400), k),
+        "coverage": await asyncio.to_thread(recorder.coverage, src),
+        "liquidations": scale_rows(await _liquidations(src, start, liq_task), k),
+        "oi_history": await oi_task,
+        "ctx4h": scanner.ctx_segments(inst),
+        # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
+        "tracked": [t for t in scanner.tracked(include_closed=True)
+                    if t["inst"] == inst and t["entry_ts"] >= start],
+        "big_threshold": big_thr,
+        "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
+        # il grafico disegna solo i big trade sopra la soglia (quelli più piccoli erano MB di dati inutili), su ogni
+        # timeframe; sui timeframe lunghi restano i BIG_HIST_MAX più grandi, così le bolle non coprono il grafico
+        "big": scale_px(keep_largest(await asyncio.to_thread(recorder.big_trades, src, start, now_ms() + 1,
+                                                             max(100.0, big_thr)), BIG_HIST_MAX), k),
+    }
+
+
+async def _chart_marks(bar: str, spec: dict, rows: list[list[float]]) -> list[dict]:
+    """Segnali dei profili accesi sul timeframe del grafico, calcolati sulle candele chiuse date."""
     marks = []
     if bar == "3m" and scanner.enabled("ema_vwap_3m"):
         marks = [m for m in evaluate_series(rows) if m["confirmed"]]
@@ -312,50 +354,62 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
             marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
                       for m in await asyncio.to_thread(lib_signals, pid, rows, config["profiles"].get(pid, {}))]
     marks.sort(key=lambda m: m["ts"])
-    forming = [c for c in cs if not c["confirm"]]
-    start = closed[0]["ts"] if closed else now_ms() - 86_400_000
-    # footprint storico per candela del grafico, fino a 30m (oltre le celle non si leggono)
-    k = market.of_ratio(inst)
-    if src != inst and k == 1.0:  # appena aperto: il rapporto dai prezzi REST, se i ticker non sono ancora arrivati
-        try:
-            ta, tb = await asyncio.gather(rest.ticker(inst), rest.ticker(src))
-            r = float(ta["last"]) / float(tb["last"])
-            k = r if 0.9 < r < 1.1 else 1.0
-        except Exception as e:
-            log.warning("rapporto prezzi %s/%s: %s", inst, src, e)
-    # oltre i 30m le celle non si disegnano, ma delta, CVD, divergenze e profili usano gli stessi trade registrati:
-    # prezzi in fasce più larghe per non mandare al browser migliaia di livelli per candela
-    coarse = 0.0
-    if BAR_MS[bar] > 1_800_000:
-        ref_px = float((market.tickers.get(src) or {}).get("last") or (closed[-1]["c"] / k if closed else 0) or 0)
-        if ref_px > 0:
-            coarse = fp_step(ref_px, float((market.spec(src) or {}).get("tickSz") or 0) or ref_px * 1e-6) * (
-                10 if BAR_MS[bar] <= 4 * 3_600_000 else 50)
-    fp = await asyncio.to_thread(recorder.footprint, src, start, now_ms() + 1, BAR_MS[bar], coarse)
-    heat = await asyncio.to_thread(recorder.heatmap, inst, max(start, now_ms() - 6 * 3_600_000), now_ms() + 1)
-    tk = market.tickers.get(inst)
+    return marks
+
+
+def _fp_coarse(bar: str, src: str, fallback_px: float) -> float:
+    """Fascia di prezzo del footprint sui timeframe oltre i 30m (0 = livelli pieni)."""
+    if BAR_MS[bar] <= 1_800_000:
+        return 0.0
+    ref_px = float((market.tickers.get(src) or {}).get("last") or fallback_px or 0)
+    if ref_px <= 0:
+        return 0.0
+    return fp_step(ref_px, float((market.spec(src) or {}).get("tickSz") or 0) or ref_px * 1e-6) * (
+        10 if BAR_MS[bar] <= 4 * 3_600_000 else 50)
+
+
+async def _big_threshold(src: str) -> float:
     if config["orderflow"].get("big_trade_auto", True):
-        big_thr = await asyncio.to_thread(recorder.auto_big_threshold, src, market.vol24h.get(src), now_ms())
-    else:
-        big_thr = float(config["orderflow"]["big_trade_usd"])
+        return await asyncio.to_thread(recorder.auto_big_threshold, src, market.vol24h.get(src), now_ms())
+    return float(config["orderflow"]["big_trade_usd"])
+
+
+MORE_WARM = 300  # candele in più prima del blocco richiesto: servono agli indicatori dei profili per i segnali
+
+
+@hub.command("chart_more")
+async def cmd_chart_more(inst: str, bar: str, before: int, count: int = 600):
+    """Candele più vecchie di `before` per lo stesso grafico (si chiede scorrendo a sinistra), con segnali, footprint,
+    big trade, liquidazioni e posizioni seguite di quel tratto. `done` dice che lo storico di OKX finisce qui."""
+    spec = market.spec(inst)
+    if not spec:
+        raise ValueError(f"Strumento non disponibile: {inst}")
+    if bar not in CHART_BARS:
+        raise ValueError(f"Timeframe non supportato: {bar}")
+    count = max(1, min(int(count), 1500))
+    cs = [c for c in await rest.candles_range(inst, CHART_BARS[bar], count + MORE_WARM, end=int(before))
+          if c["confirm"] and c["ts"] < before]
+    done = len(cs) < count + MORE_WARM
+    chunk = cs if done else cs[-count:]
+    if not chunk:
+        return {"inst": inst, "bar": bar, "candles": [], "markers": [], "footprint": [], "big": [], "liquidations": [],
+                "tracked": [], "done": True}
+    start = chunk[0]["ts"]
+    rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in cs]
+    marks = [m for m in await _chart_marks(bar, spec, rows) if m["ts"] >= start]
+    src = market.of_source(inst)
+    k = market.of_ratio(inst)
+    fp = await asyncio.to_thread(recorder.footprint, src, start, before, BAR_MS[bar],
+                                 _fp_coarse(bar, src, chunk[-1]["c"] / k))
+    big_thr = await _big_threshold(src)
+    big = await asyncio.to_thread(recorder.big_trades, src, start, before, max(100.0, big_thr))
+    liqs = [r for r in await asyncio.to_thread(recorder.liquidations, src, start) if r[0] < before]
     return {
-        "inst": inst, "bar": bar, "candles": closed + forming, "ema": ema, "vwap": vw, "markers": marks,
-        "instrument": spec, "ticker": tk, "footprint": scale_footprint(fp, k), "heatmap": heat,
-        "of_source": src if src != inst else None, "of_ratio": k,
-        "trades": scale_rows(await asyncio.to_thread(recorder.recent_trades, src, 400), k),
-        "coverage": await asyncio.to_thread(recorder.coverage, src),
-        "liquidations": scale_rows(await _liquidations(src, start, liq_task), k),
-        "oi_history": await oi_task,
-        "ctx4h": scanner.ctx_segments(inst),
-        # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
+        "inst": inst, "bar": bar, "candles": chunk, "markers": marks, "done": done,
+        "footprint": scale_footprint(fp, k), "big": scale_px(keep_largest(big, BIG_HIST_MAX), k),
+        "liquidations": scale_rows(liqs, k),
         "tracked": [t for t in scanner.tracked(include_closed=True)
-                    if t["inst"] == inst and t["entry_ts"] >= start],
-        "big_threshold": big_thr,
-        "big_auto": bool(config["orderflow"].get("big_trade_auto", True)),
-        # il grafico disegna solo i big trade sopra la soglia (quelli più piccoli erano MB di dati inutili), su ogni
-        # timeframe; sui timeframe lunghi restano i BIG_HIST_MAX più grandi, così le bolle non coprono il grafico
-        "big": scale_px(keep_largest(await asyncio.to_thread(recorder.big_trades, src, start, now_ms() + 1,
-                                                             max(100.0, big_thr)), BIG_HIST_MAX), k),
+                    if t["inst"] == inst and start <= t["entry_ts"] < before],
     }
 
 
