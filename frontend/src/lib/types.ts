@@ -100,6 +100,18 @@ export interface Position {
   upnl: number
   liq: number | null
   signal_id: number | null
+  /** OKX "Split Position": le singole posizioni sommate in questa, dalla più vecchia. Vuoto se è una sola. */
+  parts?: PositionPart[]
+}
+
+export interface PositionPart {
+  pos_id: string
+  side: 'long' | 'short'
+  qty: number
+  contracts: number
+  entry: number
+  upnl: number
+  open_ts: number
 }
 
 export interface Order {

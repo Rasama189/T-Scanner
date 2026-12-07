@@ -1024,6 +1024,29 @@
   margin: 0;
   text-align: right;
 }
+.pp-parts {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px dashed var(--seam);
+  font-size: 11px;
+}
+.pp-parts li {
+  display: grid;
+  grid-template-columns: 18px auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 1px 0;
+}
+.pp-parts.pick {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pp-parts.pick li {
+  grid-template-columns: 18px auto 1fr auto auto;
+  padding: 3px 0;
+}
 .pp-actions {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

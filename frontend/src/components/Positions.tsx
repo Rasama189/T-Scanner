@@ -130,9 +130,12 @@ function ExitDialog({ anchor, t, last, onClose }: { anchor: DOMRect; t: Tracked;
 function PaperRow({ p, account, ro = false }: { p: Position; account: string; ro?: boolean }) {
   const tick = useStore((s) => s.instruments[p.inst]?.tickSz)
   const [confirm, setConfirm] = useState(false)
-  const act = async (action: string) => {
+  const [closing, setClosing] = useState<DOMRect | null>(null)
+  const parts = p.parts ?? []
+  const multi = parts.length > 1
+  const act = async (action: string, pos_id = '') => {
     try {
-      await link.call('position_action', { account, inst: p.inst, action })
+      await link.call('position_action', { account, inst: p.inst, action, pos_id })
     } catch (e: any) {
       toast({ kind: 'error', title: 'Azione non eseguita', body: e.message })
     }
@@ -144,6 +147,7 @@ function PaperRow({ p, account, ro = false }: { p: Position; account: string; ro
         <span className="strong" style={{ cursor: 'pointer' }} onClick={() => select(p.inst)}>{shortInst(p.inst)}</span>
         <Dir side={p.side} />
         <span className="faint num">{p.leverage}x {p.mode === 'cross' ? 'cross' : 'isol.'}</span>
+        {multi && <span className="tag" title="Su OKX sono posizioni separate: qui le vedi sommate">{parts.length} posizioni</span>}
         <span className="grow" />
         <span className={`num strong ${p.upnl >= 0 ? 'up' : 'down'}`}>{signed(p.upnl, 2)}</span>
         <span className={`num faint`}>{pct(roe, 1)}</span>
@@ -158,16 +162,78 @@ function PaperRow({ p, account, ro = false }: { p: Position; account: string; ro
         <dt>Stop</dt><dd>{p.sl ? px(p.sl, tick) : '–'}</dd>
         <dt>Target</dt><dd>{p.tp ? px(p.tp, tick) : '–'}</dd>
       </dl>
+      {multi && (
+        <ol className="pp-parts num">
+          {parts.map((x, i) => (
+            <li key={x.pos_id}>
+              <span className="faint">{i + 1}ª</span>
+              <span>{qty(x.qty)}</span>
+              <span className="faint">a {px(x.entry, tick)}</span>
+              <span className={x.upnl >= 0 ? 'up' : 'down'}>{signed(x.upnl, 2)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
       <fieldset className="pp-actions" disabled={ro} title={ro ? 'Chiave in sola lettura: abilita il permesso Trade su OKX' : undefined}>
         <button className="btn sm" onClick={() => act('breakeven')} title="Sposta lo stop al prezzo di ingresso">Pareggio</button>
         <button className="btn sm" onClick={() => act('half')}>Chiudi metà</button>
         <button className="btn sm" onClick={() => act('cancel_orders')} title="Cancella gli ordini in attesa su questo strumento">Annulla ordini</button>
-        {confirm ? (
+        {multi ? (
+          <button className="btn sm danger" onClick={(e) => setClosing(e.currentTarget.getBoundingClientRect())}>Chiudi tutto</button>
+        ) : confirm ? (
           <button className="btn sm sell" onClick={() => { setConfirm(false); act('close') }} onBlur={() => setConfirm(false)} autoFocus>Conferma chiusura</button>
         ) : (
           <button className="btn sm danger" onClick={() => setConfirm(true)}>Chiudi tutto</button>
         )}
       </fieldset>
+      {closing && multi && <CloseDialog anchor={closing} p={p} tick={tick} act={act} onClose={() => setClosing(null)} />}
     </div>
+  )
+}
+
+/** Più posizioni OKX separate sullo stesso strumento: chiede se chiuderle tutte o una sola. */
+function CloseDialog({ anchor, p, tick, act, onClose }: {
+  anchor: DOMRect
+  p: Position
+  tick?: number
+  act: (action: string, pos_id?: string) => Promise<void>
+  onClose: () => void
+}) {
+  const parts = p.parts ?? []
+  const [one, setOne] = useState(false)
+  const all = parts.length === 2 ? 'entrambe' : `tutte e ${parts.length}`
+  const go = (action: string, pos_id?: string) => { onClose(); act(action, pos_id) }
+  return (
+    <Popover key={one ? 'one' : 'all'} anchor={anchor} onClose={onClose} align="right" width={280}>{/* key: si riposiziona quando cambia altezza */}
+      <div className="dlg" onClick={(e) => e.stopPropagation()}>
+        <div className="dlg-head"><span className="strong">Chiudi {shortInst(p.inst)}</span></div>
+        <div className="dlg-body">
+          {one ? (
+            <>
+              <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>Quale vuoi chiudere? Parte un ordine a mercato per la sua quantità; l’altra resta aperta.</p>
+              <ol className="pp-parts pick num">
+                {parts.map((x, i) => (
+                  <li key={x.pos_id}>
+                    <span className="faint">{i + 1}ª</span>
+                    <span>{qty(x.qty)}</span>
+                    <span className="faint">a {px(x.entry, tick)}</span>
+                    <span className={x.upnl >= 0 ? 'up' : 'down'}>{signed(x.upnl, 2)}</span>
+                    <button className="btn sm danger" onClick={() => go('close_part', x.pos_id)}>Chiudi</button>
+                  </li>
+                ))}
+              </ol>
+              <p className="faint" style={{ margin: 0, lineHeight: 1.45 }}>A quale delle posizioni attribuire la chiusura lo decide OKX: se ti serve chiudere proprio quella, fallo dalla sua riga su OKX.</p>
+            </>
+          ) : (
+            <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>Su questo strumento hai {parts.length} posizioni aperte. Vuoi chiuderle {all}?</p>
+          )}
+        </div>
+        <div className="dlg-foot">
+          <button className="btn ghost" onClick={onClose}>Annulla</button>
+          {!one && <button className="btn" onClick={() => setOne(true)}>No, una sola</button>}
+          {!one && <button className="btn sell" onClick={() => go('close')} autoFocus>Sì, {all}</button>}
+        </div>
+      </div>
+    </Popover>
   )
 }

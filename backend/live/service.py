@@ -202,8 +202,8 @@ async def sltp(inst, sl=None, tp=None, clear_sl=False, clear_tp=False):
     return {"ok": True}
 
 
-async def position_action(inst, action):
-    await okx_real.position_action(inst, action)
+async def position_action(inst, action, pos_id=""):
+    await okx_real.position_action(inst, action, pos_id)
     return {"ok": True}
 
 

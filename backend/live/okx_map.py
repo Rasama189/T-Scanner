@@ -114,8 +114,34 @@ def parse_position(p: dict, inst: dict) -> dict:
         "margin": margin, "mark": _f(p.get("markPx")) or _f(p.get("avgPx")), "upnl": _f(p.get("upl")),
         "liq": _fn(p.get("liqPx")) or None, "open_ts": int(_f(p.get("cTime"))),
         "fees": -_f(p.get("fee")), "funding": -_f(p.get("fundingFee")), "realized": _f(p.get("realizedPnl")),
-        "sl": None, "tp": None, "signal_id": None, "contracts": abs(pos),
+        "sl": None, "tp": None, "signal_id": None, "contracts": abs(pos), "pos_id": str(p.get("posId") or ""),
+        "parts": [],
     }
+
+
+def merge_positions(parts: list[dict]) -> dict | None:
+    """Più posizioni separate sullo stesso strumento (OKX "Split Position": ogni ingresso resta a sé) viste come una:
+    quantità netta, prezzo medio pesato, margine e P&L sommati. OKX calcola rischio e liquidazione sull'insieme.
+    Le singole restano in "parts", dalla più vecchia."""
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return {**parts[0], "parts": []}
+    sign = lambda p: 1 if p["side"] == "long" else -1
+    net = sum(sign(p) * p["qty"] for p in parts)
+    if abs(net) < 1e-12:
+        return None
+    side = "long" if net > 0 else "short"
+    same = [p for p in parts if p["side"] == side]
+    big = max(same, key=lambda p: p["qty"])
+    tot = sum(p["qty"] for p in same)
+    return {**big, "side": side, "qty": abs(net), "contracts": abs(sum(sign(p) * p["contracts"] for p in parts)),
+            "entry": sum(p["entry"] * p["qty"] for p in same) / tot, "pos_id": "",
+            "margin": sum(p["margin"] for p in parts), "upnl": sum(p["upnl"] for p in parts),
+            "fees": sum(p["fees"] for p in parts), "funding": sum(p["funding"] for p in parts),
+            "realized": sum(p["realized"] for p in parts), "open_ts": min(p["open_ts"] for p in parts),
+            "parts": [{k: p[k] for k in ("pos_id", "side", "qty", "contracts", "entry", "upnl", "open_ts")}
+                      for p in sorted(parts, key=lambda p: p["open_ts"])]}
 
 
 def parse_order(o: dict, inst: dict) -> dict:

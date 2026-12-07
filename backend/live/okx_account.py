@@ -13,7 +13,7 @@ import time
 from typing import Callable
 
 from backend.live.okx_map import (account_totals, err_text, order_body, parse_algo, parse_order, parse_position,
-                                  position_sltp_body, to_contracts)
+                                  merge_positions, position_sltp_body, to_contracts)
 from backend.live.okx_map import px as fmt_px
 from backend.okx.private import Creds, OkxApiError, PrivateRest, ws_login_args
 
@@ -47,13 +47,16 @@ class OkxAccount:
         self.on_change: Callable[[], None] | None = None
         self.on_allowed: Callable[[set[str]], None] | None = None  # elenco degli strumenti tradabili aggiornato
         self.positions: dict[str, dict] = {}
+        self._parts: dict[str, dict[str, dict]] = {}  # strumento -> righe di posizione di OKX (per posId)
         self.orders: dict[str, dict] = {}
         self.algos: dict[str, dict] = {}
         self.totals = {"ccy": "USDT", "balance": 0.0, "equity": 0.0, "available": 0.0, "used_margin": 0.0}
         self.attached: dict[str, tuple[float | None, float | None]] = {}  # clOrdId -> SL/TP agganciati
         self.last_fill: dict[str, tuple[float, str]] = {}
         self.can_trade = False
-        self.synced = False  # True dopo la prima lettura completa di posizioni e ordini
+        self.synced = False  # True dopo il primo elenco completo delle posizioni arrivato dal canale privato
+        self._ws_seen: list | None = None
+        self._snap_keys: set[tuple[str, str]] = set()
         self.connected = False
         self.tested = False
         self.error: str | None = None
@@ -179,7 +182,10 @@ class OkxAccount:
             algos += await self._call("GET", "/api/v5/trade/orders-algo-pending", params={"ordType": k})
         if bal:
             self.totals = account_totals(bal[0])
-        self.positions = {}
+        self.positions, self._parts = {}, {}
+        # righe così come arrivano da OKX: servono a capire i casi in cui lo scanner ne mostra meno di OKX
+        log.info("posizioni OKX: %s", [(p.get("instId"), p.get("mgnMode"), p.get("posSide"), p.get("pos"), p.get("lever"),
+                                       p.get("avgPx"), p.get("posId")) for p in poss if float(p.get("pos") or 0)])
         for p in poss:
             self._set_position(p)
         self.orders = {}
@@ -188,17 +194,28 @@ class OkxAccount:
         self.algos = {}
         for a in algos:
             self._set_algo(a)
-        self.synced = True  # da qui le posizioni in memoria sono quelle di OKX
         self._changed()
 
     def _set_position(self, p: dict) -> dict | None:
+        """Aggiorna una riga di posizione di OKX. Sullo stesso strumento possono essercene più d'una (posId diversi):
+        in self.positions finisce la loro somma. Restituisce la posizione appena sparita, se lo strumento è rimasto vuoto."""
+        inst_id = p["instId"]
+        parts = self._parts.setdefault(inst_id, {})
+        key = str(p.get("posId") or inst_id)
         try:
             if float(p.get("pos") or 0) == 0:
-                return self.positions.pop(p["instId"], None)
-            self.positions[p["instId"]] = parse_position(p, self.inst(p["instId"]))
+                parts.pop(key, None)
+            else:
+                parts[key] = parse_position(p, self.inst(inst_id))
         except ValueError:
-            log.info("posizione su strumento non seguito: %s", p.get("instId"))
-        return None
+            log.info("posizione su strumento non seguito: %s", inst_id)
+            return None
+        merged = merge_positions(list(parts.values()))
+        if merged:
+            self.positions[inst_id] = merged
+            return None
+        self._parts.pop(inst_id, None)
+        return self.positions.pop(inst_id, None)
 
     def _set_order(self, o: dict):
         try:
@@ -403,7 +420,7 @@ class OkxAccount:
         new_tp = None if clear_tp else (tp if tp is not None else cur_tp)
         await self._replace_position_sltp(inst, new_sl, new_tp)
 
-    async def position_action(self, inst: str, action: str):
+    async def position_action(self, inst: str, action: str, pos_id: str = ""):
         self._need_trade()
         if action == "cancel_orders":
             await self.cancel(inst=inst)
@@ -420,6 +437,16 @@ class OkxAccount:
             await self._call("POST", "/api/v5/trade/order",
                              {"instId": inst, "tdMode": p["mode"], "side": "sell" if p["side"] == "long" else "buy",
                               "ordType": "market", "sz": sz, "reduceOnly": True, "clOrdId": _cl()})
+        elif action == "close_part":
+            # Una sola delle posizioni separate: si chiude a mercato una quantità pari alla sua. A quale delle
+            # posizioni attribuire un ordine di chiusura lo decide OKX con le sue regole (non si indica nell'ordine).
+            part = next((x for x in p["parts"] if x["pos_id"] == pos_id and x["side"] == p["side"]), None)
+            if not part:
+                raise ValueError("Quella posizione non c'è più: riprova")
+            await self._call("POST", "/api/v5/trade/order",
+                             {"instId": inst, "tdMode": p["mode"], "side": "sell" if p["side"] == "long" else "buy",
+                              "ordType": "market", "sz": to_contracts(part["qty"], self.inst(inst)), "reduceOnly": True,
+                              "clOrdId": _cl()})
         elif action == "close":
             await self._call("POST", "/api/v5/trade/close-position", {"instId": inst, "mgnMode": p["mode"]})
         else:
@@ -487,16 +514,37 @@ class OkxAccount:
             self.algos.pop("a:" + a["algoId"], None)
         self._changed()
 
-    async def on_positions_msg(self, rows: list[dict]):
+    async def on_positions_msg(self, rows: list[dict], event_type: str | None = None, cur_page=None, last_page=None):
+        """Righe di posizione dal canale privato. Gli "snapshot" (ogni pochi secondi, anche su più pagine) sono
+        l'elenco completo: fanno fede loro, perché la lettura REST non riporta le posizioni separate ("Split
+        Position"). Ciò che manca da uno snapshot completo è chiuso; da lì le posizioni in memoria sono affidabili."""
+        if event_type == "snapshot":
+            seen = sorted((p.get("instId"), p.get("mgnMode"), p.get("pos"), p.get("lever"), p.get("avgPx"), p.get("posId"))
+                          for p in rows)
+            if seen != self._ws_seen:  # solo quando cambia: il canale ripete le stesse righe ogni pochi secondi
+                self._ws_seen = seen
+                log.info("posizioni OKX dal canale: %s", seen)
+            if str(cur_page or "1") == "1":
+                self._snap_keys = set()
+            self._snap_keys |= {(p["instId"], str(p.get("posId") or p["instId"])) for p in rows}
         for p in rows:
-            gone = self._set_position(p)
-            if gone:
-                exit_px, reason = self.last_fill.get(p["instId"], (float(p.get("markPx") or gone["mark"]), "chiusura"))
-                pnl = float(p.get("realizedPnl") or 0) if p.get("realizedPnl") not in (None, "") else gone["upnl"]
-                self._emit("closed", {"account": self.name, "inst": p["instId"], "side": gone["side"],
-                                      "entry_px": gone["entry"], "exit_px": exit_px, "qty": gone["qty"],
-                                      "pnl": pnl, "reason": reason, "close_ts": _now_ms()})
+            self._position_gone(p, self._set_position(p))
+        if event_type == "snapshot" and str(last_page).lower() != "false":
+            for inst_id, parts in list(self._parts.items()):
+                for key in [k for k in parts if (inst_id, k) not in self._snap_keys]:
+                    row = {"instId": inst_id, "posId": "" if key == inst_id else key, "pos": "0"}
+                    self._position_gone(row, self._set_position(row))
+            self.synced = True
         self._changed()
+
+    def _position_gone(self, p: dict, gone: dict | None):
+        if not gone:
+            return
+        exit_px, reason = self.last_fill.get(p["instId"], (float(p.get("markPx") or gone["mark"]), "chiusura"))
+        pnl = float(p.get("realizedPnl") or 0) if p.get("realizedPnl") not in (None, "") else gone["upnl"]
+        self._emit("closed", {"account": self.name, "inst": p["instId"], "side": gone["side"],
+                              "entry_px": gone["entry"], "exit_px": exit_px, "qty": gone["qty"],
+                              "pnl": pnl, "reason": reason, "close_ts": _now_ms()})
 
     def on_account_msg(self, rows: list[dict]):
         if rows:
@@ -530,7 +578,7 @@ class OkxAccount:
             await self.rest.close()
         self.rest = None
         self.connected = self.tested = self.can_trade = self.synced = False
-        self.positions, self.orders, self.algos = {}, {}, {}
+        self.positions, self.orders, self.algos, self._parts = {}, {}, {}, {}
         self.allowed = None
         self.error = None
         self._changed()
@@ -557,6 +605,7 @@ class OkxAccount:
                         {"channel": "positions", "instType": "ANY"},
                         {"channel": "orders", "instType": "ANY"},
                         {"channel": "orders-algo", "instType": "ANY"}]}))
+                    self.synced = False
                     await self.resync()
                     self.connected, backoff = True, 1.0
                     self._changed()
@@ -567,6 +616,7 @@ class OkxAccount:
                 log.warning("canale privato OKX (%s): %s", url, type(e).__name__)
                 if not self.connected:
                     i += 1  # host successivo, se ce n'è più d'uno
+            self.synced = False  # canale caduto: fino al prossimo elenco completo le posizioni non fanno fede
             if self.connected:
                 self.connected = False
                 self._changed()
@@ -598,7 +648,7 @@ class OkxAccount:
                 if ch == "account":
                     self.on_account_msg(data)
                 elif ch == "positions":
-                    await self.on_positions_msg(data)
+                    await self.on_positions_msg(data, m.get("eventType"), m.get("curPage"), m.get("lastPage"))
                 elif ch == "orders":
                     for o in data:
                         await self.on_order_msg(o)

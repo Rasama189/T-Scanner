@@ -416,3 +416,55 @@ def test_resync_reads_every_instrument_type():
     assert not (gets["/api/v5/account/positions"] or {}).get("instType")
     assert not (gets["/api/v5/trade/orders-pending"] or {}).get("instType")
     assert not (gets["/api/v5/account/balance"] or {}).get("ccy")
+
+
+def prow(pos_id, contracts, avg, inst="BTC-USDT-SWAP", upl="0"):
+    return {**pos("long", contracts, avg, inst), "posId": pos_id, "upl": upl}
+
+
+def test_two_separate_positions_on_one_instrument_are_shown_as_one():
+    """OKX "Split Position": due ingressi sullo stesso strumento restano due righe con posId diversi."""
+    acc, _ = make()
+    events = []
+    acc.on_event = lambda k, d: events.append(k)
+    run(acc.on_positions_msg([prow("a", "12", "43765.3", upl="1"), prow("b", "24", "43649.2", upl="2")], "snapshot", "1", True))
+    p = acc.snapshot()["positions"]
+    assert len(p) == 1 and p[0]["contracts"] == 36 and p[0]["qty"] == pytest.approx(0.36) and p[0]["upnl"] == 3
+    assert p[0]["entry"] == pytest.approx((12 * 43765.3 + 24 * 43649.2) / 36)
+    assert [(x["pos_id"], x["contracts"]) for x in p[0]["parts"]] == [("a", 12), ("b", 24)]
+    run(acc.on_positions_msg([{**prow("a", "0", ""), "pos": "0"}], "event_update"))  # se ne chiude una: resta l'altra
+    p = acc.snapshot()["positions"]
+    assert len(p) == 1 and p[0]["contracts"] == 24 and p[0]["entry"] == 43649.2 and p[0]["parts"] == []
+    assert "closed" not in events
+
+
+def test_channel_snapshot_is_the_full_list_and_only_it_marks_positions_as_known():
+    """La lettura REST non riporta tutte le posizioni (mancano quelle separate): fa fede l'elenco completo del canale."""
+    rest = FakeRest()
+    rest.positions = [pos("long")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    assert acc.synced is False and len(acc.snapshot()["positions"]) == 1
+    events = []
+    acc.on_event = lambda k, d: events.append(k)
+    run(acc.on_positions_msg([pos("long"), prow("x", "5", "2", inst="ONE-USDT-SWAP")], "snapshot", "1", True))
+    assert acc.synced is True and len(acc.snapshot()["positions"]) == 2 and events == []
+    run(acc.on_positions_msg([prow("x", "6", "2", inst="ONE-USDT-SWAP")], "event_update"))  # un aggiornamento non toglie le altre
+    assert len(acc.snapshot()["positions"]) == 2
+    run(acc.on_positions_msg([pos("long")], "snapshot", "1", False))  # elenco su due pagine
+    run(acc.on_positions_msg([prow("x", "6", "2", inst="ONE-USDT-SWAP")], "snapshot", "2", True))
+    assert len(acc.snapshot()["positions"]) == 2 and events == []
+    run(acc.on_positions_msg([pos("long")], "snapshot", "1", True))  # ONE non c'è più nell'elenco completo: chiusa
+    assert [p["inst"] for p in acc.snapshot()["positions"]] == ["BTC-USDT-SWAP"] and events == ["closed"]
+
+
+def test_one_of_two_separate_positions_is_closed_by_its_own_size():
+    acc, rest = make()
+    run(acc.on_positions_msg([prow("a", "12", "43765.3"), prow("b", "24", "43649.2")], "snapshot", "1", True))
+    run(acc.position_action("BTC-USDT-SWAP", "close_part", "a"))
+    path, b = rest.posts()[0]
+    assert path == "/api/v5/trade/order" and len(rest.posts()) == 1
+    assert b["sz"] == "12" and b["side"] == "sell" and b["reduceOnly"] is True and b["ordType"] == "market"
+    with pytest.raises(ValueError, match="non c'è più"):
+        run(acc.position_action("BTC-USDT-SWAP", "close_part", "zzz"))
+    assert len(rest.posts()) == 1

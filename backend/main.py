@@ -530,9 +530,9 @@ async def cmd_sltp(account: str, inst: str, sl: float | None = None, tp: float |
 
 
 @hub.command("position_action")
-async def cmd_position_action(account: str, inst: str, action: str):
+async def cmd_position_action(account: str, inst: str, action: str, pos_id: str = ""):
     if okx.is_okx(account):
-        return await okx.position_action(inst, action)
+        return await okx.position_action(inst, action, pos_id)
     acc = paper.acc(account)
     tk = (await fresh_ticker(inst)) if account == "live" else None
     bid = tk["bid"] if tk else acc.marks.get(inst)
