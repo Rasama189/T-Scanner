@@ -210,8 +210,18 @@ class OkxAccount:
         except ValueError:
             pass
 
+    def _is_pos_sltp(self, a: dict) -> bool:
+        """SL/TP della posizione: quello creato per l'intera posizione, oppure quello agganciato a un ordine che la
+        copre tutta. OKX conta anche il secondo come SL/TP di posizione e ne rifiuta un altro (errore 51088)."""
+        if a["position_sltp"]:
+            return True
+        p = self.positions.get(a["inst"])
+        return bool(p and a["kind"] in ("conditional", "oco") and a["reduce_only"] and a["qty"] > 0
+                    and a["side"] == ("sell" if p["side"] == "long" else "buy") and a["qty"] >= p["qty"] * 0.999)
+
     def pos_sltp(self, inst_id: str) -> list[dict]:
-        return [a for a in self.algos.values() if a["inst"] == inst_id and a["position_sltp"]]
+        own = [a for a in self.algos.values() if a["inst"] == inst_id and self._is_pos_sltp(a)]
+        return sorted(own, key=lambda a: not a["position_sltp"])  # prima quello nato per l'intera posizione
 
     def snapshot(self) -> dict:
         eq = self.totals["equity"]
@@ -225,7 +235,7 @@ class OkxAccount:
                 q["sl"] = q["sl"] or a["sl"]
                 q["tp"] = q["tp"] or a["tp"]
             pos.append(q)
-        orders = list(self.orders.values()) + [a for a in self.algos.values() if not a["position_sltp"]]
+        orders = list(self.orders.values()) + [a for a in self.algos.values() if not self._is_pos_sltp(a)]
         orders.sort(key=lambda o: o["ts"])
         return {"name": self.name, **self.totals, "day_pnl": eq - self.day_start_equity if self.day_start_equity else 0.0,
                 "positions": pos, "orders": orders, "can_trade": self.can_trade, "real": True}
@@ -300,7 +310,7 @@ class OkxAccount:
             return 0
         ords = [{"instId": inst, "ordId": k[2:]} for k, o in self.orders.items() if o["inst"] == inst]
         algos = [{"instId": inst, "algoId": k[2:]} for k, a in self.algos.items()
-                 if a["inst"] == inst and not a["position_sltp"]]
+                 if a["inst"] == inst and not self._is_pos_sltp(a)]
         for i in range(0, len(ords), 20):
             await self._call("POST", "/api/v5/trade/cancel-batch-orders", ords[i:i + 20])
         for i in range(0, len(algos), 10):
@@ -455,13 +465,15 @@ class OkxAccount:
         return "mercato" if o.get("ordType") == "market" else "limite"
 
     async def _promote(self, inst_id: str, sl, tp, attached_cl: str):
-        """Dopo l'esecuzione: SL/TP di posizione con i prezzi dell'ordine, poi via quelli agganciati (mai scoperti)."""
+        """Dopo l'esecuzione: SL/TP di posizione con i prezzi dell'ordine, poi via quelli agganciati (mai scoperti).
+        Se quello agganciato copre già tutta la posizione è lui lo SL/TP di posizione: resta com'è."""
         try:
             await self.resync()
             if inst_id not in self.positions:
                 return
             cur_sl, cur_tp = self._current_sltp(inst_id)
-            extra = [k for k, a in self.algos.items() if a["inst"] == inst_id and a.get("cl_id") == attached_cl]
+            extra = [k for k, a in self.algos.items() if a["inst"] == inst_id and a.get("cl_id") == attached_cl
+                     and not self._is_pos_sltp(a)]
             await self._replace_position_sltp(inst_id, sl or cur_sl, tp or cur_tp, also_cancel=extra)
         except ValueError as e:
             self._emit("reject", {"inst": inst_id, "error": f"SL/TP di posizione non aggiornato: {e}"})

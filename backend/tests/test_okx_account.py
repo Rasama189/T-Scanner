@@ -196,24 +196,62 @@ def test_sltp_validation_like_paper():
         run(acc.set_sltp("BTC-USDT-SWAP", tp=99000))
 
 
-def test_fill_promotes_attached_sltp_before_cancelling_it():
+def attached(algo_id="att", cl="x", side="sell", sz="1", sl="90000", tp="110000"):
+    """SL/TP agganciato a un ordine, come OKX lo restituisce dopo l'esecuzione: ha una quantità, non closeFraction."""
+    return {"algoId": algo_id, "algoClOrdId": cl, "instId": "BTC-USDT-SWAP", "side": side, "ordType": "oco", "sz": sz,
+            "closeFraction": "", "slTriggerPx": sl, "tpTriggerPx": tp, "reduceOnly": "true", "cTime": "1"}
+
+
+def test_attached_sltp_covering_the_position_is_kept_as_position_sltp():
+    """OKX conta l'SL/TP agganciato che copre tutta la posizione come quello di posizione: crearne un altro dà 51088."""
     rest = FakeRest()
     acc, _ = make(rest, cap=1e9)
     run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=90000, tp=110000, confirmed=True))
     cl = rest.posts("/api/v5/trade/order")[0][1]["clOrdId"]
-    # OKX: posizione aperta e SL/TP agganciato diventato algo con algoClOrdId = clOrdId + "a"
     rest.positions = [pos("long", "1")]
-    rest.algos["oco"] = [{"algoId": "att", "algoClOrdId": cl + "a", "instId": "BTC-USDT-SWAP", "side": "sell",
-                          "ordType": "oco", "sz": "1", "closeFraction": "", "slTriggerPx": "90000",
-                          "tpTriggerPx": "110000", "reduceOnly": "true", "cTime": "1"}]
+    rest.algos["oco"] = [attached(cl=cl + "a")]
+    rest.calls.clear()
+    run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "1", "clOrdId": cl, "state": "filled", "side": "buy",
+                          "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "100000", "avgPx": "100000"}))
+    assert rest.posts("/api/v5/trade/order-algo") == [] and rest.posts("/api/v5/trade/cancel-algos") == []
+    snap = acc.snapshot()
+    assert snap["positions"][0]["sl"] == 90000 and snap["positions"][0]["tp"] == 110000
+    assert snap["orders"] == []
+
+
+def test_attached_sltp_covering_the_position_is_moved_by_amend_and_survives_cancel_orders():
+    rest = FakeRest()
+    rest.positions = [pos("short", "1")]
+    rest.algos["oco"] = [attached(side="buy", sl="110000", tp="90000")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    run(acc.set_sltp("BTC-USDT-SWAP", sl=105000))
+    assert rest.posts() == [("/api/v5/trade/amend-algos",
+                             {"instId": "BTC-USDT-SWAP", "algoId": "att", "newSlTriggerPx": "105000", "newSlOrdPx": "-1"})]
+    rest.calls.clear()
+    run(acc.position_action("BTC-USDT-SWAP", "cancel_orders"))
+    assert rest.posts("/api/v5/trade/cancel-algos") == []
+
+
+def test_fill_adding_to_a_position_moves_attached_sltp_onto_the_position_one():
+    rest = FakeRest()
+    rest.positions = [pos("long", "2")]
+    rest.algos["conditional"] = [pos_algo("old1", sl=90000)]
+    acc, _ = make(rest, cap=1e9)
+    run(acc.resync())
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=95000, confirmed=True))
+    cl = rest.posts("/api/v5/trade/order")[0][1]["clOrdId"]
+    rest.positions = [pos("long", "3")]
+    rest.algos["oco"] = [attached(cl=cl + "a", sl="95000", tp="")]
     rest.calls.clear()
     run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "1", "clOrdId": cl, "state": "filled", "side": "buy",
                           "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "100000", "avgPx": "100000"}))
     order = [p for p, _ in rest.posts()]
-    assert order.index("/api/v5/trade/order-algo") < order.index("/api/v5/trade/cancel-algos")
-    new = rest.posts("/api/v5/trade/order-algo")[0][1]
-    assert new["closeFraction"] == "1" and new["slTriggerPx"] == "90000" and new["tpTriggerPx"] == "110000"
-    assert {"instId": "BTC-USDT-SWAP", "algoId": "att"} in rest.posts("/api/v5/trade/cancel-algos")[0][1]
+    assert order.index("/api/v5/trade/amend-algos") < order.index("/api/v5/trade/cancel-algos")
+    assert rest.posts("/api/v5/trade/amend-algos")[0][1] == {"instId": "BTC-USDT-SWAP", "algoId": "old1",
+                                                             "newSlTriggerPx": "95000", "newSlOrdPx": "-1"}
+    assert rest.posts("/api/v5/trade/cancel-algos")[0][1] == [{"instId": "BTC-USDT-SWAP", "algoId": "att"}]
+    assert rest.posts("/api/v5/trade/order-algo") == []
 
 
 def test_cancel_orders_cancels_foreign_but_keeps_position_sltp():
