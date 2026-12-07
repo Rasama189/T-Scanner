@@ -16,6 +16,7 @@ from backend.hub import hub
 from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
                                       aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
                                       trail_stop, trend_params, trend_signals, with_orderflow)
+from backend.scanner import context as ctx4
 from backend.scanner import triple_rsi as trsi
 from backend.supervise import keep
 from backend.indicators.core import DAY_MS, IndicatorState, session_start
@@ -31,7 +32,7 @@ WARMUP = 200
 H1_KEEP = 700  # candele 1h in memoria: l'EMA200 ha bisogno di storia per allinearsi a TradingView
 D1_KEEP = 400  # candele giornaliere per la Triple RSI (SMA150 + margine)
 H4 = 14_400_000
-H4_KEEP = 800  # candele 4h per AlphaTrend 4h: con 800 l'EMA200 coincide con quella calcolata su tutto lo storico
+H4_KEEP = 800  # candele 4h per AlphaTrend 4h e contesto 4h: con 800 l'EMA200 coincide con quella calcolata su tutto lo storico
 EMA_EXIT = "chiusura oltre EMA9"
 MANUAL = "manual"  # posizione seguita aperta senza un segnale dello scanner
 
@@ -57,7 +58,10 @@ class Scanner:
         self.active_15m_ts: int = (now_ms() // M15) * M15 - M15
         self.d1: dict[str, list[list[float]]] = {}  # candele giornaliere chiuse (Triple RSI)
         self.active_d1_ts: int = (now_ms() // DAY_MS) * DAY_MS - DAY_MS
-        self.h4: dict[str, list[list[float]]] = {}  # candele 4h chiuse (AlphaTrend 4h)
+        self.h4: dict[str, list[list[float]]] = {}  # candele 4h chiuse (AlphaTrend 4h, contesto 4h)
+        self.h4x: dict[str, list[list[float]]] = {}  # candele 4h di strumenti fuori dallo scanner aperti nel grafico
+        self._ctx_cache: dict[str, tuple] = {}  # stati del contesto 4h per strumento, rifatti a ogni candela nuova
+        self._h4_tried: dict[str, int] = {}  # strumenti del diario già cercati su OKX in queste 4 ore
         self.active_h4_ts: int = (now_ms() // H4) * H4 - H4
         self._warm_sem = asyncio.Semaphore(8)
 
@@ -142,11 +146,9 @@ class Scanner:
         return sorted(cr, key=lambda i: market.vol24h.get(i) or 0, reverse=True)[:100]
 
     async def warm_h4(self, insts: list[str]):
-        """Storico 4h (crypto) per i profili sul 4h, dopo il giornaliero e con poche richieste alla volta."""
-        insts = [i for i in insts if i in market.instruments]
-        if not any(d["bar"] == "4H" for d in LIB_PROFILES.values()):
-            return
-        todo = [i for i in insts if market.instruments.get(i, {}).get("category", "1") == "1"]
+        """Storico 4h per i profili sul 4h e per il contesto 4h (tutti gli strumenti: il contesto serve anche sulle
+        azioni), dopo il giornaliero e con poche richieste alla volta."""
+        todo = [i for i in insts if i in market.instruments]
         sem = asyncio.Semaphore(3)
 
         async def one(inst):
@@ -160,6 +162,11 @@ class Scanner:
         t0 = time.monotonic()
         await asyncio.gather(*(one(i) for i in todo))
         log.info("storico 4h pronto: %d strumenti in %.0f s", len(todo), time.monotonic() - t0)
+        n = await self.fill_ctx(fetch=True)
+        if n:
+            log.info("contesto 4h aggiunto a %d segnali e operazioni che non l'avevano", n)
+        if market.focus:  # grafico aperto prima che lo storico fosse pronto
+            await self.push_ctx(market.focus)
 
     def drop(self, insts: list[str]):
         for i in insts:
@@ -167,6 +174,102 @@ class Scanner:
             self.h1.pop(i, None)
             self.d1.pop(i, None)
             self.h4.pop(i, None)
+            self._ctx_cache.pop(i, None)
+
+    # ---------- contesto 4h ----------
+    def _h4_key(self, inst: str) -> str:
+        """Strumento di cui si usano le candele 4h: lo strumento stesso se lo scanner lo segue, altrimenti il
+        perpetual USDT della stessa moneta (X-Perp e future in USD: stesso andamento, storico già in memoria)."""
+        if inst in self.h4 or inst in market.instruments:
+            return inst
+        return market.of_source(inst) or inst
+
+    def _ctx(self, inst: str) -> tuple[list[list[float]], list[int | None]] | None:
+        """Candele 4h e stati del contesto dello strumento; None se le candele non ci sono (ancora)."""
+        key = self._h4_key(inst)
+        h = self.h4.get(key) or self.h4x.get(key)
+        if not h:
+            return None
+        sig = (len(h), h[0][0], h[-1][0])
+        hit = self._ctx_cache.get(key)
+        if not hit or hit[0] != sig:
+            hit = (sig, ctx4.states(h))
+            self._ctx_cache[key] = hit
+        return h, hit[1]
+
+    def ctx_at(self, inst: str, ts: int) -> int | None:
+        """Contesto 4h dello strumento all'istante ts: +1 rialzo, -1 ribasso, 0 misto, None se non si può dire
+        (anche quando le candele 4h in memoria sono ferme: un contesto vecchio sarebbe un'etichetta sbagliata)."""
+        c = self._ctx(inst) if self.h4_fresh(inst) else None
+        return ctx4.state_at(c[0], c[1], ts) if c else None
+
+    def ctx_segments(self, inst: str) -> list[list] | None:
+        """Tratti del contesto 4h per la fascia del grafico; None se le candele 4h non ci sono."""
+        c = self._ctx(inst)
+        return ctx4.segments(c[0], c[1]) if c else None
+
+    def h4_fresh(self, inst: str) -> bool:
+        """Le candele 4h dello strumento ci sono e sono aggiornate (quelle dello scanner le tiene lui a ogni chiusura)."""
+        key = self._h4_key(inst)
+        if self.h4.get(key):
+            return True
+        h = self.h4x.get(key)
+        return bool(h) and h[-1][0] >= (now_ms() // H4) * H4 - H4
+
+    async def ensure_h4(self, inst: str) -> bool:
+        """Scarica le candele 4h se mancano o sono ferme (strumento fuori dallo scanner, storico non ancora pronto)."""
+        if self.h4_fresh(inst):
+            return True
+        key = self._h4_key(inst)
+        try:
+            cs = await rest.candles_range(key, "4H", H4_KEEP)
+        except Exception as e:
+            log.warning("candele 4h %s: %s", key, e)
+            return False
+        rows = [row(c) for c in cs if c["confirm"]][-H4_KEEP:]
+        if not rows:
+            return False
+        if key in self.ind and key in market.instruments:
+            self.h4.setdefault(key, rows)  # da qui lo scanner le aggiorna a ogni chiusura delle 4 ore
+        else:
+            self.h4x[key] = rows
+            for k in list(self.h4x)[:-20]:  # restano gli ultimi 20 strumenti aperti
+                del self.h4x[k]
+        return True
+
+    async def push_ctx(self, inst: str, fetch: bool = False):
+        """Manda al grafico la fascia del contesto 4h dello strumento (quando cambia o quando arriva lo storico)."""
+        if fetch:
+            await self.ensure_h4(inst)
+        hub.push("ctx4h", {"inst": inst, "segs": self.ctx_segments(inst)})
+
+    async def fill_ctx(self, fetch: bool = False) -> int:
+        """Contesto 4h dei segnali (alla chiusura della candela) e delle operazioni del diario (all'apertura) che non
+        l'hanno ancora: creati prima che esistesse, a storico 4h non pronto, o chiusi su OKX a programma spento.
+        Si guarda solo il periodo coperto dalle candele 4h in memoria. Con fetch, per le operazioni del diario su
+        strumenti che lo scanner non segue le candele 4h si scaricano da OKX (una volta ogni 4 ore per strumento);
+        per i segnali no: sarebbero centinaia di strumenti. Restituisce quanti ne ha completati."""
+        since = now_ms() - H4_KEEP * H4
+        n = nj = 0
+        for table, col in (("signals", "close_ts"), ("journal", "open_ts")):
+            by_inst: dict[str, list[dict]] = {}
+            for r in db.q(f"SELECT id, inst, {col} ts FROM {table} WHERE ctx4h IS NULL AND {col}>=? AND inst IS NOT NULL",
+                          (since,)):
+                by_inst.setdefault(r["inst"], []).append(r)
+            for inst, rows in by_inst.items():
+                if fetch and table == "journal" and not self.h4_fresh(inst):
+                    key, slot = self._h4_key(inst), now_ms() // H4
+                    if self._h4_tried.get(key) != slot:
+                        self._h4_tried[key] = slot
+                        await self.ensure_h4(inst)
+                upd = [(s, r["id"]) for r in rows if (s := self.ctx_at(inst, r["ts"])) is not None]
+                db.many(f"UPDATE {table} SET ctx4h=? WHERE id=?", upd)
+                n += len(upd)
+                nj += len(upd) if table == "journal" else 0
+                await asyncio.sleep(0)  # un passo per strumento: il resto del programma resta reattivo
+        if fetch and nj:
+            hub.push("journal_ctx", {"filled": nj})  # il diario aperto si ricarica con le etichette nuove
+        return n
 
     @staticmethod
     def enabled(pid: str) -> bool:
@@ -283,6 +386,10 @@ class Scanner:
                 signals += await self._scan_day(closed_ts + BAR - DAY_MS, insts)
             except Exception:
                 log.exception("scansione 1D")
+        for s in signals:  # contesto 4h alla chiusura della candela (le 4h sono già aggiornate qui sopra)
+            s["ctx4h"] = self.ctx_at(s["inst"], s["close_ts"])
+            if s["ctx4h"] is not None:
+                db.x("UPDATE signals SET ctx4h=? WHERE id=?", (s["ctx4h"], s["id"]))
         elapsed = time.monotonic() - t0
         self.last_scan = {"ts": closed_ts, "evaluated": sum(1 for i in insts if self.ind[i].last_ts == closed_ts),
                           "signals": len(signals), "signals_3m": n3, "signals_15m": n15,
@@ -439,6 +546,9 @@ class Scanner:
             await asyncio.gather(*(fetch(i) for i in missing))
         self.active_h4_ts = h4_ts
         self.update_trails_bar(h4_ts, "4H")
+        keep(self.fill_ctx(fetch=True))  # incroci non confermati e operazioni chiuse nel frattempo
+        if market.focus:
+            keep(self.push_ctx(market.focus, fetch=True))
         if not on:
             return []
         jobs = [(pid, inst, self.h4[inst]) for pid in on for inst in self.lib_universe(pid, insts)

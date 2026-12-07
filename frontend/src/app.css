@@ -209,6 +209,14 @@
   .sig-vol-lbl {
     display: none;
   }
+  /* l'etichetta del contesto 4h si stringe, per togliere meno spazio possibile al nome */
+  .mtf-chip.ctx {
+    padding: 0 2px;
+  }
+}
+/* contesto 4h accanto alle altre etichette: stessa distanza che hanno tra loro */
+.sig-line > .mtf + .mtf {
+  margin-left: -4px;
 }
 .sig-line > * {
   flex-shrink: 0;
@@ -1114,6 +1122,16 @@
 }
 .equity {
   padding: 8px 12px 4px;
+}
+.ctx-sum > .label {
+  display: block;
+  padding: 8px 12px 5px;
+}
+.stats.ctx3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.ctx-sub {
+  font-size: 9.5px;
 }
 .equity canvas {
   display: block;

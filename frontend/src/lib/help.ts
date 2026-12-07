@@ -104,6 +104,24 @@ export const HELP: Record<string, Help> = {
     ],
     limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR), non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
   },
+  ctx4h: {
+    title: 'Contesto 4h',
+    kind: 'prezzo',
+    what: 'Una fascia sottile sul bordo basso del grafico che dice in che regime è lo strumento sulle candele da 4 ore, qualunque timeframe tu stia guardando. Usa le due regole del profilo AlphaTrend 4h: la chiusura rispetto all’EMA200 e il verso di AlphaTrend (moltiplicatore 1,0, periodo 42). In ogni istante vale l’ultima candela 4h già chiusa: la fascia cambia colore solo alle chiusure delle 00, 04, 08, 12, 16 e 20 UTC, mai a candela aperta.',
+    read: [
+      'Verde: chiusura 4h sopra l’EMA200 e AlphaTrend girato al rialzo. Rosso: chiusura sotto l’EMA200 e AlphaTrend girato al ribasso.',
+      'Grigio: i due non concordano (per esempio prezzo ancora sopra l’EMA200 ma AlphaTrend già girato al ribasso). È la fase di passaggio o di laterale.',
+      'Nessuna fascia: lo strumento ha meno di 200 candele da 4 ore (circa 33 giorni di storia) e l’EMA200 non esiste ancora.',
+      'La scritta in basso a sinistra dice lo stato di adesso. La stessa informazione compare come etichetta “4h” su ogni segnale (verde = segnale a favore, rosso = contro, giallo = misto) e su ogni operazione del diario, riferita al momento dell’apertura.',
+    ],
+    use: [
+      'È l’unica condizione che ha retto nei test: sui 10 perpetual principali (gennaio 2025 – dicembre 2026) AlphaTrend 4h con l’EMA200 ha reso in media +0,21R per operazione con commissioni, funding e slittamento; senza l’EMA200 il vantaggio sparisce (+0,03R).',
+      'Non è un segnale e non è provato che aiuti sui timeframe corti: il filtro EMA200 applicato al 3m non aveva reso positiva la regola EMA9/VWAP. Serve a misurarlo sulle tue operazioni.',
+      'Nel diario il riquadro “Contesto 4h all’apertura” divide le operazioni in a favore, contro e misto, con numero, netto e percentuale di vinte: dopo qualche decina di operazioni si vede se andare con il 4h ti rende di più.',
+      'Per X-Perp e future in USD il contesto viene dal perpetual USDT della stessa moneta, che ha lo stesso andamento.',
+    ],
+    limits: 'Il vantaggio di AlphaTrend 4h è incerto anche sul suo timeframe: l’errore sulla media arriva a toccare lo zero e pochi trade molto grandi fanno tutto il profitto. Sulle azioni OKX nessuna variante ha retto. Il contesto si calcola sulle ultime 800 candele da 4 ore (circa 4 mesi): operazioni e segnali più vecchi restano senza etichetta.',
+  },
   pivots: {
     title: 'Pivot swing',
     kind: 'prezzo',

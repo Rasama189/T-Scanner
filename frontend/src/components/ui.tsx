@@ -105,3 +105,29 @@ export function FavStar({ inst, size = 13 }: { inst: string; size?: number }) {
     </button>
   )
 }
+
+export type CtxRel = 'pro' | 'contro' | 'misto'
+
+/** Contesto 4h rispetto alla direzione dell'operazione (null se il contesto non c'è). */
+export function ctxRel(state: number | null | undefined, side: 'long' | 'short'): CtxRel | null {
+  if (state == null) return null
+  if (state === 0) return 'misto'
+  return state === (side === 'long' ? 1 : -1) ? 'pro' : 'contro'
+}
+
+const CTX_WHAT = {
+  '1': 'rialzo (prezzo sopra l’EMA200 e AlphaTrend al rialzo)',
+  '-1': 'ribasso (prezzo sotto l’EMA200 e AlphaTrend al ribasso)',
+  '0': 'misto (EMA200 e AlphaTrend non concordano)',
+} as const
+const CTX_REL = { pro: 'A favore', contro: 'Contro', misto: 'Né a favore né contro' } as const
+
+/** Etichetta "4h": verde se il contesto 4h era a favore dell'operazione, rossa se contro, gialla se misto. */
+export function Ctx4h({ state, side, when }: { state?: number | null; side: 'long' | 'short'; when: string }) {
+  const rel = ctxRel(state, side)
+  if (!rel) return null
+  return (
+    <span className={`mtf-chip ctx ${rel}`}
+      title={`Contesto 4h ${when}: ${CTX_WHAT[String(state) as keyof typeof CTX_WHAT]}. ${CTX_REL[rel]}${rel === 'misto' ? '' : ` del ${side}`}.`}>4h</span>
+  )
+}

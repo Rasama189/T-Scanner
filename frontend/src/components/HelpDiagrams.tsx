@@ -794,8 +794,31 @@ function AlphaTrendDia() {
   )
 }
 
+function Ctx4hDia() {
+  const cl = [50, 51.5, 51, 53, 55, 57, 58, 60, 62.5, 64, 63.5, 62, 62.8, 61.5, 62.4, 61.2, 62, 60.8, 61.5, 59, 57, 55.5, 53.5, 52, 50.5, 49, 47.5]
+  const ks = mk(cl, 1.1)
+  const y = scale(44, 68, 14, H - 50)
+  const x = (i: number) => 22 + i * 13.6
+  const sy = H - 40
+  // tratti della fascia: cambiano solo a una chiusura delle 4 ore (linee tratteggiate)
+  const segs: [number, number, string][] = [[0, 11.5, 'rgba(92,201,138,0.85)'], [11.5, 19.5, 'rgba(237,228,209,0.3)'], [19.5, 26.6, 'rgba(240,93,70,0.85)']]
+  return (
+    <Frame caption="Contesto 4h: la fascia in basso dice il regime sulle candele da 4 ore mentre guardi un timeframe più corto.">
+      <Candles ks={ks} y={y} step={13.6} />
+      {[11.5, 19.5].map((i) => <line key={i} x1={x(i)} x2={x(i)} y1={12} y2={sy + 6} stroke={BONE3} strokeDasharray="1 3" />)}
+      {segs.map(([a, b, col], i) => <rect key={i} x={x(a) - (i ? 0 : 6)} y={sy} width={x(b) - x(a) + (i ? 0 : 6)} height={6} fill={col} />)}
+      <Note x={x(5)} y={sy + 3} tx={30} ty={28} text={['Verde: sopra l’EMA200 e', 'AlphaTrend al rialzo']} />
+      <Note x={x(15.5)} y={sy + 3} tx={176} ty={112} text={['Grigio: i due', 'non concordano']} />
+      <Note x={x(23)} y={sy + 3} tx={388} ty={30} text={['Rosso: sotto l’EMA200 e', 'AlphaTrend al ribasso']} align="end" />
+      <Label x={x(11.5) + 4} y={20} text="CHIUSURA 4H" />
+      <Legend items={[[LONG, 'rialzo'], [BONE3, 'misto'], [SHORT, 'ribasso']]} />
+    </Frame>
+  )
+}
+
 export const DIAGRAMS: Record<string, () => ReactNode> = {
   alphaTrend: AlphaTrendDia,
+  ctx4h: Ctx4hDia,
   ema: Ema,
   vwap: Vwap,
   volume: Volume,

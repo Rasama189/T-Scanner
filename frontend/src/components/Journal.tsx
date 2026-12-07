@@ -3,7 +3,7 @@ import { Download } from 'lucide-react'
 import { link } from '../lib/ws'
 import { useStore } from '../lib/store'
 import { ddhhmm, duration, num, pct, px, shortInst, signed } from '../lib/format'
-import { Seg } from './ui'
+import { Ctx4h, Seg, ctxRel } from './ui'
 
 type Acc = 'live' | 'replay' | 'tracked' | 'okx_real'
 
@@ -39,6 +39,7 @@ export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' 
           <Equity curve={st.curve} />
         </>
       )}
+      {data && <CtxSummary trades={data.trades} pctMode={account === 'tracked'} />}
       <div className="jr-list">
         {data?.trades.map((t) => {
           const isTracked = account === 'tracked'
@@ -47,6 +48,7 @@ export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' 
               <div className="sig-line">
                 <span className="strong">{shortInst(t.inst)}</span>
                 <span className={`tag ${t.side}`}>{t.side === 'long' ? 'L' : 'S'}</span>
+                <Ctx4h state={t.ctx4h} side={t.side} when="all’apertura" />
                 <span className="faint">{ddhhmm(t.close_ts)}</span>
                 <span className="grow" />
                 <span className={`strong ${t.pnl >= 0 ? 'up' : 'down'}`}>{isTracked ? pct(t.pnl / 100) : signed(t.pnl, 2)}</span>
@@ -65,6 +67,39 @@ export function Journal({ defaultAccount }: { defaultAccount: 'live' | 'replay' 
             ? <div className="empty"><strong>Nessuna operazione reale chiusa.</strong>Qui compaiono le posizioni chiuse sul tuo conto OKX (anche quelle fatte direttamente su OKX, fino a 3 mesi fa), con il P&amp;L realizzato al netto di commissioni e funding. Le operazioni paper restano nel diario Paper.</div>
             : <div className="empty"><strong>Il diario è vuoto.</strong>Ogni operazione chiusa viene salvata qui con ingresso, uscita, durata, commissioni e P&amp;L.</div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/** Le operazioni in elenco divise per contesto 4h all'apertura: a favore, contro, misto. */
+function CtxSummary({ trades, pctMode }: { trades: any[]; pctMode: boolean }) {
+  const g: Record<'pro' | 'contro' | 'misto', number[]> = { pro: [], contro: [], misto: [] }
+  for (const t of trades) {
+    const r = ctxRel(t.ctx4h, t.side)
+    if (r) g[r].push(t.pnl ?? 0)
+  }
+  if (!g.pro.length && !g.contro.length && !g.misto.length) return null
+  const cell = (label: string, v: number[]) => {
+    const net = v.reduce((a, b) => a + b, 0)
+    const wins = v.filter((x) => x > 0).length
+    return (
+      <div className="stat">
+        <span className="label">{label} · {v.length}</span>
+        <span className={`stat-v ${!v.length ? '' : net >= 0 ? 'up' : 'down'}`}>{!v.length ? '–' : pctMode ? pct(net / v.length / 100) : signed(net, 2)}</span>
+        <span className="faint ctx-sub">{v.length ? `${Math.round((wins / v.length) * 100)}% vinte${pctMode ? ' · media' : ''}` : 'nessuna'}</span>
+      </div>
+    )
+  }
+  return (
+    <div className="ctx-sum">
+      <span className="label" title="Le operazioni in elenco divise secondo il contesto 4h al momento dell’apertura (prezzo rispetto all’EMA200 e verso di AlphaTrend sulle candele da 4 ore). Restano fuori quelle senza contesto: strumenti con meno di 200 candele 4h, o aperte più di 4 mesi fa.">
+        Contesto 4h all’apertura · {pctMode ? 'risultato medio' : 'netto'}
+      </span>
+      <div className="stats ctx3 num">
+        {cell('A favore', g.pro)}
+        {cell('Contro', g.contro)}
+        {cell('Misto', g.misto)}
       </div>
     </div>
   )

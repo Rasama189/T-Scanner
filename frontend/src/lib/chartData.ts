@@ -40,6 +40,7 @@ export interface ChartData {
   bigAuto: boolean
   liqs: [number, number, number, string][] // ts, prezzo, quantità (base), lato della posizione liquidata
   oi: [number, number, number][] // ts, OI in valuta base, OI in USD
+  ctx4h: [number, number | null][] // contesto 4h: da quando (ms), stato (1 rialzo, -1 ribasso, 0 misto, null ignoto)
   heat: HeatCol[]
   book: { bids: [number, number][]; asks: [number, number][]; step: number; ts: number }
   ticker: Ticker | null
@@ -55,7 +56,7 @@ let structSeq = 0
 function empty(inst: string, bar: string): ChartData {
   return {
     inst, bar, barMs: BAR_MS[bar], mode: 'live', loading: true, error: null, instrument: null, candles: [], ema: [], vwap: [],
-    markers: [], fp: new Map(), trades: [], big: [], bigHist: [], ofSource: null, bigThreshold: 0, bigAuto: true, liqs: [], oi: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
+    markers: [], fp: new Map(), trades: [], big: [], bigHist: [], ofSource: null, bigThreshold: 0, bigAuto: true, liqs: [], oi: [], ctx4h: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
     coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq,
   }
 }
@@ -205,6 +206,7 @@ export async function loadChart(inst: string, bar = '3m') {
     data.bigAuto = r.big_auto ?? true
     data.liqs = r.liquidations ?? []
     data.oi = r.oi_history ?? []
+    if (r.ctx4h) data.ctx4h = r.ctx4h
     for (const f of r.footprint) addFootprint(f)
     data.heat = r.heatmap
     data.trades = r.trades
@@ -358,6 +360,13 @@ link.on('oi', (o) => {
     last[1] = o.oi
     last[2] = o.oiUsd
   } else if (!last || k > last[0]) data.oi.push([k, o.oi, o.oiUsd])
+  notify()
+})
+
+// contesto 4h: arriva a parte se le candele 4h non erano pronte, e a ogni chiusura delle 4 ore
+link.on('ctx4h', ({ inst, segs }) => {
+  if (data.mode !== 'live' || inst !== data.inst) return
+  data.ctx4h = segs ?? []
   notify()
 })
 

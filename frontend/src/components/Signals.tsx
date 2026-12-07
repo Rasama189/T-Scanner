@@ -5,7 +5,7 @@ import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
 import type { Signal, SoldiersProfile, TrendProfile } from '../lib/types'
 import { LEVEL_PROFILES, PROFILES, isTrsi, profileShort, type ProfileId } from '../lib/profiles'
-import { Dir, FavStar, Seg, Tick, useNow } from './ui'
+import { Ctx4h, Dir, FavStar, Seg, Tick, useNow } from './ui'
 import { FavoritesList } from './Favorites'
 import { InPosition } from './InPosition'
 import { EnterDialog } from './EnterDialog'
@@ -149,6 +149,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
           {!s.confirmed && <span className="tag" title="Incrocio senza chiusura oltre l'EMA9: nessun segnale, solo registrato">non conf.</span>}
           {trend ? <span className="mtf"><span className="mtf-chip prof" title={`Profilo ${PROFILES.find((p) => p.id === s.profile)?.name}`}>{profileShort(s.profile)}</span></span>
             : s.confirmed ? <Mtf mtf={s.mtf} side={s.side} closeTs={s.close_ts} /> : null}
+          {s.ctx4h != null && <span className="mtf"><Ctx4h state={s.ctx4h} side={s.side} when="alla chiusura del segnale" /></span>}
           <span className="grow" />
           <span className="faint num" title={new Date(s.ts).toLocaleString('it-IT')}>
             {active ? hhmm(s.close_ts) : now - s.close_ts > 20 * 3600_000 ? ddhhmm(s.close_ts) : hhmm(s.close_ts)}

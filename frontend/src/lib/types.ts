@@ -34,6 +34,8 @@ export interface Signal {
   vol24h: number | null
   news: NewsItem[] | null
   mtf?: Record<string, 'pro' | 'contro' | 'misto'> | null
+  /** contesto 4h alla chiusura della candela: 1 rialzo, -1 ribasso, 0 misto, null se non si poteva dire */
+  ctx4h?: number | null
   profile?: ProfileKey
   bar?: string
   stop?: number | null

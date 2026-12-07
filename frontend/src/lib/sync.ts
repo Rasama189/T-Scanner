@@ -99,6 +99,8 @@ export function startSync() {
   link.on('paper', (acc) => setState((s) => ({ paper: { ...s.paper, [acc.name]: acc } })))
   link.on('okx_status', ({ real }) => applyOkxStatus(real))
   // nuove operazioni nel diario reale (lette dallo storico posizioni di OKX)
+  // contesto 4h arrivato dopo per operazioni su strumenti che lo scanner non segue: il diario aperto si ricarica
+  link.on('journal_ctx', () => setState((s) => ({ journalVersion: s.journalVersion + 1 })))
   link.on('journal_add', ({ account }) => { if (account === 'okx_real') setState((s) => ({ journalVersion: s.journalVersion + 1 })) })
   link.on('paper_event', ({ account, kind, data }) => {
     const label = account === 'replay' ? ' (replay)' : account === 'okx_real' ? ' · REALE' : ''

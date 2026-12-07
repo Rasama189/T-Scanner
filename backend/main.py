@@ -283,6 +283,8 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     # open interest e liquidazioni da OKX non dipendono dalle candele: partono subito, in parallelo
     oi_task = asyncio.create_task(_oi_history(src))
     liq_task = asyncio.create_task(_fetch_liquidations(src))
+    if not scanner.h4_fresh(inst):  # contesto 4h: se le candele 4h mancano arrivano dopo, senza rallentare il grafico
+        keep(scanner.push_ctx(inst, fetch=True))
     cs = await rest.candles_range(inst, okx_bar, count)
     closed = [c for c in cs if c["confirm"]]
     rows = [[c["ts"], c["o"], c["h"], c["l"], c["c"], c["vol"]] for c in closed]
@@ -344,6 +346,7 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
         "coverage": await asyncio.to_thread(recorder.coverage, src),
         "liquidations": scale_rows(await _liquidations(src, start, liq_task), k),
         "oi_history": await oi_task,
+        "ctx4h": scanner.ctx_segments(inst),
         # posizioni seguite di questo strumento (anche chiuse) per i marcatori Entrato / Uscita
         "tracked": [t for t in scanner.tracked(include_closed=True)
                     if t["inst"] == inst and t["entry_ts"] >= start],
@@ -560,11 +563,14 @@ async def cmd_paper_reset(account: str):
 
 @hub.command("journal")
 async def cmd_journal(account: str = "live"):
+    if account == "okx_real":
+        await okx.sync_journal()
+    await scanner.fill_ctx()  # contesto 4h delle operazioni chiuse da poco
+    keep(scanner.fill_ctx(fetch=True))  # strumenti che lo scanner non segue: candele da OKX, poi il diario si ricarica
     if account == "tracked":
         rows = db.q("SELECT * FROM journal WHERE account='tracked' ORDER BY close_ts DESC LIMIT 1000")
         return {"trades": rows, "stats": None}
     if account == "okx_real":  # diario del conto reale, separato dal paper
-        await okx.sync_journal()
         return real_journal.journal()
     return paper.journal(account)
 

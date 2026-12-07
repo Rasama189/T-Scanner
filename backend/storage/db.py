@@ -108,8 +108,13 @@ class DB:
                          ("target", "REAL")):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {ddl}")
+        # contesto 4h (backend/scanner/context.py): +1 rialzo, -1 ribasso, 0 misto, NULL se non si poteva dire
+        if "ctx4h" not in cols:
+            self.conn.execute("ALTER TABLE signals ADD COLUMN ctx4h INTEGER")
         # diario del conto reale: chiave dell'operazione su OKX, per non salvarla due volte
         jcols = {r[1] for r in self.conn.execute("PRAGMA table_info(journal)")}
+        if "ctx4h" not in jcols:  # contesto 4h all'apertura dell'operazione
+            self.conn.execute("ALTER TABLE journal ADD COLUMN ctx4h INTEGER")
         if "ext_id" not in jcols:
             self.conn.execute("ALTER TABLE journal ADD COLUMN ext_id TEXT")
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_journal_ext ON journal(ext_id) WHERE ext_id IS NOT NULL")

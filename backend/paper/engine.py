@@ -12,6 +12,7 @@ from backend.hub import hub
 from backend.okx.market import market
 from backend.paper.account import PaperAccount, PaperError, stats
 from backend.paper.metrics import account_metrics
+from backend.scanner.context import relation
 from backend.storage.db import db
 
 log = logging.getLogger("paper")
@@ -215,13 +216,14 @@ class PaperEngine:
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
         w.writerow(["strumento", "direzione", "ingresso", "uscita", "quantita", "apertura_utc", "chiusura_utc",
-                    "durata_min", "commissioni", "funding", "pnl", "segnale", "motivo"])
+                    "durata_min", "commissioni", "funding", "pnl", "segnale", "motivo", "contesto_4h"])
         for r in rows:
             f = lambda ts: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts / 1000)) if ts else ""
             w.writerow([r["inst"], r["side"], r["entry_px"], r["exit_px"], r["qty"], f(r["open_ts"]), f(r["close_ts"]),
                         round((r["close_ts"] - r["open_ts"]) / 60000, 1) if r["open_ts"] else "",
                         round(r["fees"] or 0, 4), round(r["funding"] or 0, 4), round(r["pnl"] or 0, 4),
-                        r["signal_id"] or "", r["reason"] or ""])
+                        r["signal_id"] or "", r["reason"] or "",
+                        {"pro": "a favore", "contro": "contro", "misto": "misto"}.get(relation(r.get("ctx4h"), r["side"]), "")])
         return buf.getvalue()
 
     def reset(self, account: str):

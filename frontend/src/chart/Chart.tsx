@@ -15,7 +15,7 @@ import { confirmRealOrder } from '../components/ConfirmOrder'
 import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
-  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
+  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawContext4h, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
   type Layers, type Mapper,
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
@@ -670,6 +670,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (L.alphaTrend) layer('AlphaTrend', () => drawAlphaTrend(gu, d, m))
       if (L.pivots) layer('pivot', () => drawPivots(go, d, m))
       if (L.liquidations) layer('liquidazioni', () => drawLiquidations(go, d, m))
+      if (L.ctx4h) layer('contesto 4h', () => drawContext4h(go, d, m))
       drawDrawings(go, m, drawings.get(), pending.current, d.instrument?.tickSz)
     }
     frame()

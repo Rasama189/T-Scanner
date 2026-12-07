@@ -42,6 +42,7 @@ export interface Layers {
   vwapBands: boolean
   prevDay: boolean
   alphaTrend: boolean
+  ctx4h: boolean
   pivots: boolean
   anchored: [number, number] | null
 }
@@ -1014,6 +1015,36 @@ export function drawPrevDay(g: CanvasRenderingContext2D, d: ChartData, m: Mapper
     g.setLineDash([])
     label(g, name, xs + 4, y - 3, col + '0.85)', 'left')
   }
+}
+
+export const CTX4H_TEXT = { '1': 'rialzo', '-1': 'ribasso', '0': 'misto' } as const
+
+/** Contesto 4h: fascia sul bordo basso del grafico. In ogni istante il colore è lo stato dell'ultima candela 4h già
+ * chiusa: verde = sopra l'EMA200 e AlphaTrend al rialzo, rosso = sotto e al ribasso, grigio = i due non concordano. */
+export function drawContext4h(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const segs = d.ctx4h
+  const cs = d.candles
+  if (!segs.length || !cs.length) return
+  const h = 5
+  const y = m.height - h
+  const start = cs[0].ts
+  const end = cs[cs.length - 1].ts + d.barMs // fino alla fine della candela in corso, non oltre
+  const col = (st: number) => (st > 0 ? C.long : st < 0 ? C.short : C.bone)
+  for (let i = 0; i < segs.length; i++) {
+    const [from, st] = segs[i]
+    const to = Math.min(i + 1 < segs.length ? segs[i + 1][0] : end, end)
+    if (st == null || to <= Math.max(start, m.from - d.barMs) || from >= m.to + d.barMs) continue
+    const x0 = Math.max(0, m.xt(Math.max(from, start)) ?? 0)
+    const x1 = Math.min(m.width, m.xt(to) ?? m.width)
+    if (x1 <= x0) continue
+    g.fillStyle = '#0b0a09' // fondo pieno: le barre del volume sotto non devono cambiare il colore della fascia
+    g.fillRect(x0, y - 1, x1 - x0, h + 1)
+    g.fillStyle = col(st) + (st === 0 ? '0.42)' : '0.9)')
+    g.fillRect(x0, y, x1 - x0, h)
+  }
+  const cur = segs[segs.length - 1][1]
+  label(g, cur == null ? '4h: storico insufficiente' : `4h ${CTX4H_TEXT[String(cur) as keyof typeof CTX4H_TEXT]}`, 6, y - 5,
+    cur == null ? C.bone + '0.45)' : col(cur) + (cur === 0 ? '0.6)' : '0.95)'), 'left')
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,
