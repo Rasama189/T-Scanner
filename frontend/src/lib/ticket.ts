@@ -48,3 +48,20 @@ export function sizeFromRisk(risk: number, entry: number, stop: number, feePct: 
   const fees = entry * (feePct / 100) + stop * (feePct / 100)
   return risk / (dist + fees)
 }
+
+/**
+ * Prezzo a cui entra davvero un ordine a mercato: si vende al bid e si compra all'ask. Sugli strumenti poco
+ * scambiati l'ultimo prezzo può essere vecchio e lontano dal book: calcolare la quantità sull'ultimo prezzo
+ * fa rischiare più di quanto si è scelto. Senza lato o senza book resta l'ultimo prezzo.
+ */
+export function marketEntry(side: 'buy' | 'sell' | null, last: number, bid?: number, ask?: number) {
+  const book = side === 'sell' ? bid : side === 'buy' ? ask : 0
+  return book && book > 0 ? book : last
+}
+
+/** Perdita se il prezzo arriva allo stop, divisa in movimento del prezzo e commissioni di entrata e uscita. */
+export function lossAtStop(qty: number, entry: number, stop: number, feePct: number) {
+  const price = Math.abs(entry - stop) * qty
+  const fees = qty * (entry + stop) * (feePct / 100)
+  return { price, fees, total: price + fees }
+}

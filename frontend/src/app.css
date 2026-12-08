@@ -754,6 +754,14 @@
   margin: 0;
   text-align: right;
 }
+/* voce di dettaglio sotto una riga (es. le due parti della perdita allo stop) */
+.kv .sub {
+  font-size: 0.92em;
+  color: var(--bone-3);
+}
+.kv dt.sub {
+  padding-left: 12px;
+}
 .btn.big {
   height: 34px;
   font-size: 12.5px;
