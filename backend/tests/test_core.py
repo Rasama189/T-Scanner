@@ -97,6 +97,44 @@ def test_limit_fills_as_maker_and_sltp():
     assert not a.positions and a.closed[-1]["reason"] == "take profit"
 
 
+def test_take_profit_never_fills_beyond_the_target_when_price_gaps():
+    # il prezzo salta oltre il target in un solo aggiornamento: si incassa il target, non il prezzo del salto
+    a = PaperAccount("t", dict(SETTINGS))
+    a.place("OL", "sell", "market", 1000, bid=1.754, ask=1.755, tp=1.54)
+    a.on_price("OL", 1.19, 1.186, 1.187)
+    t = a.closed[-1]
+    assert t["reason"] == "take profit" and t["exit_px"] == pytest.approx(1.54)
+    b = PaperAccount("t", dict(SETTINGS))
+    b.place("X", "buy", "market", 1, bid=99, ask=100, tp=110)
+    b.on_price("X", 125, 124, 126)
+    assert b.closed[-1]["exit_px"] == pytest.approx(110)
+    # senza salto resta il prezzo del book (peggiore del target, mai migliore)
+    c = PaperAccount("t", dict(SETTINGS))
+    c.place("X", "buy", "market", 1, bid=99, ask=100, tp=110)
+    c.on_price("X", 110, 109.5, 110.5)
+    assert c.closed[-1]["exit_px"] == pytest.approx(109.5)
+    # lo stop invece subisce il salto per intero
+    d = PaperAccount("t", dict(SETTINGS))
+    d.place("X", "buy", "market", 1, bid=99, ask=100, sl=95)
+    d.on_price("X", 90, 89, 91)
+    assert d.closed[-1]["reason"] == "stop loss" and d.closed[-1]["exit_px"] == pytest.approx(89)
+
+
+def test_equity_seen_at_the_close_event_counts_the_gain_once():
+    # l'istantanea dell'equity si prende sull'evento di chiusura: lì la posizione chiusa non deve più contare
+    a = PaperAccount("t", dict(SETTINGS))
+    seen = []
+    a.on_event = lambda kind, data: seen.append((a.equity(), a.balance)) if kind == "closed" else None
+    a.place("X", "buy", "market", 2, bid=100, ask=100)
+    a.on_price("X", 110, 110, 110)
+    a.close_position("X", 0.5, bid=110, ask=110)  # metà: resta 1 pezzo con +10 non realizzati
+    eq, bal = seen[-1]
+    assert eq == pytest.approx(bal + 10)
+    a.close_position("X", 1.0, bid=110, ask=110)
+    eq, bal = seen[-1]
+    assert eq == pytest.approx(bal) and not a.positions
+
+
 def test_stop_market_and_flip():
     a = PaperAccount("t", dict(SETTINGS))
     a.place("X", "buy", "market", 2, bid=10, ask=10)

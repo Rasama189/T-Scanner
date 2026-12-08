@@ -250,13 +250,15 @@ class PaperAccount:
                  "qty": qty, "open_ts": p.open_ts, "close_ts": now_ms(), "fees": open_fees + fee,
                  "funding": fund, "pnl": pnl - open_fees - fee - fund, "signal_id": p.signal_id, "reason": reason}
         self.closed.append(trade)
-        self._emit("closed", trade)
         p.qty -= qty
         p.margin -= margin_rel
         p.fees -= open_fees
         p.funding -= fund
         if p.qty <= 1e-12:
             del self.positions[p.inst]
+        # l'evento parte a posizione già ridotta: chi legge l'equity qui (istantanea, dashboard) non deve contare
+        # due volte il guadagno, già nel saldo e ancora nel non realizzato
+        self._emit("closed", trade)
 
     def close_position(self, inst: str, frac: float = 1.0, bid: float | None = None, ask: float | None = None,
                        reason: str = "chiusura manuale"):
@@ -312,6 +314,12 @@ class PaperAccount:
             self.close_position(inst, 1.0, bid, ask, "stop loss")
             return
         if p.tp and ((p.side == "long" and last >= p.tp) or (p.side == "short" and last <= p.tp)):
+            # il target vale come prezzo limite: se il prezzo lo salta in un colpo si incassa il target, non di più
+            # (lo stop qui sopra invece subisce il salto per intero)
+            if p.side == "long":
+                bid = min(bid or last, p.tp)
+            else:
+                ask = max(ask or last, p.tp)
             self.close_position(inst, 1.0, bid, ask, "take profit")
 
     def apply_funding(self, inst: str, rate: float, ts: int):
