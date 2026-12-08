@@ -257,7 +257,7 @@ function ProfilesPanel() {
             {p.stats && (
               <div className="prof-params">
                 <p className={`prof-desc ${p.stats.robust ? '' : 'prof-warn'}`}>
-                  {p.stats.note ?? `${p.stats.robust ? 'Backtest' : 'Non ha retto la verifica del Backtest'} · selezione: ${p.stats.is} · verifica: ${p.stats.oos}`}
+                  {p.stats.robust ? 'Backtest' : 'Non ha retto la verifica del Backtest'} · selezione: {p.stats.is} · verifica: {p.stats.oos}
                 </p>
                 {!isTrsi(p.id) && <Seg full size="sm" value={profiles?.[p.id]?.sides ?? 'both'} onChange={(v) => saveProfile(p.id, { sides: v })} options={[
                   { v: 'both', label: 'Entrambi' }, { v: 'long', label: 'Long', title: 'Solo long' }, { v: 'short', label: 'Short', title: 'Solo short' },

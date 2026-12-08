@@ -9,8 +9,6 @@ export interface LibStats {
   robust: boolean
   is: string
   oos: string
-  /** Avviso al posto di selezione/verifica, per un profilo con regole non passate dal Backtest. */
-  note?: string
 }
 
 /** Profili della libreria di strategie (stesse regole di backend/scanner/profiles.py, LIB_PROFILES). */
@@ -27,8 +25,8 @@ export const LIB_PROFILES: { id: string; name: string; short: string; pill: stri
   },
   {
     id: 'alphatrend_4h', name: 'AlphaTrend 4h', short: 'AT 4h', pill: 'AlphaTrend 4h',
-    desc: 'Gli stessi segnali dell’indicatore AlphaTrend con moltiplicatore 0,1 e periodo 11 (MFI) sulle candele da 4 ore, solo sulle 100 crypto più scambiate nelle 24 ore. Long a ogni BUY e short a ogni SELL a candela chiusa, senza altri filtri: per vederli uguali sul grafico 4h metti 0,1 e 11 nell’indicatore. Uscita con stop mobile: parte a 4×ATR(14) dall’ingresso e a ogni chiusura delle 4 ore segue il massimo (long) o il minimo (short) raggiunto, mai all’indietro.',
-    stats: { robust: false, is: '', oos: '', note: 'Non provato nel Backtest con questi parametri. La variante di prima (1,0 e 42, solo dal lato giusto dell’EMA200) aveva retto: PF 1,35 in selezione e 1,30 in verifica. Con parametri vicini (0,2 e 28; 0,1 e 6) i test non avevano trovato vantaggio.' },
+    desc: 'AlphaTrend (moltiplicatore 1,0, periodo 42, MFI) sulle candele da 4 ore, solo sulle 100 crypto più scambiate nelle 24 ore. Long al BUY e short al SELL, solo dal lato giusto dell’EMA200. Uscita con stop mobile: parte a 4×ATR(14) dall’ingresso e a ogni chiusura delle 4 ore segue il massimo (long) o il minimo (short) raggiunto, mai all’indietro.',
+    stats: { robust: true, is: 'PF 1,35 su 3810 trade (tutte le crypto OKX, dic 2024 – dic 2025)', oos: 'PF 1,30 su 4926 trade (2026), win 40%, 7 trimestri su 8 e 170 crypto su 270 in utile; funding escluso' },
   },
 ]
 

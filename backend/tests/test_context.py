@@ -1,8 +1,7 @@
 import math
 
 from backend.scanner.context import H4, STALE_MS, relation, segments, state_at, states
-from backend.scanner import context as ctx
-from backend.scanner.profiles import LIB_PROFILES, lib_signals
+from backend.scanner.profiles import lib_signals
 
 DAY = 86_400_000
 
@@ -35,17 +34,16 @@ def test_trend_up_then_down():
     assert st[-1] == -1  # dopo l'inversione: sotto l'EMA200 e AlphaTrend short
 
 
-def test_context_keeps_the_tested_rules_whatever_the_profile_sends():
-    """Il contesto resta sulla variante che ha retto il test (EMA200, AlphaTrend 1,0 e 42), anche ora che il profilo
-    AlphaTrend 4h manda i segnali dell'indicatore con altri parametri: i due non devono più muoversi insieme."""
-    assert (ctx.EMA_LEN, ctx.AT_MULT, ctx.AT_PERIOD) == (200, 1.0, 42)
-    assert LIB_PROFILES["alphatrend_4h"]["sp"]["mult"] != ctx.AT_MULT
+def test_profile_signals_are_always_with_the_context():
+    """Il profilo AlphaTrend 4h entra solo dal lato giusto dell'EMA200 al segnale di AlphaTrend: sulla candela del
+    segnale il contesto è per forza a favore. Lega il contesto alle stesse regole del profilo."""
     cs = h4_candles(n=900, amp=4.0, period=70, drift=0.05, turn=450)
     st = states(cs)
     idx = {int(c[0]): i for i, c in enumerate(cs)}
     sigs = lib_signals("alphatrend_4h", cs)
-    # senza il filtro EMA200 il profilo dà anche segnali contro il contesto o con contesto misto
-    assert any(st[idx[s["ts"]]] != (1 if s["side"] == "long" else -1) for s in sigs)
+    assert sigs
+    for s in sigs:
+        assert st[idx[s["ts"]]] == (1 if s["side"] == "long" else -1)
 
 
 def test_state_at_uses_only_closed_candles():
