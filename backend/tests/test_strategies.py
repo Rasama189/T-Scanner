@@ -174,3 +174,18 @@ def test_alphatrend_4h_profile_matches_backtest():
     assert r["trades"] and all(t["entry_ts"] - 4 * H1 in sigs for t in r["trades"])
     for s in sigs.values():  # stop mobile: niente target, stop iniziale a 4 ATR
         assert s["target"] is None and abs(abs(s["price"] - s["stop"]) - 4 * s["atr"]) < 1e-9 * s["price"]
+
+
+def test_alphatrend_4h_profile_sends_exactly_the_indicator_signals():
+    """Il profilo manda i BUY e i SELL dell'indicatore con moltiplicatore 0,1 e periodo 11 (MFI): uno per ogni
+    etichetta a candela chiusa, nessuno in più e nessuno tolto da altri filtri (niente EMA200)."""
+    from backend.scanner import profiles as pr
+    cs = walk(1500, bar=4 * H1, seed=33)
+    _, sig = lib.alphatrend(cs, 0.1, 11)
+    want = {int(cs[i][0]): ("long" if s == 1 else "short") for i, s in enumerate(sig) if s}
+    got = {s["ts"]: s["side"] for s in pr.lib_signals("alphatrend_4h", cs)}
+    assert len(want) > 20 and got == want
+    # solo l'ultima candela, come fa lo scanner a ogni chiusura delle 4 ore
+    last = max(i for i, s in enumerate(sig) if s)
+    one = pr.lib_signals("alphatrend_4h", cs[:last + 1], only_last=True)
+    assert [(s["ts"], s["side"]) for s in one] == [(int(cs[last][0]), want[int(cs[last][0])])]

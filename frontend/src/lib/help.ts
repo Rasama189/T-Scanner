@@ -102,12 +102,12 @@ export const HELP: Record<string, Help> = {
       'Solo long funziona nei mercati in salita e crolla in quelli in discesa: nel test vinceva fino a metà 2025 e perdeva dopo.',
       'Sulle azioni OKX (storico di meno di un anno) nessuna variante ha retto con continuità.',
     ],
-    limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR), non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
+    limits: 'Il profilo AlphaTrend 4h dello scanner manda i BUY e i SELL di questo indicatore sulle candele da 4 ore con moltiplicatore 0,1 e periodo 11 (MFI), fissi: cambiare i parametri del grafico con “Modifica” non cambia i segnali dello scanner, e per vederli uguali sul grafico 4h vanno messi qui 0,1 e 11. Quella combinazione non è passata dal Backtest; la variante migliore del test qui sopra resta la regola del Contesto 4h. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
   },
   ctx4h: {
     title: 'Contesto 4h',
     kind: 'prezzo',
-    what: 'Una fascia sottile sul bordo basso del grafico che dice in che regime è lo strumento sulle candele da 4 ore, qualunque timeframe tu stia guardando. Usa le due regole del profilo AlphaTrend 4h: la chiusura rispetto all’EMA200 e il verso di AlphaTrend (moltiplicatore 1,0, periodo 42). In ogni istante vale l’ultima candela 4h già chiusa: la fascia cambia colore solo alle chiusure delle 00, 04, 08, 12, 16 e 20 UTC, mai a candela aperta.',
+    what: 'Una fascia sottile sul bordo basso del grafico che dice in che regime è lo strumento sulle candele da 4 ore, qualunque timeframe tu stia guardando. Usa le due regole della variante di AlphaTrend 4h che ha retto i test: la chiusura rispetto all’EMA200 e il verso di AlphaTrend (moltiplicatore 1,0, periodo 42). Sono fisse e non seguono il profilo AlphaTrend 4h, che manda i segnali dell’indicatore con 0,1 e 11. In ogni istante vale l’ultima candela 4h già chiusa: la fascia cambia colore solo alle chiusure delle 00, 04, 08, 12, 16 e 20 UTC, mai a candela aperta.',
     read: [
       'Verde: chiusura 4h sopra l’EMA200 e AlphaTrend girato al rialzo. Rosso: chiusura sotto l’EMA200 e AlphaTrend girato al ribasso.',
       'Grigio: i due non concordano (per esempio prezzo ancora sopra l’EMA200 ma AlphaTrend già girato al ribasso). È la fase di passaggio o di laterale.',

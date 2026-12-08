@@ -1,4 +1,5 @@
-"""Contesto 4h: in che regime è lo strumento sulle candele da 4 ore, con le stesse regole del profilo AlphaTrend 4h.
+"""Contesto 4h: in che regime è lo strumento sulle candele da 4 ore, con le regole della variante di AlphaTrend 4h
+che ha retto il test (EMA200 e AlphaTrend con moltiplicatore 1,0 e periodo 42).
 
 Per ogni candela 4h chiusa:
   +1 rialzo   chiusura sopra l'EMA200 e AlphaTrend girato al rialzo
@@ -11,7 +12,7 @@ da cui nascono BUY e SELL). Si usano gli incroci e non i soli BUY/SELL filtrati 
 inversioni lo script non dà segnali, ma il verso della linea è chiaro lo stesso.
 
 Lo stato di una candela vale dalla sua chiusura alla chiusura della successiva: su un grafico più corto o su un
-segnale non si guarda mai una candela 4h ancora aperta. Parametri presi dal profilo, così restano allineati."""
+segnale non si guarda mai una candela 4h ancora aperta."""
 from __future__ import annotations
 
 import math
@@ -19,13 +20,13 @@ from bisect import bisect_right
 
 from backend.backtest.strategies import alphatrend
 from backend.indicators.core import ema_series
-from backend.scanner.profiles import LIB_PROFILES
 
 H4 = 14_400_000
-_PROFILE = LIB_PROFILES["alphatrend_4h"]
-EMA_LEN = int(_PROFILE["params"]["trend_len"])
-AT_MULT = float(_PROFILE["sp"]["mult"])
-AT_PERIOD = int(_PROFILE["sp"]["period"])
+# parametri fissi, quelli della variante che ha retto il test (vedi sopra): non seguono più il profilo AlphaTrend 4h,
+# che dal 2026-12-08 manda i segnali dell'indicatore con i parametri di Leo (0,1 e 11) e senza EMA200
+EMA_LEN = 200
+AT_MULT = 1.0
+AT_PERIOD = 42
 # candele 4h ferme da più di così (download fallito, strumento sospeso): meglio nessun contesto che uno vecchio.
 # Tre giorni coprono il fine settimana dei perpetual sulle azioni.
 STALE_MS = 3 * 86_400_000
