@@ -30,6 +30,9 @@ def _brief(body) -> str:
 _seq = itertools.count(int(time.time()) % 1_000_000)
 READ_ONLY_CODES = ("50120", "50121")
 ALGO_KINDS = ("trigger", "conditional", "oco")
+# OKX dice che l'ordine non c'è più (eseguito, annullato o mai esistito): l'elenco in memoria è indietro
+GONE_CODES = ("51400", "51401", "51402", "51503", "51509", "51527", "51603")
+RELOAD_EVERY = 60.0  # secondi: rilettura REST degli ordini in attesa, per gli aggiornamenti persi dal canale
 
 
 def _now_ms() -> int:
@@ -74,6 +77,8 @@ class OkxAccount:
         self.day = 0
         self.day_start_equity = 0.0
         self._task: asyncio.Task | None = None
+        self._reload_task: asyncio.Task | None = None
+        self._last_reload = 0.0
 
     # ---------- dipendenze (predefinite: quelle del programma) ----------
     def inst(self, inst_id: str) -> dict:
@@ -187,13 +192,49 @@ class OkxAccount:
         if got and self.on_allowed:  # un elenco vuoto (errore di OKX) non deve svuotare lo scanner
             self.on_allowed(set(got))
 
-    async def resync(self):
-        bal = await self._call("GET", "/api/v5/account/balance")
-        poss = await self._call("GET", "/api/v5/account/positions")
+    async def _read_orders(self) -> tuple[list, list]:
         ords = await self._call("GET", "/api/v5/trade/orders-pending")
         algos = []
         for k in ALGO_KINDS:
             algos += await self._call("GET", "/api/v5/trade/orders-algo-pending", params={"ordType": k})
+        return ords, algos
+
+    def _load_orders(self, ords: list, algos: list):
+        self.orders = {}
+        for o in ords:
+            self._set_order(o)
+        self.algos = {}
+        for a in algos:
+            self._set_algo(a)
+        self._last_reload = time.monotonic()
+
+    async def reload_orders(self):
+        """Solo gli ordini in attesa, riletti da OKX: toglie quelli di cui il canale privato non ha mandato la fine
+        (per esempio lo stop agganciato che OKX annulla quando la posizione si chiude). Le posizioni non si toccano."""
+        ords, algos = await self._read_orders()
+        self._load_orders(ords, algos)
+        self._changed()
+
+    def _reload_soon(self):
+        """Rilettura degli ordini in sottofondo, senza fermare la lettura del canale. Una alla volta."""
+        if self._reload_task and not self._reload_task.done():
+            return
+        self._last_reload = time.monotonic()
+
+        async def go():
+            try:
+                await self.reload_orders()
+            except Exception as e:
+                log.warning("rilettura ordini OKX: %s", e)
+        try:
+            self._reload_task = asyncio.get_running_loop().create_task(go())
+        except RuntimeError:
+            pass
+
+    async def resync(self):
+        bal = await self._call("GET", "/api/v5/account/balance")
+        poss = await self._call("GET", "/api/v5/account/positions")
+        ords, algos = await self._read_orders()
         if bal:
             self.totals = account_totals(bal[0])
         self.positions, self._parts = {}, {}
@@ -202,12 +243,7 @@ class OkxAccount:
                                        p.get("avgPx"), p.get("posId")) for p in poss if float(p.get("pos") or 0)])
         for p in poss:
             self._set_position(p)
-        self.orders = {}
-        for o in ords:
-            self._set_order(o)
-        self.algos = {}
-        for a in algos:
-            self._set_algo(a)
+        self._load_orders(ords, algos)
         self._changed()
 
     def _set_position(self, p: dict) -> dict | None:
@@ -334,10 +370,15 @@ class OkxAccount:
             o = self.orders.get(order_id) or self.algos.get(order_id)
             if not o:
                 raise ValueError("Ordine non trovato")
-            if order_id.startswith("o:"):
-                await self._call("POST", "/api/v5/trade/cancel-order", {"instId": o["inst"], "ordId": order_id[2:]})
-            else:
-                await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": o["inst"], "algoId": order_id[2:]}])
+            try:
+                if order_id.startswith("o:"):
+                    await self._call("POST", "/api/v5/trade/cancel-order", {"instId": o["inst"], "ordId": order_id[2:]})
+                else:
+                    await self._call("POST", "/api/v5/trade/cancel-algos", [{"instId": o["inst"], "algoId": order_id[2:]}])
+            except ValueError as e:
+                if not await self._gone(e, order_id):
+                    raise
+                log.info("ordine %s già chiuso su OKX: tolto dall'elenco", order_id)
             return 1
         if not inst:
             return 0
@@ -350,8 +391,26 @@ class OkxAccount:
             await self._call("POST", "/api/v5/trade/cancel-algos", algos[i:i + 10])
         return len(ords) + len(algos)
 
+    async def _gone(self, e: ValueError, order_id: str) -> bool:
+        """Errore di OKX "ordine inesistente": rilegge gli ordini. True se l'ordine davvero non c'è più."""
+        if not any(f"OKX {c}" in str(e) for c in GONE_CODES):
+            return False
+        try:
+            await self.reload_orders()
+        except ValueError:
+            return False
+        return order_id not in self.orders and order_id not in self.algos
+
     async def modify(self, order_id: str, px: float | None = None, trigger: float | None = None):
         self._need_trade()
+        try:
+            await self._modify(order_id, px, trigger)
+        except ValueError as e:
+            if await self._gone(e, order_id):
+                raise ValueError("Quell'ordine non è più attivo su OKX (eseguito o annullato): tolto dall'elenco") from None
+            raise
+
+    async def _modify(self, order_id: str, px: float | None, trigger: float | None):
         new_px = px
         if order_id.startswith("o:"):
             o = self.orders.get(order_id)
@@ -561,6 +620,7 @@ class OkxAccount:
     def _position_gone(self, p: dict, gone: dict | None):
         if not gone:
             return
+        self._reload_soon()  # OKX annulla gli SL/TP legati alla posizione, ma il canale non sempre lo dice
         exit_px, reason = self.last_fill.get(p["instId"], (float(p.get("markPx") or gone["mark"]), "chiusura"))
         pnl = float(p.get("realizedPnl") or 0) if p.get("realizedPnl") not in (None, "") else gone["upnl"]
         self._emit("closed", {"account": self.name, "inst": p["instId"], "side": gone["side"],
@@ -595,6 +655,9 @@ class OkxAccount:
         if self._task:
             self._task.cancel()
             self._task = None
+        if self._reload_task:
+            self._reload_task.cancel()
+            self._reload_task = None
         if self.rest and hasattr(self.rest, "close"):
             await self.rest.close()
         self.rest = None
@@ -660,6 +723,8 @@ class OkxAccount:
             except asyncio.TimeoutError:
                 await ws.send("ping")
                 raw = await asyncio.wait_for(ws.recv(), 10)
+            if time.monotonic() - self._last_reload > RELOAD_EVERY:
+                self._reload_soon()
             if raw == "pong":
                 continue
             m = json.loads(raw)

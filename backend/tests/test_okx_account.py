@@ -504,3 +504,54 @@ def test_while_the_account_is_still_connecting_the_message_says_so():
                      price=lambda inst: 100000.0)  # mai verificato: come nei primi secondi dopo l'avvio
     with pytest.raises(ValueError, match="non è ancora collegato"):
         run(acc.set_sltp("BTC-USDT-SWAP", sl=90000.0))
+
+
+def test_order_already_gone_on_okx_is_dropped_on_cancel_and_modify():
+    """Lo stop agganciato che OKX ha già annullato (posizione chiusa) non resta tra gli ordini in attesa."""
+    rest = FakeRest()
+    leftover = lambda i: {**pos_algo(i, sl=49569.8, side="buy"), "closeFraction": "", "sz": "2"}
+    rest.algos["conditional"] = [leftover("s1")]
+    acc, _ = make(rest)
+    run(acc.resync())
+    assert [o["id"] for o in acc.snapshot()["orders"]] == ["a:s1"]
+    rest.algos["conditional"] = []  # su OKX non c'è più
+    rest.fail["/api/v5/trade/amend-algos"] = OkxApiError("51527", "At least 1 of the attached TP/SL orders does not exist.")
+    with pytest.raises(ValueError, match="non è più attivo su OKX"):
+        run(acc.modify("a:s1", trigger=49800))
+    assert acc.snapshot()["orders"] == []
+    # stesso caso dall'annullamento: nessun errore, l'elenco si allinea
+    rest.algos["conditional"] = [leftover("s2")]
+    run(acc.resync())
+    rest.algos["conditional"] = []
+    rest.fail["/api/v5/trade/cancel-algos"] = OkxApiError("51400", "Order cancellation failed as the order has been "
+                                                                    "filled, canceled or does not exist.")
+    assert run(acc.cancel("a:s2")) == 1
+    assert acc.snapshot()["orders"] == []
+
+
+def test_other_cancel_errors_still_raise():
+    rest = FakeRest()
+    rest.algos["trigger"] = [{"algoId": "t1", "instId": "BTC-USDT-SWAP", "side": "buy", "ordType": "trigger",
+                              "sz": "1", "triggerPx": "101000", "orderPx": "-1", "cTime": "1"}]
+    acc, _ = make(rest)
+    run(acc.resync())
+    rest.fail["/api/v5/trade/cancel-algos"] = OkxApiError("50011", "Too many requests")
+    with pytest.raises(ValueError):
+        run(acc.cancel("a:t1"))
+    assert [o["id"] for o in acc.snapshot()["orders"]] == ["a:t1"]
+
+
+def test_closed_position_reloads_pending_orders():
+    rest = FakeRest()
+    rest.positions = [pos("short")]
+    rest.orders = []
+    rest.algos["conditional"] = [{**pos_algo("s1", sl=101000, side="buy"), "closeFraction": "", "sz": "2"}]
+    acc, _ = make(rest)
+    run(acc.resync())
+    rest.algos["conditional"] = []  # OKX lo annulla con la posizione, il canale non lo dice
+
+    async def close_and_wait():
+        await acc.on_positions_msg([{"instId": "BTC-USDT-SWAP", "pos": "0", "markPx": "100000"}])
+        await acc._reload_task
+    run(close_and_wait())
+    assert acc.snapshot()["orders"] == [] and acc.snapshot()["positions"] == []
