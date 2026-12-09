@@ -568,6 +568,7 @@ class Scanner:
             return
         rows = db.q(f"""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL
                        AND profile IN ({",".join("?" * len(mults))}) AND stop IS NOT NULL AND target IS NULL""", tuple(mults))
+        moved = False
         for t in rows:
             h = store.get(t["inst"])
             if not h or h[-1][0] != bar_ts:
@@ -575,7 +576,10 @@ class Scanner:
             new = trail_stop(h, t["side"], t["entry_px"], t["stop"], mults[t["profile"]], (t["entry_ts"] // bar_ms) * bar_ms)
             if new != t["stop"]:
                 db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
-                self._paper_follow_stop(t, new)
+                self._follow_stop(t, new)
+                moved = True
+        if moved:  # il nuovo stop si vede subito in "In posizione", senza aspettare la candela 3m
+            hub.push("tracked", self.tracked())
 
     async def _scan_day(self, day_ts: int, insts: list[str]) -> list[dict]:
         """Chiusura del giorno UTC: candela giornaliera di ogni strumento dei profili Triple RSI (dalle 24 candele 1h,
@@ -650,8 +654,42 @@ class Scanner:
                 new = trsi.trail_stop(pid, days, t["entry_px"], t["stop"], (t["entry_ts"] // DAY_MS) * DAY_MS)
                 if new != t["stop"]:
                     db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
-                    self._paper_follow_stop(t, new)
+                    self._follow_stop(t, new)
         hub.push("tracked", self.tracked())
+
+    def _follow_stop(self, t: dict, new: float):
+        """Lo stop mobile appena spostato va sulle posizioni collegate: paper e conto OKX reale."""
+        self._paper_follow_stop(t, new)
+        self._real_follow_stop(t, new)
+
+    def _real_follow_stop(self, t: dict, new: float):
+        """Sposta lo stop loss della posizione reale collegata su OKX, come per il paper: solo se ne ha già uno e solo
+        a favore (riduce la perdita possibile, mai la aumenta). Errori e esito restano nel registro e negli avvisi."""
+        if not t.get("real_pos"):
+            return
+        from backend.live.okx_account import okx_real  # import qui, come il paper
+        p = okx_real.positions.get(t["inst"])
+        if okx_real.rest is None or not p or p["side"] != t["side"]:
+            return
+        cur, _ = okx_real._current_sltp(t["inst"])
+        d = 1 if t["side"] == "long" else -1
+        if cur is None or d * (new - cur) <= 0:
+            return
+
+        async def go():
+            try:
+                await okx_real.set_sltp(t["inst"], sl=new)
+                log.info("stop mobile reale %s: %s -> %s", t["inst"], cur, new)
+                try:  # rilettura subito: grafico e pannello Posizioni mostrano il nuovo stop senza aspettare il canale
+                    await okx_real.reload_orders()
+                except ValueError:
+                    pass
+                okx_real._emit("sltp_moved", {"inst": t["inst"], "sl": new, "old": cur})
+            except Exception as e:
+                log.warning("stop mobile reale %s: %s", t["inst"], e)
+                okx_real._emit("reject", {"inst": t["inst"], "error": f"Stop mobile non spostato su OKX: {e}"})
+        from backend.supervise import keep
+        keep(go())
 
     def _paper_follow_stop(self, t: dict, new: float):
         """Sposta lo stop loss della posizione paper collegata (solo a favore)."""
@@ -747,7 +785,7 @@ class Scanner:
             if new == t["stop"]:
                 continue
             db.x("UPDATE tracked SET stop=? WHERE id=?", (new, t["id"]))
-            self._paper_follow_stop(t, new)
+            self._follow_stop(t, new)
 
     def tracked(self, include_closed: bool = False) -> list[dict]:
         sql = "SELECT * FROM tracked" + ("" if include_closed else " WHERE status='open'") + " ORDER BY entry_ts DESC"

@@ -114,6 +114,8 @@ export function startSync() {
       if (data.reason !== 'mercato') notify('paper_fill', `Ordine eseguito${label}`, `${shortInst(data.inst)} ${data.side === 'buy' ? 'acquisto' : 'vendita'} a ${px(data.px)}`)
     } else if (kind === 'auto_track') {
       toast({ kind: 'info', title: `Entrato su ${shortInst(data.inst)}`, body: `${data.side === 'long' ? 'Long' : 'Short'} paper seguito in automatico.`, inst: data.inst }, 4500)
+    } else if (kind === 'sltp_moved') {
+      toast({ kind: 'info', title: `Stop mobile spostato · ${shortInst(data.inst)}${label}`, body: `Stop loss su OKX da ${px(data.old)} a ${px(data.sl)}`, inst: data.inst }, 8000)
     } else if (kind === 'reject') {
       toast({ kind: 'error', title: 'Ordine rifiutato', body: data.error })
     }

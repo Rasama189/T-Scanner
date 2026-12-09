@@ -107,7 +107,7 @@ def _on_change():
 
 
 def _on_event(kind: str, data: dict):
-    if kind in ("fill", "closed", "reject"):
+    if kind in ("fill", "closed", "reject", "sltp_moved"):
         hub.push("paper_event", {"account": "okx_real", "kind": kind, "data": data})
     if kind == "closed":  # lo storico di OKX si aggiorna dopo qualche secondo: poi il diario reale
         try:
