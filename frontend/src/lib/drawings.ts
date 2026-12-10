@@ -1,9 +1,9 @@
-// Disegni sul grafico (linea orizzontale, trendline) salvati dal programma per ogni coppia.
+// Disegni sul grafico (linea orizzontale, trendline, rettangolo) salvati dal programma per ogni coppia.
 // Valgono su tutti i timeframe perché sono in tempo (ms) e prezzo. Ogni linea può avere un avviso
 // che scatta una volta sola quando il prezzo la tocca (controllo nel programma, anche a grafico chiuso).
 import { link } from './ws'
 
-export type DrawKind = 'hline' | 'trend'
+export type DrawKind = 'hline' | 'trend' | 'rect'
 
 export interface Drawing {
   id: string
@@ -14,11 +14,24 @@ export interface Drawing {
   fired_px: number | null
   created?: number
   price?: number // hline
-  p1?: [number, number] // trend: [ts, prezzo]
+  p1?: [number, number] // trend e rect: [ts, prezzo] (rect: due angoli opposti)
   p2?: [number, number]
+  opacity?: number // rect: riempimento da 0 a 1
 }
 
 export const DRAW_COLORS = ['#f0b43c', '#8db9da', '#a855f7', '#5cc98a', '#f05d46', '#ede4d1']
+
+/** Opacità dell'ultimo rettangolo: il prossimo nasce uguale. */
+export function lastOpacity() {
+  const v = Number(localStorage.getItem('rectOpacity'))
+  return isFinite(v) && v > 0 && v <= 1 ? v : 0.2
+}
+
+/** Colore #rrggbb con trasparenza. */
+export function hexA(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a))})`
+}
 
 let state: { inst: string; items: Drawing[]; selected: string | null; version: number } = { inst: '', items: [], selected: null, version: 0 }
 const subs = new Set<() => void>()
@@ -74,6 +87,7 @@ export async function deleteDrawing(id: string) {
 /** Prezzo della linea all'istante ts (la trendline continua verso destra). */
 export function linePrice(d: Drawing, ts: number): number | null {
   if (d.kind === 'hline') return d.price ?? null
+  if (d.kind !== 'trend') return null
   let [t1, p1] = d.p1!
   let [t2, p2] = d.p2!
   if (t1 === t2) return null

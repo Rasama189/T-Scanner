@@ -28,6 +28,20 @@ def test_touched_on_rising_line():
     assert not touched(105, 105, 100, 101)
 
 
+def test_rect_has_opacity_and_no_alert():
+    d = clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 12], "color": "#5CC98A", "alert": True, "opacity": 0.35})
+    assert d["opacity"] == 0.35 and d["alert"] is False and d["color"] == "#5cc98a"
+    assert clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 12], "opacity": 7})["opacity"] == 1.0
+    assert clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 12]})["opacity"] == 0.2
+    assert line_price(d, 3000) is None  # nessun avviso sul rettangolo
+    with pytest.raises(ValueError):
+        clean({"kind": "rect", "p1": [1000, 10], "p2": [1000, 12]})
+    with pytest.raises(ValueError):
+        clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 10]})
+    with pytest.raises(ValueError):
+        clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 12], "opacity": "tanta"})
+
+
 def test_clean_validates_and_rearms():
     d = clean({"kind": "hline", "price": "50.5", "color": "#A855F7", "alert": True, "fired_ts": 1, "fired_px": 2})
     assert d["price"] == 50.5 and d["color"] == "#a855f7" and d["fired_ts"] is None and d["id"]

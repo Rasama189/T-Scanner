@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
+import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, RectangleHorizontal, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { chart as store, loadChart, setEmaLen } from '../lib/chartData'
@@ -114,6 +114,10 @@ export function ChartPanel() {
           title="Trendline: clic sul primo punto e sul secondo (o trascina). Si estende verso destra">
           <Spline size={13} /> <span className="tb-label">Trendline</span>
         </button>
+        <button className={`btn ghost sm ${drawTool === 'rect' ? 'on' : ''}`} onClick={() => pickTool('rect')} disabled={!selected}
+          title="Rettangolo: clic su un angolo e su quello opposto (o trascina). Colore e opacità dalla barra che compare quando lo selezioni">
+          <RectangleHorizontal size={13} /> <span className="tb-label">Rettangolo</span>
+        </button>
         <button className={`btn ghost sm ${anchorTool || anMenu ? 'on' : ''}`} disabled={!selected}
           onClick={(e) => { setDrawTool(null); if (anchorTool) setAnchorTool(false); else setAnMenu(e.currentTarget.getBoundingClientRect()) }}
           title="Profili di volume su intervalli scelti da te: aggiungine quanti vuoi, uno per giornata">
@@ -140,7 +144,7 @@ export function ChartPanel() {
         {ind.sessionStats && <SessionBox />}
         {ind.oi && <OiBox />}
         <Coverage />
-        {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
+        {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : drawTool === 'rect' ? 'Clicca un angolo e poi quello opposto (o trascina)' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
         {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del nuovo profilo · Esc per annullare</div>}
         {replay.active && <ReplayBar />}
       </div>

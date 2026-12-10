@@ -518,7 +518,7 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
 }
 
 /** Riquadro di un profilo ancorato sullo schermo: serve al grafico per i clic (sposta / rimuovi). */
-export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; y1: number }
+export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; y1: number; zx0: number; zx1: number }
 
 /**
  * Profili ancorati: ognuno sul suo intervallo [inizio, fine) in orari assoluti (vale su ogni timeframe).
@@ -632,7 +632,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       const yA = m.y(pHi)
       const yB = m.y(pLo)
       if (yA != null && yB != null) {
-        const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB) }
+        const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB), zx0: l, zx1: Math.max(r, x0 + w) }
         boxes.push(box)
         if (sel) {
           g.strokeStyle = C.vwap + '0.9)'

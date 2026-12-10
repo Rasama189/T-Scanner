@@ -1,6 +1,7 @@
-"""Disegni sul grafico (linee orizzontali e trendline) e avvisi quando il prezzo tocca una linea.
+"""Disegni sul grafico (linee orizzontali, trendline, rettangoli) e avvisi quando il prezzo tocca una linea.
 
 Le linee sono salvate per coppia in tempo (ms) e prezzo, quindi valgono su ogni timeframe.
+I rettangoli (zone di prezzo e tempo) hanno colore e opacità e nessun avviso.
 Un avviso scatta una volta sola: quando il prezzo tocca o attraversa la linea l'avviso si spegne
 e la dashboard mostra notifica e suono. Si riattiva dal grafico.
 """
@@ -18,7 +19,8 @@ from backend.supervise import keep
 
 log = logging.getLogger("drawings")
 
-KINDS = ("hline", "trend")
+KINDS = ("hline", "trend", "rect")
+RECT_OPACITY = 0.2  # riempimento predefinito dei rettangoli
 KEY = "drawings"
 _HEX = re.compile(r"^#[0-9a-f]{6}$")
 
@@ -31,6 +33,8 @@ def line_price(d: dict, ts: int) -> float | None:
     """Prezzo della linea all'istante ts. La trendline continua verso destra oltre il secondo punto."""
     if d["kind"] == "hline":
         return d["price"]
+    if d["kind"] != "trend":
+        return None  # i rettangoli non hanno avvisi
     (t1, p1), (t2, p2) = d["p1"], d["p2"]
     if t1 == t2:
         return None
@@ -68,10 +72,21 @@ def clean(d: dict) -> dict:
         p1 = [int(d["p1"][0]), float(d["p1"][1])]
         p2 = [int(d["p2"][0]), float(d["p2"][1])]
         if p1[0] == p2[0]:
-            raise ValueError("I due punti della trendline devono stare su candele diverse")
+            raise ValueError("I due punti della trendline devono stare su candele diverse" if kind == "trend"
+                             else "Il rettangolo deve coprire almeno due candele")
         if not (p1[1] > 0 and p2[1] > 0):
             raise ValueError("Prezzo non valido")
+        if kind == "rect" and p1[1] == p2[1]:
+            raise ValueError("Il rettangolo deve avere due prezzi diversi")
         out["p1"], out["p2"] = p1, p2
+    if kind == "rect":
+        try:
+            op = float(d.get("opacity", RECT_OPACITY))
+        except (TypeError, ValueError):
+            raise ValueError("Opacità non valida")
+        out["opacity"] = round(min(1.0, max(0.0, op)), 3)
+        out["alert"] = False  # niente avvisi sui rettangoli
+        out["fired_ts"] = out["fired_px"] = None
     if out["alert"]:
         out["fired_ts"] = out["fired_px"] = None  # riattivato
     return out

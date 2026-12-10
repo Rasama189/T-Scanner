@@ -22,7 +22,7 @@ import { candleColors, seriesColors } from '../lib/candleColors'
 import { Popover } from '../components/ui'
 import { Bell, BellOff, Trash2 } from 'lucide-react'
 import { exitReason, loadTradeMarks, rememberSlTp, tradeMarks } from '../lib/tradeMarks'
-import { DRAW_COLORS, deleteDrawing, drawings, linePrice, loadDrawings, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
+import { DRAW_COLORS, deleteDrawing, drawings, hexA, lastOpacity, linePrice, loadDrawings, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
 
 export interface Indicators extends Layers {
   ema: boolean
@@ -73,10 +73,13 @@ function avgRange(n = 14) {
   return cs.reduce((a, c) => a + (c.h - c.l), 0) / cs.length
 }
 
-/** Trendline in costruzione (primo punto messo, il secondo segue il mouse). */
-interface Pending { p1: [number, number]; p2: [number, number]; x0: number; y0: number; click: boolean }
-/** Disegno trascinato: tutta la linea o uno dei due punti della trendline. */
-interface DrawDrag { id: string; part: 'move' | 'p1' | 'p2'; ts: number; price: number; orig: Drawing; moved: boolean; x0: number; y0: number }
+/** Trendline o rettangolo in costruzione (primo punto messo, il secondo segue il mouse). */
+interface Pending { kind: 'trend' | 'rect'; p1: [number, number]; p2: [number, number]; x0: number; y0: number; click: boolean }
+/**
+ * Disegno trascinato: tutto, o uno dei punti. Rettangolo: p1 e p2 sono due angoli opposti,
+ * q1 = [tempo di p1, prezzo di p2] e q2 = [tempo di p2, prezzo di p1] gli altri due.
+ */
+interface DrawDrag { id: string; part: 'move' | 'p1' | 'p2' | 'q1' | 'q2'; ts: number; price: number; orig: Drawing; moved: boolean; x0: number; y0: number }
 
 /** Profilo ancorato preso col mouse: trascinato subito, oppure "Sposta" dal menu (segue il mouse fino al clic). */
 interface AnMove { idx: number; t0: number; orig: [number, number]; x0: number; moved: boolean; follow: boolean }
@@ -765,6 +768,13 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
         if (!P1 || !P2) continue
         if (Math.hypot(P1[0] - x, P1[1] - y) < 8) return { id: dr.id, part: 'p1' }
         if (Math.hypot(P2[0] - x, P2[1] - y) < 8) return { id: dr.id, part: 'p2' }
+        if (dr.kind === 'rect') {
+          if (Math.hypot(P1[0] - x, P2[1] - y) < 8) return { id: dr.id, part: 'q1' }
+          if (Math.hypot(P2[0] - x, P1[1] - y) < 8) return { id: dr.id, part: 'q2' }
+          // dentro il rettangolo o sul bordo: si sposta tutto
+          if (x >= Math.min(P1[0], P2[0]) - 5 && x <= Math.max(P1[0], P2[0]) + 5 && y >= Math.min(P1[1], P2[1]) - 5 && y <= Math.max(P1[1], P2[1]) + 5) return { id: dr.id, part: 'move' }
+          continue
+        }
         const [L, R] = P1[0] <= P2[0] ? [P1, P2] : [P2, P1]
         const end = R[0] === L[0] ? R : [Math.max(width, R[0]), L[1] + ((R[1] - L[1]) * (Math.max(width, R[0]) - L[0])) / (R[0] - L[0])]
         if (segDist(x, y, L[0], L[1], end[0], end[1]) < 6) return { id: dr.id, part: 'move' }
@@ -778,15 +788,19 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       dirty.current = true
       if (!p) return
       onDrawDoneRef.current()
-      if (p.p1[0] === p.p2[0]) {
-        toast({ kind: 'error', title: 'Trendline non creata', body: 'I due punti devono stare su candele diverse.' }, 3500)
+      const rect = p.kind === 'rect'
+      if (p.p1[0] === p.p2[0] || (rect && p.p1[1] === p.p2[1])) {
+        toast({ kind: 'error', title: rect ? 'Rettangolo non creato' : 'Trendline non creata',
+          body: rect ? 'Trascina da un angolo a quello opposto, su almeno due candele e due prezzi diversi.' : 'I due punti devono stare su candele diverse.' }, 3500)
         return
       }
       try {
-        const saved = await saveDrawing({ kind: 'trend', p1: p.p1, p2: p.p2, color: lastColor(), alert: true })
+        const saved = await saveDrawing(rect
+          ? { kind: 'rect', p1: p.p1, p2: p.p2, color: lastColor(), opacity: lastOpacity(), alert: false }
+          : { kind: 'trend', p1: p.p1, p2: p.p2, color: lastColor(), alert: true })
         drawings.select(saved.id)
       } catch (err: any) {
-        toast({ kind: 'error', title: 'Trendline non salvata', body: err.message })
+        toast({ kind: 'error', title: rect ? 'Rettangolo non salvato' : 'Trendline non salvata', body: err.message })
       }
     }
     const position = () => {
@@ -813,6 +827,15 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       dragging.current = false
       api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
     }
+    // zona evidenziata di un profilo (tutta l'altezza): un clic lì apre il menu, trascinare scorre il grafico
+    const hitAnchoredZone = (x: number) => {
+      for (let i = anBoxes.current.length - 1; i >= 0; i--) {
+        const b = anBoxes.current[i]
+        if (x >= b.zx0 && x <= b.zx1) return b.idx
+      }
+      return null
+    }
+    let zoneClick: { idx: number; cx: number; cy: number } | null = null
     const hitAnchored = (x: number, y: number) => {
       for (let i = anBoxes.current.length - 1; i >= 0; i--) {
         const b = anBoxes.current[i]
@@ -877,7 +900,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           finishTrend()
           return
         }
-        pending.current = { p1: pt, p2: pt, x0: x, y0: y, click: false }
+        pending.current = { kind: tool === 'rect' ? 'rect' : 'trend', p1: pt, p2: pt, x0: x, y0: y, click: false }
         lock(true)
         dirty.current = true
         return
@@ -910,6 +933,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           return
         }
         drawings.select(null)
+        const zi = hitAnchoredZone(x)
+        // non blocca il grafico: se al rilascio il mouse non si è mosso è un clic sul profilo
+        zoneClick = zi != null ? { idx: zi, cx: e.clientX, cy: e.clientY } : null
       }
       if (l) {
         drag = l
@@ -945,7 +971,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           const dp = (api.current!.candles.coordinateToPrice(y) as number) - dd.price
           const sh = (q: [number, number]): [number, number] => [q[0] + dt, Number((Math.round((q[1] + dp) / tick) * tick).toFixed(decimalsFor(tick)))]
           next = { ...o, p1: sh(o.p1!), p2: sh(o.p2!) }
-        } else next = { ...o, [dd.part]: pt }
+        } else if (dd.part === 'q1') next = { ...o, p1: [pt[0], o.p1![1]], p2: [o.p2![0], pt[1]] }
+        else if (dd.part === 'q2') next = { ...o, p1: [o.p1![0], pt[1]], p2: [pt[0], o.p2![1]] }
+        else next = { ...o, [dd.part]: pt }
         drawings.local(next)
         dirty.current = true
         return
@@ -1008,6 +1036,13 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
         : dh ? (dh.part === 'move' ? (drawings.get().items.find((q) => q.id === dh.id)?.kind === 'hline' ? 'ns-resize' : 'move') : 'grab') : ''
     }
     const up = async (e: MouseEvent) => {
+      const zc = zoneClick
+      zoneClick = null
+      if (zc && !anMove.current && !anchorDrag.current && Math.hypot(e.clientX - zc.cx, e.clientY - zc.cy) < 4 && anchored.current[zc.idx]) {
+        setAnSel({ idx: zc.idx, x: e.clientX, y: e.clientY })
+        dirty.current = true
+        return
+      }
       if (pending.current) {
         const { x, y } = rel(e)
         // trascinato: la trendline finisce qui; solo un clic: il secondo punto si mette con un altro clic
@@ -1026,7 +1061,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           await saveDrawing(cur)
         } catch (err: any) {
           drawings.local(dd.orig)
-          toast({ kind: 'error', title: 'Linea non spostata', body: err.message })
+          toast({ kind: 'error', title: cur.kind === 'rect' ? 'Rettangolo non spostato' : 'Linea non spostata', body: err.message })
         }
         return
       }
@@ -1241,32 +1276,63 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
   )
 }
 
-/** Barra della linea selezionata: avviso sì/no, colore, elimina. */
+let colorTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Barra del disegno selezionato: avviso sì/no (linee), colore, opacità (rettangoli), elimina. */
 function DrawBar({ item, tick }: { item: Drawing | null; tick?: number }) {
   if (!item) return null
   const save = (patch: Partial<Drawing>) =>
     saveDrawing({ ...item, ...patch }).catch((e) => toast({ kind: 'error', title: 'Linea non aggiornata', body: e.message }))
-  const name = item.kind === 'hline' ? `Linea ${fmtPx(item.price!, tick)}` : 'Trendline'
+  const name = item.kind === 'hline' ? `Linea ${fmtPx(item.price!, tick)}` : item.kind === 'rect'
+    ? `Rettangolo ${fmtPx(Math.min(item.p1![1], item.p2![1]), tick)} – ${fmtPx(Math.max(item.p1![1], item.p2![1]), tick)}` : 'Trendline'
   const fired = !item.alert && item.fired_ts
+  const rect = item.kind === 'rect'
+  const op = Math.round((item.opacity ?? 0.2) * 100)
+  const pickColor = (c: string) => {
+    localStorage.setItem('drawColor', c)
+    save({ color: c })
+  }
+  // opacità: si vede subito mentre trascini il cursore, si salva quando lo lasci
+  const setOp = (v: number) => drawings.local({ ...item, opacity: v / 100 })
+  const saveOp = () => {
+    const cur = drawings.get().items.find((x) => x.id === item.id)
+    if (!cur) return
+    localStorage.setItem('rectOpacity', String(cur.opacity ?? 0.2))
+    save({ opacity: cur.opacity })
+  }
   return (
     <div className="draw-bar" role="toolbar" aria-label="Linea selezionata" onMouseDown={(e) => e.stopPropagation()}>
-      <span className="draw-name">{name}</span>
-      <button className={`btn ghost sm ${item.alert ? 'on' : ''}`} onClick={() => save({ alert: !item.alert })}
+      <span className="draw-name num">{name}</span>
+      {!rect && <button className={`btn ghost sm ${item.alert ? 'on' : ''}`} onClick={() => save({ alert: !item.alert })}
         title={item.alert ? 'Avviso attivo: notifica e suono quando il prezzo tocca la linea (una volta sola). Clic per spegnerlo' : 'Attiva l’avviso: notifica quando il prezzo tocca la linea'}>
         {item.alert ? <Bell size={13} /> : <BellOff size={13} />}
         <span>{item.alert ? 'Avviso attivo' : fired ? 'Riattiva avviso' : 'Avviso spento'}</span>
-      </button>
+      </button>}
       {fired && <span className="faint draw-fired num">scattato {romeFull.format(item.fired_ts!)} a {fmtPx(item.fired_px!, tick)}</span>}
       <span className="draw-colors">
         {DRAW_COLORS.map((c) => (
           <button key={c} className={`draw-swatch ${c === item.color ? 'on' : ''}`} style={{ background: c }} aria-label={`Colore ${c}`}
-            onClick={() => {
-              localStorage.setItem('drawColor', c)
-              save({ color: c })
-            }} />
+            onClick={() => pickColor(c)} />
         ))}
+        <label className={`draw-swatch draw-custom ${DRAW_COLORS.includes(item.color) ? '' : 'on'}`} title="Altro colore" style={DRAW_COLORS.includes(item.color) ? undefined : { background: item.color }}>
+          <input type="color" value={item.color} aria-label="Scegli un altro colore" onChange={(e) => {
+            // si vede subito; si salva quando smetti di muoverti nel selettore
+            const c = e.target.value.toLowerCase()
+            drawings.local({ ...item, color: c })
+            clearTimeout(colorTimer)
+            colorTimer = setTimeout(() => pickColor(c), 400)
+          }} />
+        </label>
       </span>
-      <button className="btn ghost sm" title="Elimina la linea (tasto Canc)" aria-label="Elimina la linea"
+      {rect && (
+        <label className="draw-opacity" title="Opacità del riempimento">
+          <span className="faint">Opacità</span>
+          <input type="range" min={5} max={100} step={5} value={op} aria-label="Opacità del rettangolo"
+            onChange={(e) => setOp(Number(e.target.value))} onPointerUp={saveOp} onKeyUp={saveOp} />
+          <span className="num draw-op-val">{op}%</span>
+        </label>
+      )}
+      <button className="btn ghost sm" title={rect ? 'Elimina il rettangolo (tasto Canc)' : 'Elimina la linea (tasto Canc)'} aria-label={rect ? 'Elimina il rettangolo' : 'Elimina la linea'}
         onClick={() => deleteDrawing(item.id).catch((e) => toast({ kind: 'error', title: 'Linea non eliminata', body: e.message }))}>
         <Trash2 size={13} />
       </button>
@@ -1325,6 +1391,24 @@ function drawDrawings(g: CanvasRenderingContext2D, m: Mapper, st: ReturnType<typ
     g.lineWidth = sel ? 2 : 1.5
     g.setLineDash(fired ? [5, 4] : [])
     let tagY: number | null = null
+    if (d.kind === 'rect') {
+      const A = P(d.p1!)
+      const B = P(d.p2!)
+      if (!A || !B) continue
+      const x0 = Math.min(A[0], B[0])
+      const y0 = Math.min(A[1], B[1])
+      const w = Math.abs(B[0] - A[0])
+      const h = Math.abs(B[1] - A[1])
+      g.fillStyle = hexA(d.color, d.opacity ?? 0.2)
+      g.fillRect(x0, y0, w, h)
+      g.strokeStyle = hexA(d.color, Math.min(1, 0.35 + (d.opacity ?? 0.2)))
+      g.lineWidth = sel ? 1.5 : 1
+      g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(w), Math.round(h))
+      if (sel) {
+        for (const [cx, cy] of [[A[0], A[1]], [B[0], B[1]], [A[0], B[1]], [B[0], A[1]]]) dot(cx, cy, d.color)
+      }
+      continue
+    }
     if (d.kind === 'hline') {
       const y = m.y(d.price!)
       if (y == null) continue
@@ -1378,10 +1462,16 @@ function drawDrawings(g: CanvasRenderingContext2D, m: Mapper, st: ReturnType<typ
       g.setLineDash([4, 3])
       g.strokeStyle = c
       g.lineWidth = 1.5
-      g.beginPath()
-      g.moveTo(A[0], A[1])
-      g.lineTo(B[0], B[1])
-      g.stroke()
+      if (pend.kind === 'rect') {
+        g.fillStyle = hexA(c, lastOpacity())
+        g.fillRect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.abs(B[0] - A[0]), Math.abs(B[1] - A[1]))
+        g.strokeRect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.abs(B[0] - A[0]), Math.abs(B[1] - A[1]))
+      } else {
+        g.beginPath()
+        g.moveTo(A[0], A[1])
+        g.lineTo(B[0], B[1])
+        g.stroke()
+      }
       g.setLineDash([])
       dot(A[0], A[1], c)
       dot(B[0], B[1], c)

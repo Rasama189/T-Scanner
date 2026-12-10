@@ -531,9 +531,41 @@
 .draw-swatch.on {
   border-color: var(--bone);
 }
-.draw-swatch:focus-visible {
+.draw-swatch:focus-visible,
+.draw-custom:focus-within {
   outline: 2px solid var(--sodium);
   outline-offset: 1px;
+}
+/* colore libero: cerchio arcobaleno finché non scegli un colore fuori dalla tavolozza */
+.draw-custom {
+  position: relative;
+  display: inline-block;
+  background: conic-gradient(#f05d46, #f0b43c, #5cc98a, #38c6e8, #8db9da, #a855f7, #f05d46);
+}
+.draw-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+.draw-opacity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  border-right: 1px solid var(--seam);
+}
+.draw-opacity input[type='range'] {
+  width: 80px;
+  accent-color: var(--sodium);
+}
+.draw-op-val {
+  min-width: 30px;
+  text-align: right;
 }
 .replay-bar {
   position: absolute;
