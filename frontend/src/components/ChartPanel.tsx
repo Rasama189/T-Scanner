@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
-import { chart as store, loadChart, loadReplayHistory, setEmaLen } from '../lib/chartData'
+import { chart as store, loadChart, setEmaLen } from '../lib/chartData'
 import { DEFAULT_PARAMS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
@@ -11,6 +11,7 @@ import { compact, ddhhmm, hhmm, instKind, num, pct, px, shortInst } from '../lib
 import { FavStar, Popover, Seg, useNow } from './ui'
 import { NewsPanel } from './NewsPanel'
 import { HelpButton, HelpView } from './HelpView'
+import { ReplayStart } from './ReplayStart'
 
 const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
@@ -92,7 +93,7 @@ export function ChartPanel() {
     <main className="col col-center" aria-label="Grafico">
       <div className="chart-toolbar">
         <button className="inst-pick" onClick={(e) => setPick(e.currentTarget.getBoundingClientRect())} disabled={replay.active} title="Cambia strumento">
-          <span className="inst-name">{selected ? shortInst(selected) : 'Scegli strumento'}</span>
+          <span className="inst-name">{replay.active && replay.inst ? shortInst(replay.inst) : selected ? shortInst(selected) : 'Scegli strumento'}</span>
           <ChevronDown size={13} className="faint" />
         </button>
         {selected && !replay.active && <FavStar inst={selected} size={15} />}
@@ -174,7 +175,7 @@ export function ChartPanel() {
         </Popover>
       )}
       {pick && <InstrumentPicker anchor={pick} onClose={() => setPick(null)} />}
-      {rp && selected && <ReplayStart anchor={rp} inst={selected} onClose={() => setRp(null)} />}
+      {rp && <ReplayStart anchor={rp} inst={selected} onClose={() => setRp(null)} />}
     </main>
   )
 }
@@ -473,48 +474,6 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
             )
           })}
           {!list.length && <div className="empty">Nessuno strumento corrisponde a “{q}”.</div>}
-        </div>
-      </div>
-    </Popover>
-  )
-}
-
-function ReplayStart({ anchor, inst, onClose }: { anchor: DOMRect; inst: string; onClose: () => void }) {
-  const instrument = useStore((s) => s.instruments[inst])
-  const def = new Date(Date.now() - 86_400_000)
-  def.setMinutes(0, 0, 0)
-  const p = (n: number) => String(n).padStart(2, '0')
-  const [when, setWhen] = useState(`${def.getFullYear()}-${p(def.getMonth() + 1)}-${p(def.getDate())}T${p(def.getHours())}:00`)
-  const [speed, setSpeed] = useState('1')
-  const [busy, setBusy] = useState(false)
-  const start = async () => {
-    setBusy(true)
-    try {
-      const r = await link.call('replay_start', { inst, start_ts: new Date(when).getTime(), speed: Number(speed) })
-      loadReplayHistory(r.history, instrument)
-      onClose()
-    } catch (e: any) {
-      toast({ kind: 'error', title: 'Replay non avviato', body: e.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Popover anchor={anchor} onClose={onClose} align="right" width={280}>
-      <div className="dlg">
-        <div className="dlg-head"><span className="strong">Replay · {shortInst(inst)}</span></div>
-        <div className="dlg-body">
-          <label className="field"><span className="label">Riproduci dal</span>
-            <input className="input num" type="datetime-local" value={when} max={new Date().toISOString().slice(0, 16)} onChange={(e) => setWhen(e.target.value)} />
-          </label>
-          <div className="field"><span className="label">Velocità</span>
-            <Seg full value={speed} onChange={setSpeed} options={[{ v: '1', label: '1x' }, { v: '2', label: '2x' }, { v: '5', label: '5x' }, { v: '10', label: '10x' }]} />
-          </div>
-          <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>1x = una candela al secondo. Gli ordini vanno sul conto di replay, separato da quello live. Footprint solo per i periodi registrati.</p>
-        </div>
-        <div className="dlg-foot">
-          <button className="btn ghost" onClick={onClose}>Annulla</button>
-          <button className={`btn primary ${busy ? 'loading' : ''}`} onClick={start}>Avvia replay</button>
         </div>
       </div>
     </Popover>

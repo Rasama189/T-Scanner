@@ -2090,3 +2090,45 @@ fieldset.pp-actions:disabled { opacity: 0.45; }
   border-radius: 4px;
   pointer-events: none;
 }
+
+/* ------------------------------------------------------------ avvio replay */
+.replay-asset {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--seam-2);
+  background: var(--soot-0);
+}
+.replay-asset:focus-within {
+  border-color: var(--sodium);
+}
+.replay-list {
+  margin-top: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-1);
+  padding: 2px;
+}
+.replay-list .menu-item.hl {
+  background: var(--soot-3);
+}
+.replay-chosen {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+}
+.replay-none {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+}
+.replay-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: -4px;
+}

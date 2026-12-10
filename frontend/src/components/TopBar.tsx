@@ -1,9 +1,11 @@
-import { ChartNoAxesCombined, FlaskConical, PanelLeft, PanelRight, Settings2 } from 'lucide-react'
+import { useState } from 'react'
+import { ChartNoAxesCombined, FlaskConical, History, PanelLeft, PanelRight, Settings2 } from 'lucide-react'
 import { setState, useStore } from '../lib/store'
 import { num, signed, hhmm } from '../lib/format'
 import { useNow } from './ui'
 import { DrumRail } from './DrumRail'
 import { activeAccount } from '../lib/account'
+import { ReplayStart } from './ReplayStart'
 
 export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right: boolean; onLeft: () => void; onRight: () => void }) {
   const status = useStore((s) => s.status)
@@ -19,6 +21,8 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
     setState({ trading: v })
   }
   const replay = useStore((s) => s.replay)
+  const selected = useStore((s) => s.selected)
+  const [rp, setRp] = useState<DOMRect | null>(null)
   useNow(1000)
 
   const okxOk = linkOk && status?.connected
@@ -85,6 +89,11 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
       <button className="btn ghost sm" title="Backtest: prova le regole dello scanner sullo storico" onClick={() => setState({ backtestOpen: true })}>
         <FlaskConical size={14} /> Backtest
       </button>
+      <button className={`btn ghost sm ${replay.active || rp ? 'on' : ''}`} onClick={(e) => setRp(e.currentTarget.getBoundingClientRect())}
+        title={replay.active ? 'Replay in corso: clic per vedere su cosa gira o uscirne' : 'Replay: rivivi lo storico di un asset candela per candela, dalla data che scegli'}>
+        <History size={14} /> {replay.active ? 'Replay attivo' : 'Replay'}
+      </button>
+      {rp && <ReplayStart anchor={rp} inst={selected} onClose={() => setRp(null)} />}
       <button className="btn ghost icon" title="Impostazioni" onClick={() => setState({ settingsOpen: true })}>
         <Settings2 size={15} />
       </button>
