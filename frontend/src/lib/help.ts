@@ -38,19 +38,22 @@ export const HELP: Record<string, Help> = {
     limits: 'Su candele molto ampie l’EMA reagisce in ritardo. Il valore della candela in formazione cambia finché la candela non chiude: lo scanner usa solo candele chiuse.',
   },
   vwap: {
-    title: 'VWAP di sessione',
+    title: 'VWAP e bande',
     kind: 'sessione',
     what: 'Prezzo medio ponderato per i volumi da inizio sessione: per ogni candela si prende (apertura + massimo + minimo + chiusura) / 4 e lo si pesa con il suo volume. Riparte ogni giorno alle 00:00 UTC (01:00 in Italia, 02:00 con l’ora legale), come TradingView per le crypto.',
     read: [
       'La linea azzurra. È il “prezzo giusto” della giornata secondo chi ha scambiato: sopra il VWAP comandano i compratori, sotto i venditori.',
       'Nelle prime ore della sessione il VWAP si muove molto; più avanza la giornata, più diventa stabile e rispettato.',
       'Il prezzo che torna sul VWAP e rimbalza è un classico punto di ripartenza del trend.',
+      'Bande (si accendono e spengono col pulsante “bande” accanto alla voce): linee a 1 e 2 deviazioni standard sopra e sotto il VWAP, sugli stessi prezzi e volumi. Tra −1σ e +1σ il prezzo è “normale” per la sessione; oltre ±2σ è tirato e spesso torna verso il VWAP; in un trend forte cammina lungo la banda ±1σ senza tornare al VWAP.',
     ],
     use: [
       'Trend 1h: l’altra metà del segnale (incrocio EMA9/VWAP), più la pendenza del VWAP sulle ultime 10 candele come filtro.',
       'ORB New York: il breakout del range d’apertura vale solo se chiude dal lato giusto del VWAP (sopra per i long, sotto per gli short).',
       'Ritorno al VWAP 1h: il VWAP è il target. Il segnale scatta quando una candela si allontana oltre 2 ATR dal VWAP e chiude girando verso di lui.',
       'Nelle prime ore dopo le 00:00 UTC il VWAP è ancora giovane: il Ritorno al VWAP non dà segnali nelle prime 2 ore della sessione.',
+      'Un breakout dell’ORB New York nato già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP prima del target.',
+      'Con “Modifica” cambi in un’unica finestra la linea del VWAP e le bande (per esempio ±1,5σ e ±3σ).',
     ],
     limits: 'Riparte ogni giorno, quindi non compare con candele giornaliere e settimanali. Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
   },

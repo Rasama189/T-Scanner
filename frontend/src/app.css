@@ -572,6 +572,25 @@
   margin-top: 0;
   border-top: 0;
 }
+/* acceso/spento compatto dentro una voce del menu (es. le bande del VWAP) */
+.ind-chip {
+  height: 19px;
+  padding: 0 7px;
+  border: 1px solid var(--seam-2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--bone-3);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ind-chip:hover {
+  color: var(--bone);
+}
+.ind-chip.on {
+  border-color: var(--sodium);
+  color: var(--sodium);
+}
 .draw-op-val {
   min-width: 30px;
   text-align: right;
