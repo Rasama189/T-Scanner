@@ -16,15 +16,17 @@ import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
   drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawContext4h, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
-  type Layers, type Mapper,
+  drawAnchoredProfiles, drawTradeMarks, type AnchoredBox, type Layers, type Mapper, type TradeMark,
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
 import { Popover } from '../components/ui'
 import { Bell, BellOff, Trash2 } from 'lucide-react'
+import { exitReason, loadTradeMarks, rememberSlTp, tradeMarks } from '../lib/tradeMarks'
 import { DRAW_COLORS, deleteDrawing, drawings, linePrice, loadDrawings, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
 
-export interface Indicators extends Omit<Layers, 'anchored'> {
+export interface Indicators extends Layers {
   ema: boolean
+  tradeMarks: boolean // trade presi sul conto: Entry / Exit
   vwap: boolean
   volume: boolean
   markers: boolean
@@ -76,14 +78,17 @@ interface Pending { p1: [number, number]; p2: [number, number]; x0: number; y0: 
 /** Disegno trascinato: tutta la linea o uno dei due punti della trendline. */
 interface DrawDrag { id: string; part: 'move' | 'p1' | 'p2'; ts: number; price: number; orig: Drawing; moved: boolean; x0: number; y0: number }
 
-export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchoredChange, drawTool, onDrawDone }: {
+/** Profilo ancorato preso col mouse: trascinato subito, oppure "Sposta" dal menu (segue il mouse fino al clic). */
+interface AnMove { idx: number; t0: number; orig: [number, number]; x0: number; moved: boolean; follow: boolean }
+
+export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchoredChange, drawTool, onDrawDone }: {
   ind: Indicators
   drawTool: DrawKind | null
   onDrawDone: () => void
   anchorTool: boolean
   onAnchorDone: () => void
-  anchoredRange: [number, number] | null
-  onAnchoredChange: (r: [number, number] | null) => void
+  anchoredRanges: [number, number][]
+  onAnchoredChange: (r: [number, number][]) => void
 }) {
   const wrap = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
@@ -102,8 +107,16 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   } | null>(null)
   const indRef = useRef(ind)
   indRef.current = ind
-  const anchored = useRef<[number, number] | null>(null)
-  const anchorDrag = useRef<number | null>(null)
+  const anchored = useRef<[number, number][]>([]) // profili ancorati della coppia, in orari assoluti [inizio, fine)
+  const anchorDrag = useRef<number | null>(null) // inizio del profilo che stai trascinando
+  const anchorNew = useRef<[number, number] | null>(null) // profilo nuovo in costruzione
+  const anBoxes = useRef<AnchoredBox[]>([])
+  const anMove = useRef<AnMove | null>(null)
+  const [anSel, setAnSel] = useState<{ idx: number; x: number; y: number } | null>(null)
+  const anSelRef = useRef<number | null>(null)
+  anSelRef.current = anSel?.idx ?? null
+  const [anFollow, setAnFollow] = useState(false)
+  const marksVer = useRef(0)
   const lines = useRef<DragLine[]>([])
   const chips = useRef<Tag[]>([])
   const posRef = useRef<any>(null)
@@ -573,7 +586,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const y1 = a.candles.priceToCoordinate(d.candles[d.candles.length - 1].c)
       const cc = colorsRef.current
       const ccSig = JSON.stringify(cc)
-      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${anchored.current}|${bigRef.current}|${ccSig}|${drawings.get().version}`
+      const s = `${lr.from.toFixed(2)}|${lr.to.toFixed(2)}|${width}|${paneH}|${y1}|${d.version}|${JSON.stringify(indRef.current)}|${JSON.stringify(anchored.current)}|${anchorNew.current}|${anSelRef.current}|${marksVer.current}|${bigRef.current}|${ccSig}|${drawings.get().version}`
       if (s === sig && !dirty.current) return
       sig = s
       dirty.current = false
@@ -611,7 +624,8 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
           ? { upColor: clear, downColor: clear, borderUpColor: clear, borderDownColor: clear, wickUpColor: clear, wickDownColor: clear }
           : seriesColors(cc))
       }
-      const L: Layers = { ...indRef.current, anchored: anchored.current }
+      const L: Layers = indRef.current
+      const anList = anchorNew.current ? [...anchored.current, anchorNew.current] : anchored.current
       for (const cv of [under.current, over.current]) {
         const dpr = window.devicePixelRatio || 1
         const w = width
@@ -665,7 +679,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         gu.globalAlpha = 1
       })
       if (L.zones || L.walls) layer('liquidità', () => drawZonesAndWalls(gu, d, m, L))
-      if (L.profile || L.deltaProfile || L.tpo || L.anchored) layer('profili', () => drawProfiles(gu, d, m, L))
+      if (L.profile || L.deltaProfile || L.tpo) layer('profili', () => drawProfiles(gu, d, m, L))
+      anBoxes.current = []
+      if (anList.length) layer('profili ancorati', () => { anBoxes.current = drawAnchoredProfiles(gu, d, m, anList, anMove.current?.idx ?? anSelRef.current) })
       if (L.sessionStats) layer('sessione', () => drawSessionLines(gu, d, m))
       if (L.footprint && d.barMs <= 1_800_000) layer('footprint', () => drawFootprint(go, d, m, L.fpMode, cc))
       else if (L.volFootprint && d.barMs <= 1_800_000) layer('volume footprint', () => drawVolumeFootprint(go, d, m, cc))
@@ -678,6 +694,12 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (L.pivots) layer('pivot', () => drawPivots(go, d, m))
       if (L.liquidations) layer('liquidazioni', () => drawLiquidations(go, d, m))
       if (L.ctx4h) layer('contesto 4h', () => drawContext4h(go, d, m))
+      if (indRef.current.tradeMarks) layer('trade', () => {
+        const p = posRef.current
+        const open: TradeMark[] = p && p.inst === d.inst && p.open_ts
+          ? [{ inst: p.inst, side: p.side, openTs: p.open_ts, entry: p.entry, closeTs: null, exit: null, pnl: null, reason: null }] : []
+        drawTradeMarks(go, d, m, [...tradeMarks.get(), ...open], exitReason)
+      })
       drawDrawings(go, m, drawings.get(), pending.current, d.instrument?.tickSz)
     }
     frame()
@@ -791,15 +813,46 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       dragging.current = false
       api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
     }
+    const hitAnchored = (x: number, y: number) => {
+      for (let i = anBoxes.current.length - 1; i >= 0; i--) {
+        const b = anBoxes.current[i]
+        if (x >= b.x0 && x <= b.x1 && y >= b.y0 - 3 && y <= b.y1 + 3) return b.idx
+      }
+      return null
+    }
+    // sposta un profilo di un numero intero di candele, in base a dove sta il mouse
+    const followAnchored = (x: number) => {
+      const mv = anMove.current
+      if (!mv) return
+      const t = tsAt(x)
+      if (t == null) return
+      const dt = t - mv.t0
+      const next = [...anchored.current]
+      next[mv.idx] = [mv.orig[0] + dt, mv.orig[1] + dt]
+      anchored.current = next
+      dirty.current = true
+    }
     const down = (e: MouseEvent) => {
       if (e.button !== 0) return
-      if ((e.target as HTMLElement).closest?.('.otag, .draw-bar')) return // etichette e barra della linea gestiscono da sole i clic
+      if ((e.target as HTMLElement).closest?.('.otag, .draw-bar, .an-menu')) return // etichette e barre gestiscono da sole i clic
       const { x, y } = rel(e)
+      if (anMove.current?.follow) {
+        // "Sposta" dal menu: il clic lascia il profilo dove sta
+        const mv = anMove.current
+        anMove.current = null
+        setAnFollow(false)
+        followAnchored(x)
+        onAnchoredChangeRef.current([...anchored.current])
+        if (mv) dirty.current = true
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
       if (anchorToolRef.current) {
         const t = tsAt(x)
         if (t != null) {
           anchorDrag.current = t
-          anchored.current = [t, t + store.get().barMs] // intervallo in orari assoluti: [inizio, fine)
+          anchorNew.current = [t, t + store.get().barMs] // intervallo in orari assoluti: [inizio, fine)
           api.current!.chart.applyOptions({ handleScroll: false, handleScale: false })
           e.preventDefault()
           e.stopPropagation()
@@ -831,6 +884,18 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       }
       const l = near(y)
       if (!l) {
+        const ai = hitAnchored(x, y)
+        if (ai != null) {
+          const t = tsAt(x)
+          if (t != null) {
+            anMove.current = { idx: ai, t0: t, orig: anchored.current[ai], x0: x, moved: false, follow: false }
+            lock(true)
+            dirty.current = true
+          }
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         const hit = hitDrawing(x, y)
         if (hit) {
           const orig = drawings.get().items.find((q) => q.id === hit.id)!
@@ -887,8 +952,15 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       }
       if (anchorDrag.current != null) {
         const t = tsAt(x)
-        if (t != null) anchored.current = [Math.min(anchorDrag.current, t), Math.max(anchorDrag.current, t) + store.get().barMs]
+        if (t != null) anchorNew.current = [Math.min(anchorDrag.current, t), Math.max(anchorDrag.current, t) + store.get().barMs]
         dirty.current = true
+        return
+      }
+      const mv = anMove.current
+      if (mv) {
+        if (!mv.follow && !mv.moved && Math.abs(x - mv.x0) < 4) return
+        mv.moved = true
+        followAnchored(x)
         return
       }
       if (drag) {
@@ -930,7 +1002,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       }
       const hit = near(y)
       const dh = hit || drawToolRef.current ? null : hitDrawing(x, y)
+      const ah = hit || dh || anchorToolRef.current || drawToolRef.current ? null : hitAnchored(x, y)
       el.style.cursor = anchorToolRef.current || drawToolRef.current ? 'crosshair' : hit ? (hit.kind === 'entry' ? 'row-resize' : 'ns-resize')
+        : ah != null ? 'grab'
         : dh ? (dh.part === 'move' ? (drawings.get().items.find((q) => q.id === dh.id)?.kind === 'hline' ? 'ns-resize' : 'move') : 'grab') : ''
     }
     const up = async (e: MouseEvent) => {
@@ -959,8 +1033,22 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       if (anchorDrag.current != null) {
         anchorDrag.current = null
         api.current?.chart.applyOptions({ handleScroll: true, handleScale: true })
-        onAnchoredChangeRef.current(anchored.current)
+        const nw = anchorNew.current
+        anchorNew.current = null
+        if (nw) {
+          anchored.current = [...anchored.current, nw]
+          onAnchoredChangeRef.current(anchored.current)
+        }
         onAnchorDoneRef.current()
+        return
+      }
+      const mv = anMove.current
+      if (mv && !mv.follow) {
+        anMove.current = null
+        lock(false)
+        if (mv.moved) onAnchoredChangeRef.current([...anchored.current])
+        else setAnSel({ idx: mv.idx, x: e.clientX, y: e.clientY }) // solo un clic: menu Sposta / Rimuovi
+        dirty.current = true
         return
       }
       if (!drag) return
@@ -1010,6 +1098,17 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
       const tgt = e.target as HTMLElement
       if (tgt?.closest?.('input, textarea, select, [contenteditable]')) return
       if (e.key === 'Escape') {
+        const mv = anMove.current
+        if (mv) {
+          // annulla lo spostamento: il profilo torna dov'era
+          const next = [...anchored.current]
+          next[mv.idx] = mv.orig
+          anchored.current = next
+          anMove.current = null
+          setAnFollow(false)
+          lock(false)
+          dirty.current = true
+        }
         if (pending.current) {
           pending.current = null
           lock(false)
@@ -1062,11 +1161,50 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
   const onAnchoredChangeRef = useRef(onAnchoredChange)
   onAnchoredChangeRef.current = onAnchoredChange
   useEffect(() => {
-    // il pannello è la fonte: casella del menu, pulsante "Rimuovi", cambio coppia
-    if (anchorDrag.current != null) return
-    anchored.current = anchoredRange
+    // il pannello è la fonte: menu "Profilo ancorato", rimozione, cambio coppia
+    if (anchorDrag.current != null || anMove.current) return
+    anchored.current = anchoredRanges
+    setAnSel(null)
     dirty.current = true
-  }, [anchoredRange])
+  }, [anchoredRanges])
+
+  // trade presi sul conto attivo (paper, replay o reale): si rileggono a ogni operazione chiusa
+  const journalVer = useStore((s) => s.journalVersion)
+  useEffect(() => {
+    if (!ind.tradeMarks) return
+    let alive = true
+    loadTradeMarks(accountName).then(() => {
+      if (!alive) return
+      marksVer.current++
+      dirty.current = true
+    })
+    return () => {
+      alive = false
+    }
+  }, [accountName, journalVer, ind.tradeMarks])
+  useEffect(() => {
+    if (accountName === 'okx_real') rememberSlTp(acc?.positions)
+  }, [accountName, acc])
+
+  const anAction = (what: 'move' | 'remove') => {
+    const sel = anSel
+    setAnSel(null)
+    if (!sel || !anchored.current[sel.idx]) return
+    if (what === 'remove') {
+      anchored.current = anchored.current.filter((_, i) => i !== sel.idx)
+      onAnchoredChange(anchored.current)
+      dirty.current = true
+      return
+    }
+    // il profilo segue il mouse (di candela in candela) finché non clicchi
+    const r = host.current!.getBoundingClientRect()
+    const lg = api.current?.chart.timeScale().coordinateToLogical(sel.x - r.left)
+    const d0 = store.get()
+    if (lg == null || !d0.candles.length) return
+    anMove.current = { idx: sel.idx, t0: d0.candles[0].ts + Math.round(lg as number) * d0.barMs, orig: anchored.current[sel.idx], x0: sel.x - r.left, moved: true, follow: true }
+    setAnFollow(true)
+    dirty.current = true
+  }
 
   const d = store.get()
   const tick = d.instrument?.tickSz
@@ -1088,6 +1226,16 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRange, onAnchored
         </div>
       )}
       {menu && <ChartMenu {...menu} onClose={() => setMenu(null)} />}
+      {anSel && (
+        <Popover anchor={{ x: anSel.x, y: anSel.y }} onClose={() => setAnSel(null)}>
+          <div className="menu an-menu" role="menu">
+            <div className="menu-group label">Profilo ancorato {anchoredRanges[anSel.idx] ? romeFull.format(anchoredRanges[anSel.idx][0]) : ''}</div>
+            <button className="menu-item" onClick={() => anAction('move')}><span>Sposta</span><span className="hint">segue il mouse, clic per lasciarlo</span></button>
+            <button className="menu-item" onClick={() => anAction('remove')}><span className="down">Rimuovi</span><span className="hint">solo questo</span></button>
+          </div>
+        </Popover>
+      )}
+      {anFollow && <div className="chart-hint">Muovi il mouse e clicca per lasciare il profilo · Esc per annullare</div>}
       <DrawBar item={dw.items.find((x) => x.id === dw.selected) ?? null} tick={tick} />
     </div>
   )

@@ -44,7 +44,6 @@ export interface Layers {
   alphaTrend: boolean
   ctx4h: boolean
   pivots: boolean
-  anchored: [number, number] | null
 }
 
 const C = {
@@ -516,33 +515,49 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
       }
     }
   }
-  if (L.anchored) {
-    // intervallo in orari assoluti [inizio, fine): vale su ogni timeframe (candele che lo toccano)
-    const [lo, end] = L.anchored
+}
+
+/** Riquadro di un profilo ancorato sullo schermo: serve al grafico per i clic (sposta / rimuovi). */
+export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; y1: number }
+
+/**
+ * Profili ancorati: ognuno sul suo intervallo [inizio, fine) in orari assoluti (vale su ogni timeframe).
+ * Il profilo parte dal bordo sinistro del suo intervallo, così più giornate stanno una accanto all'altra;
+ * se l'inizio è uscito a sinistra resta attaccato al bordo finché si vede una parte dell'intervallo.
+ */
+export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, ranges: [number, number][], selected: number | null): AnchoredBox[] {
+  const boxes: AnchoredBox[] = []
+  if (!d.candles.length || !ranges.length) return boxes
+  const step = profileStep(d, m)
+  const aw = P().anWidth / 100
+  const w = Math.max(60, Math.min(170 * aw / 0.15, m.width * aw))
+  const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
+  const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
+  const tick = d.instrument?.tickSz
+  const many = ranges.length > 1
+  ranges.forEach(([lo, end], idx) => {
     const inside = d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end)
     if (!inside.length) return
-    const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
-    // zona dell'intervallo sul grafico, dove si vede
     const xa = m.xt(lo)
     const xb = m.xt(end)
-    if (xa != null || xb != null) {
-      const l = Math.max(0, xa ?? 0)
-      const r = Math.min(m.width, xb ?? m.width)
-      if (r > l) {
-        g.fillStyle = C.vwap + '0.05)'
-        g.fillRect(l, 0, r - l, m.height)
-        g.strokeStyle = C.vwap + '0.4)'
-        g.setLineDash([2, 3])
-        g.strokeRect(l + 0.5, 0.5, r - l - 1, m.height - 1)
-        g.setLineDash([])
-      }
+    const XA = xa ?? (lo <= m.from ? -1e6 : 1e6)
+    const XB = xb ?? (end <= m.from ? -1e6 : 1e6)
+    if (XB < 0 || XA > m.width) return // intervallo tutto fuori vista
+    const sel = selected === idx
+    // zona dell'intervallo
+    const l = Math.max(0, XA)
+    const r = Math.min(m.width, XB)
+    if (r > l) {
+      g.fillStyle = C.vwap + (sel ? '0.09)' : '0.05)')
+      g.fillRect(l, 0, r - l, m.height)
+      g.strokeStyle = C.vwap + (sel ? '0.8)' : '0.4)')
+      g.setLineDash(sel ? [] : [2, 3])
+      g.strokeRect(l + 0.5, 0.5, r - l - 1, m.height - 1)
+      g.setLineDash([])
     }
-    // il profilo sta fisso sul bordo sinistro del grafico, sempre visibile
-    const x0 = 0
-    const aw = P().anWidth / 100
-    const w = Math.max(60, Math.min(170 * aw / 0.15, m.width * aw))
+    const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
+    const x0 = Math.max(0, Math.min(XA, m.width - w))
     const lvns = lowVolumeNodes(pr, step, P().lvnPct)
-    const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
     const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
     // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
     for (const n of lvns) {
@@ -552,18 +567,18 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
       g.fillStyle = lc + '0.14)'
       g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
     }
-    for (const l of pr.levels) {
-      const y0 = m.y(l.p + step)
-      const y1 = m.y(l.p)
+    for (const lv of pr.levels) {
+      const y0 = m.y(lv.p + step)
+      const y1 = m.y(lv.p)
       if (y0 == null || y1 == null) continue
-      const ww = (l.v / (pr.max || 1)) * w
-      g.fillStyle = l.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(l.p) ? lc + '0.85)' : pcol('anBarColor') + '0.32)'
+      const ww = (lv.v / (pr.max || 1)) * w
+      const inVA = pr.val != null && pr.vah != null && lv.p >= pr.val && lv.p < pr.vah
+      g.fillStyle = lv.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(lv.p) ? lc + '0.85)' : pcol('anBarColor') + (inVA ? '0.4)' : '0.2)')
       g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
     }
-    // linee dei nodi: dal profilo fino al bordo destro, col prezzo
-    const tick = d.instrument?.tickSz
+    // linee dei nodi: con un solo profilo fino al bordo destro, con più profili fino alla fine del suo intervallo
     const hvns = highVolumeNodesOutsideVA(pr, step, P().hvnPct)
-    const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
+    const lineEnd = many ? Math.min(m.width, Math.max(XB, x0 + w)) : m.width
     const nodeLine = (p: number, col: string, name: string) => {
       const y = m.y(p)
       if (y == null || y < 0 || y > m.height) return
@@ -572,24 +587,180 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
       g.lineWidth = 1
       g.beginPath()
       g.moveTo(x0, yy)
-      g.lineTo(m.width, yy)
+      g.lineTo(lineEnd, yy)
       g.stroke()
-      label(g, `${name} ${px(p, tick)}`, m.width - 4, yy - 4, col + '0.95)', 'right')
+      label(g, `${name} ${px(p, tick)}`, lineEnd - 4, yy - 4, col + '0.95)', 'right')
     }
     // barra del picco nel colore dell'HVN
     for (const h of hvns) {
-      const l = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
-      const y0 = m.y(l ? l.p + step : h.p + step / 2)
-      const y1 = m.y(l ? l.p : h.p - step / 2)
-      if (l && y0 != null && y1 != null) {
+      const lv = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
+      const y0 = m.y(lv ? lv.p + step : h.p + step / 2)
+      const y1 = m.y(lv ? lv.p : h.p - step / 2)
+      if (lv && y0 != null && y1 != null) {
         g.fillStyle = hc + '0.9)'
-        g.fillRect(x0, y0, (l.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
+        g.fillRect(x0, y0, (lv.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
       }
     }
     for (const n of lvns) nodeLine(n.p, lc, 'LVN')
     for (const h of hvns) nodeLine(h.p, hc, 'HVN')
-    label(g, `profilo ancorato ${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, C.vwap + '0.9)', 'left')
+    // value area dell'intervallo (stessa % del volume profile): VAH e VAL tratteggiate col prezzo
+    const vaCol = pcol('anBarColor')
+    for (const [p, name] of [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const) {
+      if (p == null) continue
+      const y = m.y(p)
+      if (y == null || y < 0 || y > m.height) continue
+      const yy = Math.round(y) + 0.5
+      g.strokeStyle = vaCol + '0.75)'
+      g.lineWidth = 1
+      g.setLineDash([4, 3])
+      g.beginPath()
+      g.moveTo(x0, yy)
+      g.lineTo(lineEnd, yy)
+      g.stroke()
+      g.setLineDash([])
+      label(g, `${name} ${px(p, tick)}`, lineEnd - 4, name === 'VAH' ? yy - 4 : yy + 12, vaCol + '0.95)', 'right')
+    }
+    label(g, `${many ? '' : 'profilo ancorato '}${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, C.vwap + '0.9)', 'left')
+    // riquadro cliccabile: le barre del profilo, dal prezzo più alto al più basso
+    if (pr.levels.length) {
+      let pHi = -Infinity
+      let pLo = Infinity
+      for (const lv of pr.levels) {
+        pHi = Math.max(pHi, lv.p + step)
+        pLo = Math.min(pLo, lv.p)
+      }
+      const yA = m.y(pHi)
+      const yB = m.y(pLo)
+      if (yA != null && yB != null) {
+        const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB) }
+        boxes.push(box)
+        if (sel) {
+          g.strokeStyle = C.vwap + '0.9)'
+          g.lineWidth = 1
+          g.strokeRect(Math.round(box.x0) + 0.5, Math.round(box.y0) - 2.5, Math.round(w) - 1, Math.round(box.y1 - box.y0) + 5)
+        }
+      }
+    }
+  })
+  return boxes
+}
+
+/** Un'operazione del conto (paper o reale) da segnare sul grafico. Senza chiusura: posizione ancora aperta. */
+export interface TradeMark {
+  inst: string
+  side: 'long' | 'short'
+  openTs: number
+  entry: number
+  closeTs: number | null
+  exit: number | null
+  pnl: number | null
+  reason: string | null
+}
+
+/** Badge piccolo con punta verso il prezzo: sotto il punto (below) o sopra. */
+function badge(g: CanvasRenderingContext2D, x: number, y: number, below: boolean, parts: { text: string; color: string }[], fill: string, stroke: string | null, dot: string) {
+  g.font = '600 10px Archivo'
+  g.textBaseline = 'middle'
+  g.textAlign = 'left'
+  const padX = 5
+  const h = 16
+  const gap = 8
+  const widths = parts.map((p) => g.measureText(p.text).width)
+  const total = widths.reduce((a, b) => a + b, 0) + padX * 2
+  const bx = Math.round(x - total / 2)
+  const by = Math.round(below ? y + gap : y - gap - h)
+  g.fillStyle = fill
+  g.beginPath()
+  if (below) {
+    g.moveTo(x, y + 2)
+    g.lineTo(x - 4, by + 0.5)
+    g.lineTo(x + 4, by + 0.5)
+  } else {
+    g.moveTo(x, y - 2)
+    g.lineTo(x - 4, by + h - 0.5)
+    g.lineTo(x + 4, by + h - 0.5)
   }
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  if (g.roundRect) g.roundRect(bx, by, total, h, 3)
+  else g.rect(bx, by, total, h)
+  g.fill()
+  if (stroke) {
+    g.strokeStyle = stroke
+    g.lineWidth = 1
+    g.stroke()
+  }
+  let tx = bx + padX
+  parts.forEach((p, i) => {
+    g.fillStyle = p.color
+    g.fillText(p.text, tx, by + h / 2 + 0.5)
+    tx += widths[i]
+  })
+  g.beginPath()
+  g.arc(x, y, 2.5, 0, Math.PI * 2)
+  g.fillStyle = dot
+  g.fill()
+  g.strokeStyle = '#11100e'
+  g.lineWidth = 1
+  g.stroke()
+}
+
+/**
+ * Trade presi sul conto: badge "Entry" (verde long, rosso short) al prezzo e all'ora d'ingresso,
+ * badge "Exit" con il motivo dell'uscita e il risultato (verde se positivo, rosso se negativo).
+ */
+export function drawTradeMarks(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, trades: TradeMark[], reasonOf: (t: TradeMark) => string) {
+  const mine = trades.filter((t) => t.inst === d.inst)
+  if (!mine.length) return
+  const on = (x: number | null) => x != null && x > -60 && x < m.width + 60
+  const seen = new Set<string>()
+  g.save()
+  // collegamento ingresso → uscita
+  for (const t of mine) {
+    if (t.closeTs == null || t.exit == null) continue
+    const xe = m.xt(t.openTs)
+    const ye = m.y(t.entry)
+    const xx = m.xt(t.closeTs)
+    const yx = m.y(t.exit)
+    if (xe == null || ye == null || xx == null || yx == null || (xe > m.width && xx > m.width) || (xe < 0 && xx < 0)) continue
+    g.strokeStyle = ((t.pnl ?? 0) >= 0 ? C.long : C.short) + '0.55)'
+    g.lineWidth = 1
+    g.setLineDash([3, 3])
+    g.beginPath()
+    g.moveTo(xe, ye)
+    g.lineTo(xx, yx)
+    g.stroke()
+    g.setLineDash([])
+  }
+  for (const t of mine) {
+    const long = t.side === 'long'
+    const key = `${t.openTs}|${t.side}|${t.entry}`
+    const xe = m.xt(t.openTs)
+    const ye = m.y(t.entry)
+    if (!seen.has(key) && on(xe) && ye != null) {
+      seen.add(key) // chiusure parziali: un solo "Entry" per posizione
+      const col = long ? '#5cc98a' : '#f05d46'
+      badge(g, xe!, ye, long, [{ text: 'Entry', color: '#11100e' }], col, null, col)
+    }
+    if (t.closeTs == null || t.exit == null) continue
+    const xx = m.xt(t.closeTs)
+    const yx = m.y(t.exit)
+    if (!on(xx) || yx == null) continue
+    const pnl = t.pnl ?? 0
+    const pc = pnl >= 0 ? '#5cc98a' : '#f05d46'
+    badge(g, xx!, yx, !long, [
+      { text: 'Exit', color: '#ede4d1' },
+      { text: ` · ${reasonOf(t)} · `, color: 'rgba(237,228,209,0.65)' },
+      { text: signedNum(pnl), color: pc },
+    ], 'rgba(22,20,17,0.94)', pc, pc)
+  }
+  g.restore()
+}
+
+function signedNum(v: number) {
+  const s = Math.abs(v).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + s
 }
 
 export function drawSessionLines(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {

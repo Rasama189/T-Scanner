@@ -634,6 +634,16 @@ select {
 .menu-group {
   padding: 8px 8px 4px;
 }
+.menu-item:disabled {
+  cursor: default;
+  background: transparent;
+}
+.menu-note {
+  max-width: 260px;
+  padding: 6px 8px 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

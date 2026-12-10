@@ -68,6 +68,20 @@ export const HELP: Record<string, Help> = {
       'Nella lista segnali trovi anche il volume 24 ore della coppia: sotto qualche milione di dollari spread e slittamento mangiano buona parte del vantaggio misurato nel backtest.',
     ],
   },
+  tradeMarks: {
+    title: 'Trade eseguiti',
+    kind: 'prezzo',
+    what: 'Le tue operazioni sul conto che stai usando (Paper o Reale, e Replay durante il replay) segnate sul grafico della coppia, all’ora e al prezzo in cui sono avvenute.',
+    read: [
+      'Badge “Entry” al prezzo d’ingresso: verde se era un long (sotto il prezzo), rosso se era uno short (sopra il prezzo). Compare anche per la posizione ancora aperta.',
+      'Badge “Exit” al prezzo d’uscita con il motivo (TP preso, SL preso, chiusa a mano, liquidata…) e il risultato netto dell’operazione: verde se positivo, rosso se negativo.',
+      'Linea tratteggiata dall’ingresso all’uscita, verde o rossa secondo il risultato.',
+    ],
+    use: [
+      'Rivedi dove sei entrato e uscito rispetto a VWAP, profili e livelli: è il modo più rapido per capire se gli stop erano nel posto giusto.',
+    ],
+    limits: 'Il risultato è quello del diario, al netto di commissioni e funding. Sul conto reale OKX non dice se a chiudere è stato lo stop o il target: il programma confronta il prezzo d’uscita con l’ultimo stop e target che ha visto su quella posizione; se non li ha visti (posizione aperta e chiusa a programma spento) lo deduce dal risultato, positivo = TP, negativo = SL. Si spegne da Indicatori → Trade eseguiti.',
+  },
   markers: {
     title: 'Segnali, ingressi e uscite',
     kind: 'prezzo',
@@ -351,9 +365,10 @@ export const HELP: Record<string, Help> = {
   anchored: {
     title: 'Profilo ancorato',
     kind: 'sessione',
-    what: 'Un volume profile calcolato solo sull’intervallo che scegli tu. Premi “Profilo ancorato” nella barra del grafico e trascina sul grafico dall’inizio alla fine dell’intervallo. Il profilo sta fisso sul bordo sinistro del grafico, sempre visibile anche quando scorri; l’intervallo resta evidenziato dove si trova. Resta su tutti i timeframe e per ogni coppia (anche dopo un riavvio), finché non lo rimuovi.',
+    what: 'Un volume profile calcolato solo sull’intervallo che scegli tu, e se ne possono mettere quanti vuoi (per esempio uno per giornata). Premi “Profilo ancorato” nella barra del grafico, scegli “Aggiungi profilo ancorato” e trascina sul grafico dall’inizio alla fine dell’intervallo. Ogni profilo parte dal bordo sinistro del suo intervallo, evidenziato sul grafico; se l’inizio esce dalla vista a sinistra il profilo resta attaccato al bordo finché si vede una parte dell’intervallo. Restano su tutti i timeframe e per ogni coppia (anche dopo un riavvio), finché non li rimuovi.',
     read: [
       'Come il volume profile: barra gialla = POC dell’intervallo, barre più lunghe = prezzi dove si è scambiato di più.',
+      'Value area dell’intervallo: barre più marcate, con VAH (alto) e VAL (basso) tratteggiate e il loro prezzo. Contiene la stessa quota di volume del volume profile (VA in “Modifica” del Volume profile).',
       'Low volume node (LVN): valle del profilo fra due zone con più volume, colorata e con una linea orizzontale sul livello col volume minore. Soglia (% del POC) e colore si cambiano con “Modifica”; 0% li spegne.',
       'High volume node (HVN) fuori dalla value area: il picco di volume più alto sopra la VAH e quello sotto la VAL, solo se staccato dalla value area da una valle. Barra e linea orizzontale in un altro colore (azzurro di default), sul livello col volume maggiore del picco.',
     ],
@@ -363,7 +378,7 @@ export const HELP: Record<string, Help> = {
       'Gli LVN sono prezzi rifiutati: il prezzo tende ad attraversarli in fretta, oppure a reagire sul bordo. Utili come livelli per stop e target.',
       'Gli HVN fuori dalla value area sono zone di accettazione secondarie: il prezzo che ci arriva spesso rallenta o si ferma, quindi sono buoni target e possibili supporti o resistenze.',
     ],
-    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Si rimuove con “Rimuovi profilo ancorato”.',
+    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Con più profili le linee LVN e HVN arrivano fino alla fine del loro intervallo, con uno solo fino al bordo destro. Clic su un profilo: “Sposta” (segue il mouse, clic per lasciarlo, Esc per annullare) o “Rimuovi”; trascinandolo lo sposti subito. “Rimuovi tutti i profili ancorati” dal pulsante della barra.',
   },
   dom: {
     title: 'DOM (scala prezzi)',

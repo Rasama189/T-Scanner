@@ -16,7 +16,7 @@ const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
-  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, ctx4h: true, pivots: false, params: DEFAULT_PARAMS,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, ctx4h: true, pivots: false, tradeMarks: true, params: DEFAULT_PARAMS,
 }
 
 function useChart() {
@@ -38,20 +38,21 @@ export function ChartPanel() {
   setParams(ind.params)
   useEffect(() => setEmaLen(ind.params.emaLen), [ind.params.emaLen])
   const [anchorTool, setAnchorTool] = useState(false)
-  // profilo ancorato per coppia, in orari assoluti [inizio, fine): resta su ogni timeframe e dopo un riavvio
-  const [anchMap, setAnchMap] = useState<Record<string, [number, number]>>(() => JSON.parse(localStorage.getItem('anchored') || '{}'))
+  // profili ancorati per coppia, in orari assoluti [inizio, fine): restano su ogni timeframe e dopo un riavvio
+  const [anchMap, setAnchMap] = useState<Record<string, [number, number][]>>(() => loadAnchored())
   useEffect(() => localStorage.setItem('anchored', JSON.stringify(anchMap)), [anchMap])
   const anchInst = replay.active ? replay.inst : selected
-  const anchoredRange = (anchInst && anchMap[anchInst]) || null
-  const setAnchoredRange = (r: [number, number] | null) => {
+  const anchoredRanges = (anchInst && anchMap[anchInst]) || NO_RANGES
+  const setAnchoredRanges = (r: [number, number][]) => {
     if (!anchInst) return
     setAnchMap((m) => {
       const next = { ...m }
-      if (r) next[anchInst] = r
+      if (r.length) next[anchInst] = r
       else delete next[anchInst]
       return next
     })
   }
+  const [anMenu, setAnMenu] = useState<DOMRect | null>(null)
   const [drawTool, setDrawTool] = useState<DrawKind | null>(null)
   useEffect(() => {
     if (!anchorTool && !drawTool) return
@@ -112,7 +113,9 @@ export function ChartPanel() {
           title="Trendline: clic sul primo punto e sul secondo (o trascina). Si estende verso destra">
           <Spline size={13} /> <span className="tb-label">Trendline</span>
         </button>
-        <button className={`btn ghost sm ${anchorTool ? 'on' : ''}`} onClick={() => { setDrawTool(null); setAnchorTool((x) => !x) }} title="Trascina sul grafico per un profilo di volume su quell'intervallo">
+        <button className={`btn ghost sm ${anchorTool || anMenu ? 'on' : ''}`} disabled={!selected}
+          onClick={(e) => { setDrawTool(null); if (anchorTool) setAnchorTool(false); else setAnMenu(e.currentTarget.getBoundingClientRect()) }}
+          title="Profili di volume su intervalli scelti da te: aggiungine quanti vuoi, uno per giornata">
           <Ruler size={13} /> <span className="tb-label">Profilo ancorato</span>
         </button>
         {!replay.active && (
@@ -132,15 +135,12 @@ export function ChartPanel() {
           </div>
         )}
         <Chart ind={ind} anchorTool={anchorTool} onAnchorDone={() => setAnchorTool(false)} drawTool={drawTool} onDrawDone={() => setDrawTool(null)}
-          anchoredRange={anchoredRange} onAnchoredChange={setAnchoredRange} />
-        {anchoredRange && !anchorTool && (
-          <button className="btn sm chart-clear-anchor" onClick={() => setAnchoredRange(null)}>Rimuovi profilo ancorato</button>
-        )}
+          anchoredRanges={anchoredRanges} onAnchoredChange={setAnchoredRanges} />
         {ind.sessionStats && <SessionBox />}
         {ind.oi && <OiBox />}
         <Coverage />
         {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
-        {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del profilo · Esc per annullare</div>}
+        {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del nuovo profilo · Esc per annullare</div>}
         {replay.active && <ReplayBar />}
       </div>
 
@@ -148,16 +148,30 @@ export function ChartPanel() {
 
       {menu && (
         <IndicatorsMenu anchor={menu} ind={ind} set={set} onClose={() => setMenu(null)}
-          anchoredOn={!!anchoredRange || anchorTool}
+          anchoredCount={anchoredRanges.length} anchoredOn={anchoredRanges.length > 0 || anchorTool}
           onAnchored={(on) => {
             if (on) {
               setAnchorTool(true)
               setMenu(null) // chiude il menu: ora si trascina sul grafico
             } else {
-              setAnchoredRange(null)
+              setAnchoredRanges([])
               setAnchorTool(false)
             }
           }} />
+      )}
+      {anMenu && (
+        <Popover anchor={anMenu} onClose={() => setAnMenu(null)} align="right">
+          <div className="menu" role="menu">
+            <div className="menu-group label">{anchoredRanges.length ? `${anchoredRanges.length} ${anchoredRanges.length === 1 ? 'profilo ancorato' : 'profili ancorati'} su ${shortInst(anchInst ?? '')}` : 'Profilo ancorato'}</div>
+            <button className="menu-item" onClick={() => { setAnMenu(null); setAnchorTool(true) }}>
+              <span>Aggiungi profilo ancorato</span><span className="hint">trascina sull’intervallo</span>
+            </button>
+            <button className="menu-item" disabled={!anchoredRanges.length} onClick={() => { setAnMenu(null); setAnchoredRanges([]) }}>
+              <span className={anchoredRanges.length ? 'down' : 'faint'}>Rimuovi tutti i profili ancorati</span>
+            </button>
+            {anchoredRanges.length > 0 && <div className="menu-note faint">Clic su un profilo per spostarlo o rimuoverlo da solo; trascinalo per spostarlo subito.</div>}
+          </div>
+        </Popover>
       )}
       {pick && <InstrumentPicker anchor={pick} onClose={() => setPick(null)} />}
       {rp && selected && <ReplayStart anchor={rp} inst={selected} onClose={() => setRp(null)} />}
@@ -252,7 +266,27 @@ function Coverage() {
   )
 }
 
-function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: { anchor: DOMRect; ind: Indicators; set: <K extends keyof Indicators>(k: K, v: Indicators[K]) => void; onClose: () => void; anchoredOn: boolean; onAnchored: (on: boolean) => void }) {
+const NO_RANGES: [number, number][] = []
+
+/** Profili ancorati salvati: prima ce n'era uno per coppia ([inizio, fine]), ora una lista. */
+function loadAnchored(): Record<string, [number, number][]> {
+  let raw: Record<string, any> = {}
+  try {
+    raw = JSON.parse(localStorage.getItem('anchored') || '{}')
+  } catch {
+    return {}
+  }
+  const out: Record<string, [number, number][]> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!Array.isArray(v) || !v.length) continue
+    const list = typeof v[0] === 'number' ? [v] : v
+    const ok = list.filter((r: any) => Array.isArray(r) && typeof r[0] === 'number' && typeof r[1] === 'number' && r[1] > r[0])
+    if (ok.length) out[k] = ok as [number, number][]
+  }
+  return out
+}
+
+function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, onAnchored }: { anchor: DOMRect; ind: Indicators; set: <K extends keyof Indicators>(k: K, v: Indicators[K]) => void; onClose: () => void; anchoredOn: boolean; anchoredCount: number; onAnchored: (on: boolean) => void }) {
   const [help, setHelp] = useState<string | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
   const C = ({ k, label, hint }: { k: keyof Indicators; label: string; hint?: string }) => (
@@ -280,6 +314,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="vwap" label="VWAP di sessione" />
             <C k="volume" label="Volume" />
             <C k="markers" label="Segnali, ingressi e uscite" />
+            <C k="tradeMarks" label="Trade eseguiti" hint="Entry · Exit · P&L" />
             <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
             <C k="pivots" label="Pivot swing" hint={`${pp.pvLeft} · ${pp.pvRight}`} />
             <C k="ctx4h" label="Contesto 4h" hint="EMA200 · AlphaTrend" />
@@ -313,7 +348,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, onAnchored }: {
             <C k="prevDay" label="Livelli di ieri" hint="max, min, POC" />
             <div className="ind-row">
               <label className="check"><input type="checkbox" checked={anchoredOn} onChange={(e) => onAnchored(e.target.checked)} />Profilo ancorato</label>
-              <span className="faint ind-hint">{anchoredOn ? 'togli per rimuoverlo' : 'spunta e trascina'}{pp.lvnPct > 0 ? ` · LVN ${pp.lvnPct}%` : ''}{pp.hvnPct > 0 ? ` · HVN` : ''}</span>
+              <span className="faint ind-hint">{anchoredOn ? (anchoredCount > 1 ? `${anchoredCount} · togli per rimuoverli` : 'togli per rimuoverlo') : 'spunta e trascina'}{pp.lvnPct > 0 ? ` · LVN ${pp.lvnPct}%` : ''}{pp.hvnPct > 0 ? ` · HVN` : ''}</span>
               <button className="ind-edit" onClick={() => setEdit('anchored')} title="Modifica i parametri: Profilo ancorato">Modifica</button>
               <HelpButton onClick={() => setHelp('anchored')} label="Profilo ancorato" />
             </div>

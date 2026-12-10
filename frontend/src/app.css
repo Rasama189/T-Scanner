@@ -535,12 +535,6 @@
   outline: 2px solid var(--sodium);
   outline-offset: 1px;
 }
-.chart-clear-anchor {
-  position: absolute;
-  top: 30px;
-  right: 80px;
-  z-index: 4;
-}
 .replay-bar {
   position: absolute;
   left: 50%;
