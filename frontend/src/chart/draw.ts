@@ -581,11 +581,14 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
   // tutti i profili fissi sul bordo sinistro: uno accanto all'altro, in ordine di tempo,
   // stretti se sono tanti così non coprono più di metà grafico
   const GAP = 6
-  const pinned = ranges.map((_, i) => i).sort((a, b) => ranges[a][0] - ranges[b][0])
+  // candele di ogni intervallo: un profilo senza candele caricate (per esempio giorni non coperti da
+  // questo timeframe) non si disegna e non deve occupare un posto sul bordo
+  const insideOf = ranges.map(([lo, end]) => d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end))
+  const pinned = ranges.map((_, i) => i).filter((i) => insideOf[i].length > 0).sort((a, b) => ranges[a][0] - ranges[b][0])
   const pinW = pinned.length ? Math.max(40, Math.min(wFull, (m.width * 0.5) / pinned.length - GAP)) : wFull
   const slot = new Map(pinned.map((i, k) => [i, k * (pinW + GAP)]))
   ranges.forEach(([lo, end], idx) => {
-    const inside = d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end)
+    const inside = insideOf[idx]
     if (!inside.length) return
     const { XA, XB } = xs[idx]
     const sel = selected === idx
