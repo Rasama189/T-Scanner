@@ -559,9 +559,8 @@ export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; 
 
 /**
  * Profili ancorati: ognuno sul suo intervallo [inizio, fine) in orari assoluti (vale su ogni timeframe).
- * Il profilo parte dal bordo sinistro del suo intervallo, così più giornate stanno una accanto all'altra.
- * Se l'inizio esce a sinistra (zoom o scorrimento) il profilo resta fisso sul bordo sinistro dello schermo,
- * anche quando l'intervallo è tutto fuori vista; più profili fissi si mettono uno accanto all'altro.
+ * Le barre stanno sempre fisse sul bordo sinistro del grafico (con zoom e scorrimento), dove l'intervallo
+ * resta evidenziato; più profili si mettono uno accanto all'altro, dal più vecchio al più recente.
  */
 export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, ranges: [number, number][], selected: number | null): AnchoredBox[] {
   const boxes: AnchoredBox[] = []
@@ -579,10 +578,10 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
     const xb = m.xt(end)
     return { XA: xa ?? (lo <= m.from ? -1e6 : 1e6), XB: xb ?? (end <= m.from ? -1e6 : 1e6) }
   })
-  // profili fissati a sinistra (inizio uscito dallo schermo): uno accanto all'altro, in ordine di tempo,
+  // tutti i profili fissi sul bordo sinistro: uno accanto all'altro, in ordine di tempo,
   // stretti se sono tanti così non coprono più di metà grafico
   const GAP = 6
-  const pinned = ranges.map((_, i) => i).filter((i) => xs[i].XA < 0).sort((a, b) => ranges[a][0] - ranges[b][0])
+  const pinned = ranges.map((_, i) => i).sort((a, b) => ranges[a][0] - ranges[b][0])
   const pinW = pinned.length ? Math.max(40, Math.min(wFull, (m.width * 0.5) / pinned.length - GAP)) : wFull
   const slot = new Map(pinned.map((i, k) => [i, k * (pinW + GAP)]))
   ranges.forEach(([lo, end], idx) => {
@@ -605,8 +604,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
     const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
     const pin = slot.get(idx)
     const w = pin != null ? pinW : wFull
-    // fisso a sinistra se l'inizio è uscito; a destra se tutto oltre il bordo destro; altrimenti all'inizio dell'intervallo
-    const x0 = pin != null ? pin : Math.max(0, Math.min(XA, m.width - w))
+    const x0 = pin ?? 0
     const lvns = lowVolumeNodes(pr, step, P().lvnPct)
     const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
     // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
