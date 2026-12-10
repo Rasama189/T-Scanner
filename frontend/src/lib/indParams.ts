@@ -101,6 +101,8 @@ export interface ParamField {
   color?: boolean
   /** scelta tra poche voci, salvata come numero */
   options?: { v: number; label: string }[]
+  /** inizio di un gruppo nella finestra, con la casella per accendere o spegnere quell'indicatore */
+  section?: { title: string; toggle?: string }
 }
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
@@ -316,6 +318,21 @@ for (const [k, v] of Object.entries(EXTRA)) {
   const cur = PARAM_SPECS[k]
   if (cur) cur.fields.push(...v.fields)
   else PARAM_SPECS[k] = v
+}
+// VWAP e bande del VWAP in un'unica finestra: si apre da "Modifica" di tutte e due le voci
+{
+  const v = PARAM_SPECS.vwap.fields
+  const b = PARAM_SPECS.vwapBands.fields
+  const both = {
+    title: 'VWAP e bande',
+    fields: [
+      { ...v[0], section: { title: 'Linea del VWAP', toggle: 'vwap' } }, ...v.slice(1),
+      { ...b[0], section: { title: 'Bande del VWAP', toggle: 'vwapBands' } }, ...b.slice(1),
+    ],
+    note: 'Il VWAP riparte ogni giorno alle 00:00 UTC; le bande stanno a ± deviazioni standard dei prezzi pesati per volume della stessa sessione. Su 1D e 1W il VWAP non si mostra.',
+  }
+  PARAM_SPECS.vwap = both
+  PARAM_SPECS.vwapBands = both
 }
 
 /** Colore di un parametro come prefisso rgba( , o il predefinito se non valido. */

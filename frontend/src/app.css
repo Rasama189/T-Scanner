@@ -563,6 +563,15 @@
   width: 80px;
   accent-color: var(--sodium);
 }
+.ind-param-sec {
+  margin-top: 6px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--seam);
+}
+.ind-param-head + .ind-param-sec {
+  margin-top: 0;
+  border-top: 0;
+}
 .draw-op-val {
   min-width: 30px;
   text-align: right;

@@ -307,7 +307,8 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
   return (
     <Popover anchor={anchor} onClose={onClose} align="right" width={help ? 460 : 360}>
       {edit ? (
-        <ParamEditor id={edit} params={pp} onChange={(p) => set('params', p)} onBack={() => setEdit(null)} />
+        <ParamEditor id={edit} params={pp} onChange={(p) => set('params', p)} onBack={() => setEdit(null)}
+          ind={ind} onToggle={(k, v) => set(k as keyof Indicators, v as any)} />
       ) : help ? (
         <HelpView id={help} on={help in ind ? !!ind[help as keyof Indicators] : null}
           onToggle={(v) => set(help as keyof Indicators, v as any)} onBack={() => setHelp(null)} />
@@ -371,8 +372,16 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
 }
 
 /** Parametri di un indicatore: campi numerici con limiti, ripristino dei predefiniti. */
-function ParamEditor({ id, params, onChange, onBack }: { id: string; params: IndParams; onChange: (p: IndParams) => void; onBack: () => void }) {
+function ParamEditor({ id, params, onChange, onBack, ind, onToggle }: { id: string; params: IndParams; onChange: (p: IndParams) => void; onBack: () => void; ind?: Indicators; onToggle?: (k: string, v: boolean) => void }) {
   const spec = PARAM_SPECS[id]
+  // gruppi della finestra (es. VWAP e bande): titolo e casella per accendere l'indicatore
+  const head = (f: (typeof spec.fields)[number]) => f.section && (
+    <div key={`sec-${f.key}`} className="ind-param-sec">
+      {f.section.toggle && ind && onToggle ? (
+        <label className="check"><input type="checkbox" checked={!!ind[f.section.toggle as keyof Indicators]} onChange={(e) => onToggle(f.section!.toggle!, e.target.checked)} /><span className="strong">{f.section.title}</span></label>
+      ) : <span className="label">{f.section.title}</span>}
+    </div>
+  )
   const isDefault = spec.fields.every((f) => params[f.key] === DEFAULT_PARAMS[f.key])
   return (
     <div className="ind-param">
@@ -380,7 +389,7 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
         <button className="btn ghost sm" onClick={onBack}>‹ Indicatori</button>
         <span className="strong">{spec.title}</span>
       </div>
-      {spec.fields.map((f) => f.bool ? (
+      {spec.fields.flatMap((f) => [head(f), f.bool ? (
         <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
       ) : f.options ? (
         <div key={f.key} className="ind-param-opts">
@@ -397,7 +406,7 @@ function ParamEditor({ id, params, onChange, onBack }: { id: string; params: Ind
       ) : (
         <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={Number(params[f.key])}
           onCommit={(v) => Number.isFinite(v) && onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
-      ))}
+      )])}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
         <span className="faint">{spec.fields.filter((f) => !f.bool && !f.color && !f.options).length > 4 ? 'Ripristina torna ai valori iniziali' : 'Predefiniti: '}{spec.fields.filter((f) => !f.bool && !f.color && !f.options).length > 4 ? '' : spec.fields.filter((f) => !f.bool && !f.color && !f.options).map((f) => `${String(DEFAULT_PARAMS[f.key]).replace('.', ',')}${f.suffix ? ` ${f.suffix}` : ''}`).join(' · ')}</span>
