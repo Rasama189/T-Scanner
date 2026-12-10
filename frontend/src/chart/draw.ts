@@ -559,27 +559,36 @@ export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; 
 
 /**
  * Profili ancorati: ognuno sul suo intervallo [inizio, fine) in orari assoluti (vale su ogni timeframe).
- * Il profilo parte dal bordo sinistro del suo intervallo, così più giornate stanno una accanto all'altra;
- * se l'inizio è uscito a sinistra resta attaccato al bordo finché si vede una parte dell'intervallo.
+ * Il profilo parte dal bordo sinistro del suo intervallo, così più giornate stanno una accanto all'altra.
+ * Se l'inizio esce a sinistra (zoom o scorrimento) il profilo resta fisso sul bordo sinistro dello schermo,
+ * anche quando l'intervallo è tutto fuori vista; più profili fissi si mettono uno accanto all'altro.
  */
 export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, ranges: [number, number][], selected: number | null): AnchoredBox[] {
   const boxes: AnchoredBox[] = []
   if (!d.candles.length || !ranges.length) return boxes
   const step = profileStep(d, m)
   const aw = P().anWidth / 100
-  const w = Math.max(60, Math.min(170 * aw / 0.15, m.width * aw))
+  const wFull = Math.max(60, Math.min(170 * aw / 0.15, m.width * aw))
   const lc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().lvnColor) ? P().lvnColor : '#c77dff')
   const hc = rgbaPrefix(/^#[0-9a-f]{6}$/i.test(P().hvnColor) ? P().hvnColor : '#38c6e8')
   const tick = d.instrument?.tickSz
   const many = ranges.length > 1
+  // dove sta ogni intervallo sullo schermo (fuori vista: molto a sinistra o a destra)
+  const xs = ranges.map(([lo, end]) => {
+    const xa = m.xt(lo)
+    const xb = m.xt(end)
+    return { XA: xa ?? (lo <= m.from ? -1e6 : 1e6), XB: xb ?? (end <= m.from ? -1e6 : 1e6) }
+  })
+  // profili fissati a sinistra (inizio uscito dallo schermo): uno accanto all'altro, in ordine di tempo,
+  // stretti se sono tanti così non coprono più di metà grafico
+  const GAP = 6
+  const pinned = ranges.map((_, i) => i).filter((i) => xs[i].XA < 0).sort((a, b) => ranges[a][0] - ranges[b][0])
+  const pinW = pinned.length ? Math.max(40, Math.min(wFull, (m.width * 0.5) / pinned.length - GAP)) : wFull
+  const slot = new Map(pinned.map((i, k) => [i, k * (pinW + GAP)]))
   ranges.forEach(([lo, end], idx) => {
     const inside = d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end)
     if (!inside.length) return
-    const xa = m.xt(lo)
-    const xb = m.xt(end)
-    const XA = xa ?? (lo <= m.from ? -1e6 : 1e6)
-    const XB = xb ?? (end <= m.from ? -1e6 : 1e6)
-    if (XB < 0 || XA > m.width) return // intervallo tutto fuori vista
+    const { XA, XB } = xs[idx]
     const sel = selected === idx
     const col = anchoredColor(idx) // tinta propria di questo profilo
     // zona dell'intervallo
@@ -594,7 +603,10 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       g.setLineDash([])
     }
     const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
-    const x0 = Math.max(0, Math.min(XA, m.width - w))
+    const pin = slot.get(idx)
+    const w = pin != null ? pinW : wFull
+    // fisso a sinistra se l'inizio è uscito; a destra se tutto oltre il bordo destro; altrimenti all'inizio dell'intervallo
+    const x0 = pin != null ? pin : Math.max(0, Math.min(XA, m.width - w))
     const lvns = lowVolumeNodes(pr, step, P().lvnPct)
     const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
     // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
@@ -670,7 +682,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       const yA = m.y(pHi)
       const yB = m.y(pLo)
       if (yA != null && yB != null) {
-        const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB), zx0: l, zx1: Math.max(r, x0 + w) }
+        const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB), zx0: r > l ? l : x0, zx1: Math.max(r, x0 + w) }
         boxes.push(box)
         if (sel) {
           g.strokeStyle = col + '0.9)'
