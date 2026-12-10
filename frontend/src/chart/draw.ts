@@ -517,6 +517,43 @@ export function drawProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   }
 }
 
+/**
+ * Colore del profilo ancorato n° idx (prefisso rgba): il primo è quello scelto in "Modifica",
+ * i successivi ruotano la tinta di 50° alla volta (stessa luminosità), così ogni profilo si distingue.
+ */
+export function anchoredColor(idx: number): string {
+  const hex = /^#[0-9a-f]{6}$/i.test(String(P().anBarColor)) ? String(P().anBarColor) : '#8db9da'
+  if (idx <= 0) return pcol('anBarColor')
+  const n = parseInt(hex.slice(1), 16)
+  let r = ((n >> 16) & 255) / 255
+  let gg = ((n >> 8) & 255) / 255
+  let b = (n & 255) / 255
+  const max = Math.max(r, gg, b)
+  const min = Math.min(r, gg, b)
+  const l = (max + min) / 2
+  let h = 0
+  let s = 0
+  if (max !== min) {
+    const dd = max - min
+    s = l > 0.5 ? dd / (2 - max - min) : dd / (max + min)
+    h = max === r ? (gg - b) / dd + (gg < b ? 6 : 0) : max === gg ? (b - r) / dd + 2 : (r - gg) / dd + 4
+    h /= 6
+  }
+  // un colore grigio non ha tinta da ruotare: gli si dà un po' di saturazione
+  s = Math.max(s, 0.45)
+  h = (h + (idx * 50) / 360) % 1
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  const f = (t: number) => {
+    t = (t + 1) % 1
+    return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p
+  }
+  r = f(h + 1 / 3)
+  gg = f(h)
+  b = f(h - 1 / 3)
+  return `rgba(${Math.round(r * 255)},${Math.round(gg * 255)},${Math.round(b * 255)},`
+}
+
 /** Riquadro di un profilo ancorato sullo schermo: serve al grafico per i clic (sposta / rimuovi). */
 export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; y1: number; zx0: number; zx1: number }
 
@@ -544,13 +581,14 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
     const XB = xb ?? (end <= m.from ? -1e6 : 1e6)
     if (XB < 0 || XA > m.width) return // intervallo tutto fuori vista
     const sel = selected === idx
+    const col = anchoredColor(idx) // tinta propria di questo profilo
     // zona dell'intervallo
     const l = Math.max(0, XA)
     const r = Math.min(m.width, XB)
     if (r > l) {
-      g.fillStyle = C.vwap + (sel ? '0.09)' : '0.05)')
+      g.fillStyle = col + (sel ? '0.09)' : '0.05)')
       g.fillRect(l, 0, r - l, m.height)
-      g.strokeStyle = C.vwap + (sel ? '0.8)' : '0.4)')
+      g.strokeStyle = col + (sel ? '0.8)' : '0.4)')
       g.setLineDash(sel ? [] : [2, 3])
       g.strokeRect(l + 0.5, 0.5, r - l - 1, m.height - 1)
       g.setLineDash([])
@@ -573,7 +611,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       if (y0 == null || y1 == null) continue
       const ww = (lv.v / (pr.max || 1)) * w
       const inVA = pr.val != null && pr.vah != null && lv.p >= pr.val && lv.p < pr.vah
-      g.fillStyle = lv.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(lv.p) ? lc + '0.85)' : pcol('anBarColor') + (inVA ? '0.4)' : '0.2)')
+      g.fillStyle = lv.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(lv.p) ? lc + '0.85)' : col + (inVA ? '0.4)' : '0.2)')
       g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
     }
     // linee dei nodi: con un solo profilo fino al bordo destro, con più profili fino alla fine del suo intervallo
@@ -604,7 +642,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
     for (const n of lvns) nodeLine(n.p, lc, 'LVN')
     for (const h of hvns) nodeLine(h.p, hc, 'HVN')
     // value area dell'intervallo (stessa % del volume profile): VAH e VAL tratteggiate col prezzo
-    const vaCol = pcol('anBarColor')
+    const vaCol = col
     for (const [p, name] of [[pr.vah, 'VAH'], [pr.val, 'VAL']] as const) {
       if (p == null) continue
       const y = m.y(p)
@@ -620,7 +658,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       g.setLineDash([])
       label(g, `${name} ${px(p, tick)}`, lineEnd - 4, name === 'VAH' ? yy - 4 : yy + 12, vaCol + '0.95)', 'right')
     }
-    label(g, `${many ? '' : 'profilo ancorato '}${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, C.vwap + '0.9)', 'left')
+    label(g, `${many ? '' : 'profilo ancorato '}${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, col + '0.9)', 'left')
     // riquadro cliccabile: le barre del profilo, dal prezzo più alto al più basso
     if (pr.levels.length) {
       let pHi = -Infinity
@@ -635,7 +673,7 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
         const box = { idx, x0, x1: x0 + w, y0: Math.min(yA, yB), y1: Math.max(yA, yB), zx0: l, zx1: Math.max(r, x0 + w) }
         boxes.push(box)
         if (sel) {
-          g.strokeStyle = C.vwap + '0.9)'
+          g.strokeStyle = col + '0.9)'
           g.lineWidth = 1
           g.strokeRect(Math.round(box.x0) + 0.5, Math.round(box.y0) - 2.5, Math.round(w) - 1, Math.round(box.y1 - box.y0) + 5)
         }

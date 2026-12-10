@@ -378,7 +378,7 @@ export const HELP: Record<string, Help> = {
       'Gli LVN sono prezzi rifiutati: il prezzo tende ad attraversarli in fretta, oppure a reagire sul bordo. Utili come livelli per stop e target.',
       'Gli HVN fuori dalla value area sono zone di accettazione secondarie: il prezzo che ci arriva spesso rallenta o si ferma, quindi sono buoni target e possibili supporti o resistenze.',
     ],
-    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Con più profili le linee LVN e HVN arrivano fino alla fine del loro intervallo, con uno solo fino al bordo destro. Clic su un profilo (sulle sue barre o in un punto qualsiasi della sua zona evidenziata): “Sposta” (segue il mouse, clic per lasciarlo, Esc per annullare) o “Rimuovi”; trascinandolo lo sposti subito. “Rimuovi tutti i profili ancorati” dal pulsante della barra.',
+    limits: 'Dove mancano i trade registrati il volume è stimato dalle candele (profilo più liscio, meno LVN). Gli LVN dipendono dallo zoom: i livelli sono larghi circa 5 pixel. Con più profili ognuno ha una tinta sua (il primo usa il colore delle barre scelto in “Modifica”, gli altri ruotano da lì), e le linee LVN e HVN arrivano fino alla fine del loro intervallo; con uno solo fino al bordo destro. Clic su un profilo (sulle sue barre o in un punto qualsiasi della sua zona evidenziata): “Sposta” (segue il mouse, clic per lasciarlo, Esc per annullare) o “Rimuovi”; trascinandolo lo sposti subito. “Rimuovi tutti i profili ancorati” dal pulsante della barra.',
   },
   dom: {
     title: 'DOM (scala prezzi)',
