@@ -559,8 +559,9 @@ export interface AnchoredBox { idx: number; x0: number; x1: number; y0: number; 
 
 /**
  * Profili ancorati: ognuno sul suo intervallo [inizio, fine) in orari assoluti (vale su ogni timeframe).
- * Le barre stanno sempre fisse sul bordo sinistro del grafico (con zoom e scorrimento), dove l'intervallo
- * resta evidenziato; più profili si mettono uno accanto all'altro, dal più vecchio al più recente.
+ * Le barre partono dall'inizio del loro intervallo; se l'inizio esce a sinistra (zoom o scorrimento)
+ * restano fisse sul bordo sinistro del grafico. Più profili fissi si sovrappongono sul bordo e la parte
+ * di barre che hanno in comune (volume presente in almeno due profili allo stesso prezzo) ha un colore suo.
  */
 export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, ranges: [number, number][], selected: number | null): AnchoredBox[] {
   const boxes: AnchoredBox[] = []
@@ -578,15 +579,19 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
     const xb = m.xt(end)
     return { XA: xa ?? (lo <= m.from ? -1e6 : 1e6), XB: xb ?? (end <= m.from ? -1e6 : 1e6) }
   })
-  // tutti i profili fissi sul bordo sinistro: uno accanto all'altro, in ordine di tempo,
-  // stretti se sono tanti così non coprono più di metà grafico
-  const GAP = 6
+  const w = wFull
   // candele di ogni intervallo: un profilo senza candele caricate (per esempio giorni non coperti da
   // questo timeframe) non si disegna e non deve occupare un posto sul bordo
   const insideOf = ranges.map(([lo, end]) => d.candles.filter((c) => c.ts + d.barMs > lo && c.ts < end))
-  const pinned = ranges.map((_, i) => i).filter((i) => insideOf[i].length > 0).sort((a, b) => ranges[a][0] - ranges[b][0])
-  const pinW = pinned.length ? Math.max(40, Math.min(wFull, (m.width * 0.5) / pinned.length - GAP)) : wFull
-  const slot = new Map(pinned.map((i, k) => [i, k * (pinW + GAP)]))
+  // posizione delle barre: all'inizio dell'intervallo, fissa a sinistra se è uscito (a destra se oltre il bordo)
+  const xOf = (i: number) => Math.max(0, Math.min(xs[i].XA, m.width - w))
+  // profili fissi sul bordo sinistro, in ordine di tempo: le etichette delle date si impilano
+  const pinned = ranges.map((_, i) => i).filter((i) => insideOf[i].length > 0 && xOf(i) === 0).sort((a, b) => ranges[a][0] - ranges[b][0])
+  const pinRank = new Map(pinned.map((i, k) => [i, k]))
+  // larghezza delle barre per prezzo di ogni profilo fisso, per trovare la parte in comune
+  const pinWidths = new Map<number, number[]>()
+  const pinPocs = new Set<number>() // il POC resta nel suo colore anche dove i profili si sovrappongono
+  const later: (() => void)[] = [] // linee, etichette e riquadri: sopra a barre e parte in comune
   ranges.forEach(([lo, end], idx) => {
     const inside = insideOf[idx]
     if (!inside.length) return
@@ -605,9 +610,8 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       g.setLineDash([])
     }
     const pr = profile(d.candles, d.fp, inside[0].ts, inside[inside.length - 1].ts, step, d.barMs)
-    const pin = slot.get(idx)
-    const w = pin != null ? pinW : wFull
-    const x0 = pin ?? 0
+    const x0 = xOf(idx)
+    const rank = pinRank.get(idx)
     const lvns = lowVolumeNodes(pr, step, P().lvnPct)
     const inLvn = (p: number) => lvns.some((n) => p >= n.lo - step / 2 && p < n.hi - step / 2)
     // fascia leggera su tutta l'altezza del nodo, così si vede anche dove non ci sono barre
@@ -626,9 +630,26 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       const inVA = pr.val != null && pr.vah != null && lv.p >= pr.val && lv.p < pr.vah
       g.fillStyle = lv.p === pr.poc ? pcol('anPocColor') + '0.8)' : inLvn(lv.p) ? lc + '0.85)' : col + (inVA ? '0.4)' : '0.2)')
       g.fillRect(x0, y0, ww, Math.max(1, y1 - y0 - 0.5))
+      if (rank != null && pinned.length > 1) {
+        if (lv.p === pr.poc) pinPocs.add(lv.p)
+        const list = pinWidths.get(lv.p) ?? []
+        list.push(ww)
+        pinWidths.set(lv.p, list)
+      }
     }
-    // linee dei nodi: con un solo profilo fino al bordo destro, con più profili fino alla fine del suo intervallo
     const hvns = highVolumeNodesOutsideVA(pr, step, P().hvnPct)
+    // barra del picco nel colore dell'HVN
+    for (const h of hvns) {
+      const lv = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
+      const y0 = m.y(lv ? lv.p + step : h.p + step / 2)
+      const y1 = m.y(lv ? lv.p : h.p - step / 2)
+      if (lv && y0 != null && y1 != null) {
+        g.fillStyle = hc + '0.9)'
+        g.fillRect(x0, y0, (lv.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
+      }
+    }
+    later.push(() => {
+    // linee dei nodi: con un solo profilo fino al bordo destro, con più profili fino alla fine del suo intervallo
     const lineEnd = many ? Math.min(m.width, Math.max(XB, x0 + w)) : m.width
     const nodeLine = (p: number, col: string, name: string) => {
       const y = m.y(p)
@@ -641,16 +662,6 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       g.lineTo(lineEnd, yy)
       g.stroke()
       label(g, `${name} ${px(p, tick)}`, lineEnd - 4, yy - 4, col + '0.95)', 'right')
-    }
-    // barra del picco nel colore dell'HVN
-    for (const h of hvns) {
-      const lv = pr.levels.find((x) => h.p >= x.p && h.p < x.p + step)
-      const y0 = m.y(lv ? lv.p + step : h.p + step / 2)
-      const y1 = m.y(lv ? lv.p : h.p - step / 2)
-      if (lv && y0 != null && y1 != null) {
-        g.fillStyle = hc + '0.9)'
-        g.fillRect(x0, y0, (lv.v / (pr.max || 1)) * w, Math.max(1, y1 - y0 - 0.5))
-      }
     }
     for (const n of lvns) nodeLine(n.p, lc, 'LVN')
     for (const h of hvns) nodeLine(h.p, hc, 'HVN')
@@ -671,7 +682,8 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
       g.setLineDash([])
       label(g, `${name} ${px(p, tick)}`, lineEnd - 4, name === 'VAH' ? yy - 4 : yy + 12, vaCol + '0.95)', 'right')
     }
-    label(g, `${many ? '' : 'profilo ancorato '}${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6, col + '0.9)', 'left')
+    // date in basso; i profili fissi sovrapposti le impilano una sopra l'altra
+    label(g, `${many ? '' : 'profilo ancorato '}${ddhhmm(lo)} – ${ddhhmm(end)}`, x0 + 4, m.height - 6 - (rank ?? 0) * 13, col + '0.9)', 'left')
     // riquadro cliccabile: le barre del profilo, dal prezzo più alto al più basso
     if (pr.levels.length) {
       let pHi = -Infinity
@@ -692,7 +704,22 @@ export function drawAnchoredProfiles(g: CanvasRenderingContext2D, d: ChartData, 
         }
       }
     }
+    })
   })
+  // parte in comune dei profili sovrapposti sul bordo: a ogni prezzo, la lunghezza coperta da almeno due profili
+  if (pinWidths.size) {
+    const oc = /^#[0-9a-f]{6}$/i.test(String(P().anOverlapColor)) ? pcol('anOverlapColor') : 'rgba(244,239,226,'
+    g.fillStyle = oc + '0.55)'
+    for (const [p, list] of pinWidths) {
+      if (list.length < 2 || pinPocs.has(p)) continue
+      const second = [...list].sort((a, b) => b - a)[1]
+      const y0 = m.y(p + step)
+      const y1 = m.y(p)
+      if (y0 == null || y1 == null || second < 0.5) continue
+      g.fillRect(0, y0, second, Math.max(1, y1 - y0 - 0.5))
+    }
+  }
+  for (const f of later) f()
   return boxes
 }
 
