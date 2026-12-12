@@ -55,7 +55,7 @@ export function ReplayStart({ anchor, inst: initial, onClose, align = 'right' }:
   const startTs = new Date(when).getTime()
   const bad = !isFinite(startTs) ? 'Scegli data e ora di partenza.' : startTs > Date.now() - 3_600_000 ? 'La partenza deve essere almeno un’ora fa.' : null
   // order flow passato: esiste solo da quando lo scanner lo registra (si sa solo per la coppia sul grafico)
-  const flowFrom = inst && chart.get().inst === inst ? chart.get().coverage.from : null
+  const flowFrom = inst && chart.get().inst === inst && !chart.get().loading ? chart.get().coverage.from : null
   const start = async () => {
     if (!inst || bad) return
     setBusy(true)
