@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, RectangleHorizontal, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
-import { chart as store, loadChart, setEmaLen } from '../lib/chartData'
+import { BAR_MS, chart as store, loadChart, loadReplay, setEmaLen } from '../lib/chartData'
 import { DEFAULT_PARAMS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
-import { compact, ddhhmm, hhmm, instKind, num, pct, px, shortInst } from '../lib/format'
+import { ticket } from '../lib/ticket'
+import { profileShort } from '../lib/profiles'
+import { compact, ddhhmm, decimalsFor, hhmm, instKind, num, pct, px, shortInst } from '../lib/format'
 import { FavStar, Popover, Seg, useNow } from './ui'
 import { NewsPanel } from './NewsPanel'
 import { HelpButton, HelpView } from './HelpView'
@@ -80,6 +82,14 @@ export function ChartPanel() {
     if (!selected || !linkOk || replay.active || !Object.keys(instruments).length) return
     loadChart(selected, bar)
   }, [selected, bar, linkOk, replay.active, Object.keys(instruments).length > 0, bigKey])
+  // replay: strumento e timeframe li tiene il programma (anche dopo aver ricaricato la pagina)
+  useEffect(() => {
+    if (replay.active && replay.inst && linkOk) loadReplay(replay.inst, replay.bar)
+  }, [replay.active, replay.inst, replay.session, replay.bar, linkOk])
+  const pickBar = (v: string) => {
+    if (!replay.active) return setBar(v)
+    link.call('replay_control', { action: 'bar', value: v }).then(() => setBar(v)).catch((e) => toast({ kind: 'error', title: 'Timeframe non cambiato', body: e.message }))
+  }
 
   const set = <K extends keyof Indicators>(k: K, v: Indicators[K]) => setInd((x) => {
     const next = { ...x, [k]: v }
@@ -99,7 +109,7 @@ export function ChartPanel() {
         {selected && !replay.active && <FavStar inst={selected} size={15} />}
         {replay.active ? <span className="tag replay">Replay · conto separato</span> : <Quote inst={selected} />}
         <span className="grow" />
-        <Seg value={bar} onChange={(v) => setBar(v)} options={[
+        <Seg value={replay.active ? replay.bar : bar} onChange={pickBar} options={[
           { v: '3m', label: '3m' }, { v: '5m', label: '5m' }, { v: '15m', label: '15m' }, { v: '30m', label: '30m' },
           { v: '1H', label: '1h' }, { v: '4H', label: '4h' }, { v: '1D', label: '1D', title: 'Giornaliero (UTC)' }, { v: '1W', label: '1W', title: 'Settimanale (da lunedì, UTC)' },
         ]} />
@@ -136,7 +146,7 @@ export function ChartPanel() {
         {d.error && (
           <div className="chart-loading">
             <span className="down">Grafico non caricato: {d.error}</span>
-            <button className="btn" onClick={() => selected && loadChart(selected, bar)}>Riprova</button>
+            <button className="btn" onClick={() => (replay.active && replay.inst ? loadReplay(replay.inst, replay.bar) : selected && loadChart(selected, bar))}>Riprova</button>
           </div>
         )}
         <Chart ind={ind} anchorTool={anchorTool} onAnchorDone={() => setAnchorTool(false)} drawTool={drawTool} onDrawDone={() => setDrawTool(null)}
@@ -240,7 +250,7 @@ function SessionBox() {
 function OiBox() {
   useChart()
   const d = store.get()
-  if (d.mode !== 'live' || d.oi.length < 3 || !d.candles.length) return null
+  if (d.oi.length < 3 || !d.candles.length) return null
   const now = d.oi[d.oi.length - 1]
   const back = d.oi.find((o) => o[0] >= now[0] - 3_600_000) ?? d.oi[0]
   // contratti aperti in quantità (moneta), non in dollari: in dollari l'OI salirebbe anche solo perché sale il prezzo
@@ -260,8 +270,17 @@ function OiBox() {
 function Coverage() {
   useChart()
   const d = store.get()
-  if (d.mode === 'replay' || d.loading) return null
+  if (d.loading) return null
   const from = d.coverage.from
+  if (d.mode === 'replay') {
+    const off = !from || d.simNow < from
+    return (
+      <div className="coverage" title="Trade, footprint, delta e liquidazioni passati esistono solo per i periodi in cui lo scanner era acceso e registrava. Candele, EMA, VWAP, volume profile, segnali e contesto 4h ci sono sempre.">
+        <span className={`rec-dot ${off ? '' : 'on'}`} />
+        {off ? `Order flow non registrato in questo periodo${from ? `: c’è dal ${ddhhmm(from)}` : ''}` : `Order flow registrato dal ${ddhhmm(from)}`}
+      </div>
+    )
+  }
   return (
     <div className="coverage" title="Footprint, delta e big trades esistono solo per i periodi registrati: il programma registra sempre la coppia aperta, i preferiti e le coppie in posizione, finché è acceso. La heatmap solo la coppia aperta.">
       <span className={`rec-dot ${from ? 'on' : ''}`} />
@@ -500,27 +519,59 @@ function InstrumentPicker({ anchor, onClose }: { anchor: DOMRect; onClose: () =>
   )
 }
 
+const fixTick = (v: number, tick?: number) => (tick ? v.toFixed(decimalsFor(tick)) : String(v))
+
 function ReplayBar() {
   const r = useStore((s) => s.replay)
-  useNow(500)
+  const instrument = useStore((s) => (r.inst ? s.instruments[r.inst] : null))
+  useNow(250)
+  const d = store.get()
+  const at = Math.max(r.cursor_ts ?? 0, d.mode === 'replay' ? d.simNow : 0)
+  const left = r.end_ts ? Math.max(0, Math.floor((r.end_ts - at) / BAR_MS[r.bar])) : 0
+  const sig = r.signal
+  const tick = instrument?.tickSz
+  // porta stop e target del segnale nel ticket: poi basta premere Compra o Vendi
+  const signalToTicket = () => {
+    if (!sig) return
+    ticket.set({ sl: sig.stop ? fixTick(sig.stop, tick) : '', tp: sig.target ? fixTick(sig.target, tick) : '' })
+    toast({ kind: 'info', title: `Livelli del segnale nel ticket`, body: `${sig.side === 'long' ? 'Compra · Long' : 'Vendi · Short'}${sig.target ? '' : ': lo stop è mobile, il target non c’è'}` }, 4000)
+  }
   const ctl = (action: string, value?: number) => link.call('replay_control', { action, value }).catch((e) => toast({ kind: 'error', title: 'Replay', body: e.message }))
   const stop = async () => {
     await link.call('replay_stop')
   }
   return (
+    <div className="replay-dock">
+    {(sig || r.error) && (
+      <div className={`replay-sig num ${r.error ? 'err' : sig!.side}`}>
+        {r.error ? <span className="down">{r.error}</span> : <>
+          <span className={`strong ${sig!.side === 'long' ? 'up' : 'down'}`}>{sig!.side === 'long' ? 'LONG' : 'SHORT'}</span>
+          <span>{profileShort(sig!.profile) ?? 'segnale'} a {px(sig!.price, tick)}</span>
+          <span className="faint">{ddhhmm(sig!.ts + BAR_MS[sig!.bar])}</span>
+          {sig!.stop ? <span>SL {px(sig!.stop, tick)}</span> : null}
+          {sig!.target ? <span>TP {px(sig!.target, tick)}</span> : null}
+          <span className="grow" />
+          {sig!.stop ? <button className="btn ghost sm" onClick={signalToTicket} title="Scrive stop e target del segnale nel ticket">Usa nel ticket</button> : null}
+        </>}
+      </div>
+    )}
     <div className="replay-bar" role="toolbar" aria-label="Comandi replay">
       {r.playing ? (
         <button className="btn icon" onClick={() => ctl('pause')} title="Pausa"><Pause size={14} /></button>
       ) : (
-        <button className="btn icon primary" onClick={() => ctl('play')} title="Riproduci" disabled={!r.remaining}><Play size={14} /></button>
+        <button className="btn icon primary" onClick={() => ctl('play')} title="Riproduci" disabled={!left}><Play size={14} /></button>
       )}
-      <button className="btn icon" onClick={() => ctl('step')} title="Candela successiva" disabled={!r.remaining}><SkipForward size={14} /></button>
+      <button className="btn icon" onClick={() => ctl('step')} title="Avanza fino alla chiusura della candela" disabled={!left}><SkipForward size={14} /></button>
       <FastForward size={13} className="faint" />
       <Seg value={String(r.speed)} onChange={(v) => ctl('speed', Number(v))} options={[{ v: '1', label: '1x' }, { v: '2', label: '2x' }, { v: '5', label: '5x' }, { v: '10', label: '10x' }]} />
-      <span className="num replay-time">{r.cursor_ts ? ddhhmm(r.cursor_ts) : '–'}</span>
-      <span className="faint num">{r.remaining} candele rimaste</span>
+      <span className="num replay-time">{at ? ddhhmm(at) : '–'}</span>
+      <label className="check replay-auto" title="Si ferma da solo quando un profilo acceso dà un segnale su questo timeframe">
+        <input type="checkbox" checked={r.pause_on_signal} onChange={(e) => link.call('replay_control', { action: 'pause_on_signal', value: e.target.checked }).catch(() => {})} />Pausa sui segnali
+      </label>
       <span className="grow" />
-      <button className="btn sm" onClick={stop}><X size={13} /> Esci dal replay</button>
+      <span className="faint num replay-left">{left.toLocaleString('it-IT')} candele fino a oggi</span>
+      <button className="btn sm" onClick={stop} title="Esce dal replay: una posizione aperta si chiude all’ultimo prezzo"><X size={13} /> Esci</button>
+    </div>
     </div>
   )
 }

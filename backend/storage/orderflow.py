@@ -170,9 +170,9 @@ class Recorder:
             hub.push("liquidations", {"inst": market.focus, "rows": scale_rows(rows, k)})
 
     @staticmethod
-    def liquidations(inst: str, start: int) -> list[list]:
-        rows = db.conn.execute("SELECT ts, px, sz, pos_side FROM liquidations WHERE inst=? AND ts>=? ORDER BY ts",
-                               (inst, start)).fetchall()
+    def liquidations(inst: str, start: int, end: int | None = None) -> list[list]:
+        rows = db.conn.execute("SELECT ts, px, sz, pos_side FROM liquidations WHERE inst=? AND ts>=? AND ts<? ORDER BY ts",
+                               (inst, start, end if end is not None else 1 << 62)).fetchall()
         return [list(r) for r in rows]
 
     def _on_trades(self, inst: str, trades: list):
@@ -425,8 +425,10 @@ class Recorder:
     def big_trades(self, inst: str, start: int, end: int, min_usd: float) -> list[dict]:
         """Esecuzioni aggregate (stesso millisecondo e stesso lato = un ordine a mercato) sopra una soglia, da tutto il registrato."""
         if self.agg_done and min_usd >= ORDER_MIN_USD:
+            # tratti lunghi: conviene partire dagli ordini grandi; tratti corti (una candela del replay): dalla chiave (inst, ts)
+            idx = "INDEXED BY ix_ord_usd" if end - start > 6 * 3_600_000 else "NOT INDEXED"
             rows = db.conn.execute(
-                """SELECT ts, side, usd, sz, usd / sz FROM of_orders INDEXED BY ix_ord_usd
+                f"""SELECT ts, side, usd, sz, usd / sz FROM of_orders {idx}
                    WHERE inst=? AND usd>=? AND ts>=? AND ts<? ORDER BY ts""", (inst, min_usd, start, end)).fetchall()
             return [{"ts": r[0], "side": r[1], "usd": r[2], "sz": r[3], "px": r[4]} for r in rows]
         rows = db.conn.execute(

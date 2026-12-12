@@ -49,6 +49,7 @@ export interface ChartData {
   version: number // cambia a ogni aggiornamento
   structVersion: number // cambia quando cambiano strumento/storico
   more: 'idle' | 'busy' | 'done' // candele più vecchie: da chiedere, in arrivo, storico finito
+  simNow: number // replay: istante simulato (0 in diretta)
   keepView: number // structVersion dell'ultima aggiunta di candele vecchie: il grafico non deve tornare all'ultima candela
 }
 
@@ -59,7 +60,7 @@ function empty(inst: string, bar: string): ChartData {
   return {
     inst, bar, barMs: BAR_MS[bar], mode: 'live', loading: true, error: null, instrument: null, candles: [], ema: [], vwap: [],
     markers: [], fp: new Map(), trades: [], big: [], bigHist: [], ofSource: null, bigThreshold: 0, bigAuto: true, liqs: [], oi: [], ctx4h: [], heat: [], book: { bids: [], asks: [], step: 0, ts: 0 }, ticker: null,
-    coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq, more: 'idle', keepView: -1,
+    coverage: { from: null, to: null, trades: 0 }, icebergs: new IcebergDetector(), version: verSeq, structVersion: structSeq, more: 'idle', simNow: 0, keepView: -1,
   }
 }
 
@@ -176,17 +177,31 @@ function addFootprint(f: FootprintCandle) {
   data.fp.set(f.t, m)
 }
 
-export async function loadChart(inst: string, bar = '3m') {
+export function loadChart(inst: string, bar = '3m') {
+  return load(inst, bar, 'live')
+}
+
+/** Il grafico del replay all'istante simulato: stessi dati e stessi indicatori di quello in diretta. */
+export function loadReplay(inst: string, bar: string) {
+  return load(inst, bar, 'replay')
+}
+
+// candele del replay arrivate mentre il grafico si carica: si applicano subito dopo, così non si perde niente
+let held: any[] = []
+
+async function load(inst: string, bar: string, mode: 'live' | 'replay') {
   const id = ++reqSeq
-  const prevInst = data.inst
   data = empty(inst, bar)
+  data.mode = mode
+  held = []
   notify(true)
   try {
     const r: any = await Promise.race([
-      link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : bar === '1W' ? 400 : 600 }),
+      mode === 'replay' ? link.call('replay_chart') : link.call('chart', { inst, bar, count: bar === '3m' ? 1000 : bar === '1W' ? 400 : 600 }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('il programma non ha risposto in tempo')), 45_000)),
     ])
     if (id !== reqSeq) return
+    data.simNow = r.now ?? 0
     data.instrument = r.instrument
     data.candles = r.candles
     data.ema = r.ema
@@ -223,6 +238,9 @@ export async function loadChart(inst: string, bar = '3m') {
       data.ema[lastIdx] = v.ema
       data.vwap[lastIdx] = v.vwap
     }
+    const late = held
+    held = []
+    for (const e of late) if (e.now > data.simNow) applyReplayBar(e)
     notify(true)
   } catch (e: any) {
     if (id !== reqSeq) return
@@ -230,7 +248,6 @@ export async function loadChart(inst: string, bar = '3m') {
     data.error = e.message
     notify(true)
   }
-  void prevInst
 }
 
 const MORE_COUNT = 600
@@ -257,7 +274,7 @@ function vwapOf(cs: Candle[]): (number | null)[] {
 
 /** Candele più vecchie di quelle caricate, messe in testa al grafico (si chiama scorrendo verso sinistra). */
 export async function loadMore() {
-  if (data.mode !== 'live' || data.loading || data.error || data.more !== 'idle' || !data.candles.length) return
+  if (data.loading || data.error || data.more !== 'idle' || !data.candles.length) return
   if (data.candles.length >= MORE_MAX) {
     data.more = 'done'
     return
@@ -281,7 +298,7 @@ export async function loadMore() {
     d.ema = emaOf(d.candles, emaLen)
     d.vwap = vwapOf(d.candles)
     const fresh: Marker[] = (r.markers ?? []).map((m: any) => ({ ts: m.ts, side: m.side, price: m.price, kind: 'signal' }))
-    for (const t of r.tracked ?? []) {
+    for (const t of d.mode === 'live' ? r.tracked ?? [] : []) {
       fresh.push({ ts: Math.floor(t.entry_ts / 180_000) * 180_000, side: t.side, price: t.entry_px, kind: 'entry' })
       if (t.exit_signal_ts) fresh.push({ ts: t.exit_signal_ts, side: t.side, price: t.exit_signal_px, kind: 'exit' })
     }
@@ -304,19 +321,6 @@ export async function loadMore() {
     d.more = 'idle' // rete o programma occupato: si riprova al prossimo scorrimento
     notify()
   }
-}
-
-export function loadReplayHistory(h: { inst: string; candles: Candle[]; ema: number[]; vwap: number[] }, instrument: Instrument | null) {
-  ++reqSeq
-  data = empty(h.inst, '3m')
-  data.mode = 'replay'
-  data.instrument = instrument
-  data.candles = h.candles.map((c) => ({ ...c }))
-  data.ema = emaLen === 9 ? h.ema : emaOf(data.candles, emaLen)
-  data.vwap = h.vwap
-  data.loading = false
-  rebuildAcc()
-  notify(true)
 }
 
 // ---------------------------------------------------------------- eventi live
@@ -398,19 +402,52 @@ link.on('tracked', (tr: any[]) => {
 })
 
 link.on('replay_bar', (e) => {
-  if (data.mode !== 'replay' || e.inst !== data.inst) return
-  const c = e.candle as Candle
-  upsertCandle(c)
-  if (e.closed) {
-    const i = data.candles.length - 1
-    data.candles[i].confirm = true
-    data.ema[i] = emaLen === 9 ? e.ema : formingValues(data.candles[i]).ema
-    data.vwap[i] = e.vwap
-    rebuildAcc()
-    if (e.signal?.confirmed) data.markers.push({ ts: c.ts, side: e.signal.side, price: c.c, kind: 'signal' })
-    if (e.footprint) addFootprint(e.footprint)
+  if (data.mode !== 'replay' || e.inst !== data.inst || e.bar !== data.bar) return
+  if (data.loading) {
+    held.push(e)
+    return
   }
-  data.ticker = { last: c.c, bid: c.c, ask: c.c, ts: c.ts }
+  applyReplayBar(e)
+  notify()
+})
+
+/** Avanzamento del replay: candela in corso o appena chiusa, con l'order flow registrato in quel momento. */
+function applyReplayBar(e: any) {
+  const from = data.simNow
+  const c = e.candle as Candle
+  // la candela entra come aperta e si chiude con gli stessi conti di EMA e VWAP del grafico in diretta
+  upsertCandle({ ...c, confirm: false })
+  const last = data.candles[data.candles.length - 1]
+  if (e.closed && last?.ts === c.ts && !last.confirm) closeLast()
+  for (const m of e.markers ?? []) {
+    if (!data.markers.some((x) => x.ts === m.ts && x.side === m.side)) data.markers.push({ ts: m.ts, side: m.side, price: m.price, kind: 'signal' })
+  }
+  for (const f of e.footprint ?? []) addFootprint(f)
+  const seen = data.bigHist[data.bigHist.length - 1]?.ts ?? 0
+  data.bigHist.push(...(e.big ?? []).filter((b: BigTrade) => b.ts > seen))
+  const seenLiq = data.liqs[data.liqs.length - 1]?.[0] ?? 0
+  data.liqs.push(...(e.liquidations ?? []).filter((r: [number]) => r[0] > seenLiq))
+  const seenHeat = data.heat[data.heat.length - 1]?.ts ?? 0
+  data.heat.push(...(e.heatmap ?? []).filter((h: HeatCol) => h.ts > seenHeat))
+  if (data.heat.length > 6000) data.heat.splice(0, data.heat.length - 6000)
+  applyReplaySlow(e)
+  data.simNow = Math.max(from, e.now)
+  data.ticker = { last: c.c, bid: c.c, ask: c.c, ts: e.now }
+}
+
+function applyReplaySlow(e: any) {
+  if (e.oi?.length) {
+    const seen = data.oi[data.oi.length - 1]?.[0] ?? 0
+    data.oi.push(...e.oi.filter((o: [number]) => o[0] > seen))
+  }
+  if (e.ctx4h) data.ctx4h = e.ctx4h
+}
+
+// contesto 4h e open interest del periodo: arrivano poco dopo l'avvio
+link.on('replay_extra', (e) => {
+  if (data.mode !== 'replay' || e.inst !== data.inst) return
+  if (data.loading) return // il grafico in arrivo li contiene già
+  applyReplaySlow(e)
   notify()
 })
 

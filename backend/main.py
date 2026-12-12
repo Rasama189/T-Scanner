@@ -330,28 +330,30 @@ async def cmd_chart(inst: str, bar: str = "3m", count: int = 1000, focus: bool =
     }
 
 
+def _mark(m: dict, pid: str) -> dict:
+    return {"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid,
+            "stop": m.get("stop"), "target": m.get("target")}
+
+
 async def _chart_marks(bar: str, spec: dict, rows: list[list[float]]) -> list[dict]:
     """Segnali dei profili accesi sul timeframe del grafico, calcolati sulle candele chiuse date."""
     marks = []
     if bar == "3m" and scanner.enabled("ema_vwap_3m"):
         marks = [m for m in evaluate_series(rows) if m["confirmed"]]
     elif bar == "15m" and scanner.enabled("soldiers_15m"):
-        marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
-                 for m in soldiers_signals(rows, config["profiles"].get("soldiers_15m", {}))]
+        marks = [_mark(m, "soldiers_15m") for m in soldiers_signals(rows, config["profiles"].get("soldiers_15m", {}))]
     elif bar == "1H" and scanner.enabled("trend_1h"):
-        marks = [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True}
-                 for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
+        marks = [_mark(m, "trend_1h") for m in trend_signals(rows, config["profiles"].get("trend_1h", {}))]
     # Triple RSI sul giornaliero, se lo strumento è della categoria del profilo (crypto o azioni)
     if bar == "1D":
         cat = spec.get("category", "1")
         for pid, d in TRSI_PROFILES.items():
             if d["category"] == cat and scanner.enabled(pid):
-                marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
-                          for m in trsi_signals(pid, daily_rows(pid, rows))]
+                marks += [_mark(m, pid) for m in trsi_signals(pid, daily_rows(pid, rows))]
     # profili della libreria sullo stesso timeframe del grafico
     for pid, d in LIB_PROFILES.items():
         if d["bar"] == bar and scanner.enabled(pid):
-            marks += [{"ts": m["ts"], "side": m["side"], "price": m["price"], "confirmed": True, "profile": pid}
+            marks += [_mark(m, pid)
                       for m in await asyncio.to_thread(lib_signals, pid, rows, config["profiles"].get(pid, {}))]
     marks.sort(key=lambda m: m["ts"])
     return marks
@@ -373,6 +375,12 @@ async def _big_threshold(src: str) -> float:
         return await asyncio.to_thread(recorder.auto_big_threshold, src, market.vol24h.get(src), now_ms())
     return float(config["orderflow"]["big_trade_usd"])
 
+
+# il replay usa le stesse funzioni del grafico in diretta: stessi segnali, stesse soglie
+replay.marks_fn = _chart_marks
+replay.coarse_fn = _fp_coarse
+replay.threshold_fn = _big_threshold
+replay.h4_key = scanner._h4_key
 
 MORE_WARM = 300  # candele in più prima del blocco richiesto: servono agli indicatori dei profili per i segnali
 
@@ -666,12 +674,19 @@ async def cmd_settings(patch: dict):
 
 
 @hub.command("replay_start")
-async def cmd_replay_start(inst: str, start_ts: int, speed: float = 1.0):
-    return await replay.start(inst, start_ts, speed)
+async def cmd_replay_start(inst: str, start_ts: int, speed: float = 1.0, bar: str = "3m", reset: bool = False):
+    if not market.spec(inst):
+        raise ValueError(f"Strumento non disponibile: {inst}")
+    return await replay.start(inst, start_ts, speed, bar, reset)
+
+
+@hub.command("replay_chart")
+async def cmd_replay_chart():
+    return await replay.chart()
 
 
 @hub.command("replay_control")
-async def cmd_replay_control(action: str, value: float | None = None):
+async def cmd_replay_control(action: str, value: float | str | bool | None = None):
     return await replay.control(action, value)
 
 

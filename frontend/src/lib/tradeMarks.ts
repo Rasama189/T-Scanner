@@ -1,6 +1,7 @@
 // Trade del conto (paper, replay o reale) da segnare sul grafico: ingressi e uscite con motivo e risultato.
 import type { TradeMark } from '../chart/draw'
 import type { AccountName, Position } from './types'
+import { getState } from './store'
 import { link } from './ws'
 
 let marks: TradeMark[] = []
@@ -14,7 +15,9 @@ export async function loadTradeMarks(account: AccountName): Promise<void> {
   try {
     const r: any = await link.call('journal', { account })
     if (id !== seq) return
-    marks = (r?.trades ?? []).filter((t: any) => t.inst && t.open_ts && t.entry_px).map((t: any): TradeMark => ({
+    // nel replay solo le operazioni di questa sessione: quelle di una prova precedente sugli stessi giorni confonderebbero
+    const from = account === 'replay' ? getState().replay.journal_from : 0
+    marks = (r?.trades ?? []).filter((t: any) => t.inst && t.open_ts && t.entry_px && t.id > from).map((t: any): TradeMark => ({
       inst: t.inst, side: t.side === 'short' ? 'short' : 'long', openTs: t.open_ts, entry: t.entry_px,
       closeTs: t.close_ts ?? null, exit: t.exit_px ?? null, pnl: t.pnl ?? null, reason: t.reason ?? null,
     }))
@@ -66,6 +69,7 @@ export function exitReason(t: TradeMark): string {
   if (r === 'chiusura manuale') return 'chiusa a mano'
   if (r === 'mercato') return 'chiusa a mercato'
   if (r === 'limite') return 'chiusa al limite'
+  if (r === 'fine replay') return 'fine replay'
   // conto reale: confronto con l'ultimo stop / target visto su quella posizione
   const pnl = t.pnl ?? 0
   if (t.exit != null) {

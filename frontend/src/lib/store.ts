@@ -45,7 +45,7 @@ let state: State = {
   tracked: [],
   prices: {},
   paper: {},
-  replay: { active: false, inst: null, speed: 1, playing: false, cursor_ts: null, end_ts: null, remaining: 0 },
+  replay: { active: false, inst: null, speed: 1, playing: false, cursor_ts: null, end_ts: null, remaining: 0, bar: '3m', session: 0, pause_on_signal: false, journal_from: 0, signal: null, error: null },
   selected: localStorage.getItem('selected'),
   seen: {},
   toasts: [],

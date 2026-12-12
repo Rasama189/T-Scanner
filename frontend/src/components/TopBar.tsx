@@ -11,7 +11,7 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
   const status = useStore((s) => s.status)
   const linkOk = useStore((s) => s.link)
   const account = useStore(activeAccount)
-  const acc = useStore((s) => s.paper[account === 'replay' ? 'live' : account])
+  const acc = useStore((s) => s.paper[account])
   const trading = useStore((s) => s.trading)
   const okx = useStore((s) => s.okxStatus)
   const real = account === 'okx_real'
@@ -65,9 +65,7 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
 
       <DrumRail nextClose={status?.next_close ?? null} serverTime={status?.server_time ?? null} />
 
-      {replay.active && <span className="tag replay" title="Il replay usa un conto separato">Replay attivo</span>}
-
-      <div className="acct-switch" role="radiogroup" aria-label="Conto su cui operare">
+            <div className="acct-switch" role="radiogroup" aria-label="Conto su cui operare">
         <button role="radio" aria-checked={trading === 'paper'} className={trading === 'paper' ? 'on' : ''} onClick={() => pick('paper')}
           title="Conto paper: soldi finti, eseguiti simulati">Paper</button>
         <button role="radio" aria-checked={trading === 'okx_real'} className={`real ${trading === 'okx_real' ? 'on' : ''}`} onClick={() => pick('okx_real')}
@@ -76,7 +74,7 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
         </button>
       </div>
       <div className="tb-stat right">
-        <span className="label">{real ? 'Saldo OKX' : 'Saldo paper'}</span>
+        <span className="label">{real ? 'Saldo OKX' : account === 'replay' ? 'Saldo replay' : 'Saldo paper'}</span>
         <span className="num strong">{acc ? num(acc.equity, 2) : '–'} <span className="faint">{acc?.ccy ?? 'USDT'}</span></span>
       </div>
       <div className="tb-stat right">

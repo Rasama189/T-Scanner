@@ -244,6 +244,24 @@ export interface ReplayInfo {
   cursor_ts: number | null
   end_ts: number | null
   remaining: number
+  /** timeframe in riproduzione: nel replay lo decide il programma, così ogni pagina aperta vede lo stesso */
+  bar: string
+  session: number
+  pause_on_signal: boolean
+  /** le operazioni di questa sessione sono quelle del diario dopo questa riga */
+  journal_from: number
+  signal: ReplaySignal | null
+  error: string | null
+}
+
+export interface ReplaySignal {
+  ts: number
+  side: 'long' | 'short'
+  price: number
+  bar: string
+  profile?: ProfileKey
+  stop?: number | null
+  target?: number | null
 }
 
 export interface Candle {

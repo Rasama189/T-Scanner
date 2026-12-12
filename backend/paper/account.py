@@ -81,6 +81,10 @@ class PaperAccount:
     day: int = 0
     marks: dict[str, float] = field(default_factory=dict)
     on_event: Callable[[str, dict], None] | None = None
+    clock: Callable[[], int] | None = None  # ora del conto: quella simulata nel replay, altrimenti quella vera
+
+    def _now(self) -> int:
+        return self.clock() if self.clock else now_ms()
 
     def __post_init__(self):
         if not self.balance:
@@ -130,7 +134,7 @@ class PaperAccount:
             self.on_event(kind, data)
 
     def roll_day(self):
-        d = now_ms() // 86_400_000
+        d = self._now() // 86_400_000
         if d != self.day:
             self.day = d
             self.day_start_equity = self.equity()
@@ -148,7 +152,7 @@ class PaperAccount:
             raise PaperError("Prezzo limite mancante")
         if type_ in ("stop_market", "stop_limit") and not trigger:
             raise PaperError("Prezzo di attivazione mancante")
-        o = Order(next(_ids), inst, side, type_, qty, px, trigger, reduce_only, sl, tp, now_ms(), signal_id=signal_id)
+        o = Order(next(_ids), inst, side, type_, qty, px, trigger, reduce_only, sl, tp, self._now(), signal_id=signal_id)
         if type_ == "market":
             if bid is None or ask is None:
                 raise PaperError("Prezzo non disponibile: attendi il primo ticker")
@@ -228,13 +232,13 @@ class PaperAccount:
             p.margin += margin
             p.fees += fee
         else:
-            p = Position(o.inst, dir_, qty, px, lev, mode, margin, now_ms(), fees=fee, signal_id=o.signal_id)
+            p = Position(o.inst, dir_, qty, px, lev, mode, margin, self._now(), fees=fee, signal_id=o.signal_id)
             self.positions[o.inst] = p
         if o.sl:
             p.sl = o.sl
         if o.tp:
             p.tp = o.tp
-        self.fills.append(asdict(Fill(o.inst, o.side, qty, px, fee, now_ms(), reason)))
+        self.fills.append(asdict(Fill(o.inst, o.side, qty, px, fee, self._now(), reason)))
         self.fills = self.fills[-500:]
         self._emit("fill", {"inst": o.inst, "side": o.side, "qty": qty, "px": px, "reason": reason})
 
@@ -247,7 +251,7 @@ class PaperAccount:
         open_fees = p.fees * frac
         fund = p.funding * frac
         trade = {"account": self.name, "inst": p.inst, "side": p.side, "entry_px": p.entry, "exit_px": px,
-                 "qty": qty, "open_ts": p.open_ts, "close_ts": now_ms(), "fees": open_fees + fee,
+                 "qty": qty, "open_ts": p.open_ts, "close_ts": self._now(), "fees": open_fees + fee,
                  "funding": fund, "pnl": pnl - open_fees - fee - fund, "signal_id": p.signal_id, "reason": reason}
         self.closed.append(trade)
         p.qty -= qty
@@ -321,6 +325,28 @@ class PaperAccount:
             else:
                 ask = max(ask or last, p.tp)
             self.close_position(inst, 1.0, bid, ask, "take profit")
+
+    def walk(self, inst: str, a: float, b: float):
+        """Prezzo che scorre da `a` a `b` (replay: dentro una candela il prezzo passa per tutti i valori intermedi).
+        Ogni ordine, stop, target o liquidazione incontrato per strada scatta al suo prezzo, non all'estremo della candela."""
+        cur = a
+        for _ in range(500):
+            lv = self._next_level(inst, cur, b)
+            if lv is None:
+                break
+            self.on_price(inst, lv, lv, lv)
+            cur = lv
+        self.on_price(inst, b, b, b)
+
+    def _next_level(self, inst: str, a: float, b: float) -> float | None:
+        """Il primo livello che il prezzo incontra andando da `a` (escluso) a `b` (compreso)."""
+        lv = [o.trigger if o.type in ("stop_market", "stop_limit") and not o.triggered else o.px
+              for o in self.orders if o.inst == inst]
+        p = self.positions.get(inst)
+        if p:
+            lv += [p.sl, p.tp, self.liq_price(p)]
+        hit = [x for x in lv if x and (a < x <= b or b <= x < a)]
+        return (min(hit) if b > a else max(hit)) if hit else None
 
     def apply_funding(self, inst: str, rate: float, ts: int):
         p = self.positions.get(inst)

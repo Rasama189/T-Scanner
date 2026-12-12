@@ -499,7 +499,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       const tpProp = roundTick(dir > 0 ? Math.max(pos.entry, mark) + 2 * risk : Math.min(pos.entry, mark) - 2 * risk)
       if (!pos.tp) ghost('tp', entryLine, tpProp)
       if (!pos.sl) ghost('sl', entryLine, slProp)
-    } else if (!replay) {
+    } else {
       // nessuna posizione: stop e target del prossimo ordine, presi dal ticket
       const last = d.ticker?.last ?? d.candles[d.candles.length - 1]?.c
       const tsl = Number(String(tk.sl).replace(',', '.'))
@@ -1579,7 +1579,7 @@ function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: numb
               <button className="menu-item" onClick={() => sltp('tp')}><span className="up">{pos.tp ? 'Sposta il target qui' : 'Target qui'}</span><span className="hint">{signed((price - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1), 2)} USDT</span></button>
             )}
           </>
-        ) : !s.replay.active && (
+        ) : (
           <>
             <div className="menu-sep" />
             <button className="menu-item" onClick={() => { ticket.set({ sl: fixP(price) }); onClose() }}><span className="down">Stop loss del prossimo ordine qui</span><span className="hint">{fmtPct(price / last - 1, 2)}</span></button>

@@ -134,7 +134,7 @@ class OkxRest:
     async def candles(self, inst: str, bar: str = "3m", limit: int = 300, after: int | None = None,
                       history: bool = False) -> list[dict]:
         """Candele in ordine crescente. `after`: restituisce quelle più vecchie di questo ts."""
-        params = {"instId": inst, "bar": bar, "limit": str(min(limit, 300 if not history else 100))}
+        params = {"instId": inst, "bar": bar, "limit": str(min(limit, 300))}
         if after:
             params["after"] = str(after)
         path = "/api/v5/market/history-candles" if history else "/api/v5/market/candles"
@@ -151,7 +151,7 @@ class OkxRest:
         while len(out) < count and guard < max_pages:
             guard += 1
             try:
-                batch = await self.candles(inst, bar, 300 if not use_history else 100, after, history=use_history)
+                batch = await self.candles(inst, bar, 300, after, history=use_history)
             except RuntimeError:
                 if not use_history:
                     use_history = True
@@ -190,10 +190,13 @@ class OkxRest:
                             x.get("posSide") or ("long" if x.get("side") == "sell" else "short")])
         return out
 
-    async def open_interest_history(self, inst: str, period: str = "5m", limit: int = 288) -> list[list]:
-        """Open interest storico: [ts, in valuta base, in USD], dal più vecchio."""
-        d = await self._get("/api/v5/rubik/stat/contracts/open-interest-history",
-                            {"instId": inst, "period": period, "limit": str(limit)}, self.rl_misc)
+    async def open_interest_history(self, inst: str, period: str = "5m", limit: int = 288,
+                                    end: int | None = None) -> list[list]:
+        """Open interest storico: [ts, in valuta base, in USD], dal più vecchio. `end`: solo i punti precedenti."""
+        params = {"instId": inst, "period": period, "limit": str(limit)}
+        if end:
+            params["end"] = str(end)
+        d = await self._get("/api/v5/rubik/stat/contracts/open-interest-history", params, self.rl_misc)
         return sorted([[int(r[0]), float(r[2]), float(r[3])] for r in d], key=lambda r: r[0])
 
     async def books_full(self, inst: str, sz: int = 5000) -> tuple[list, list]:
@@ -217,6 +220,20 @@ class OkxRest:
     async def funding_rate(self, inst: str) -> dict:
         d = await self._get("/api/v5/public/funding-rate", {"instId": inst}, self.rl_misc)
         return d[0] if d else {}
+
+    async def funding_history(self, inst: str, start: int, end: int) -> list[list]:
+        """Funding già pagato fra start e end: [ts, tasso], dal più vecchio (OKX tiene circa 3 mesi)."""
+        out: dict[int, float] = {}
+        after = end
+        for _ in range(20):
+            d = await self._get("/api/v5/public/funding-rate-history",
+                                {"instId": inst, "limit": "100", "after": str(after)}, self.rl_misc)
+            for r in d:
+                out[int(r["fundingTime"])] = float(r.get("realizedRate") or r.get("fundingRate") or 0)
+            if not d or min(out) <= start:
+                break
+            after = min(out)
+        return sorted([ts, r] for ts, r in out.items() if start <= ts < end)
 
     async def open_interest(self, inst: str) -> dict:
         d = await self._get("/api/v5/public/open-interest", {"instType": "SWAP", "instId": inst}, self.rl_misc)

@@ -189,17 +189,23 @@ class PaperEngine:
         self.push(account)
         return {"order": o.id}
 
+    @staticmethod
+    def _since(account: str) -> int:
+        """Da quando contano le operazioni: dall'ultimo azzeramento. Quelle del replay hanno date simulate, spesso
+        precedenti all'azzeramento: lì contano tutte (azzerando il conto il suo diario si svuota comunque)."""
+        return 0 if account == "replay" else db.get(f"paper_reset:{account}", 0)
+
     def journal(self, account: str, limit: int = 1000) -> dict:
         rows = db.q("SELECT * FROM journal WHERE account=? ORDER BY close_ts DESC LIMIT ?", (account, limit))
         init = float(config["paper"]["initial_balance"])
-        reset_ts = db.get(f"paper_reset:{account}", 0)
+        reset_ts = self._since(account)
         st = stats([r for r in rows if r["close_ts"] >= reset_ts], init)
         return {"trades": rows, "stats": st}
 
     def metrics(self, account: str = "live") -> dict:
         """Metriche del conto dalle operazioni chiuse dopo l'ultimo azzeramento e dalle istantanee dell'equity."""
         init = float(config["paper"]["initial_balance"])
-        reset_ts = db.get(f"paper_reset:{account}", 0)
+        reset_ts = self._since(account)
         rows = db.q("SELECT * FROM journal WHERE account=? AND close_ts>=? ORDER BY close_ts", (account, reset_ts))
         snaps = db.q("SELECT ts, balance, equity FROM equity_hist WHERE account=? AND ts>=? ORDER BY ts", (account, reset_ts))
         ids = sorted({r["signal_id"] for r in rows if r["signal_id"]})
@@ -207,7 +213,9 @@ class PaperEngine:
         if ids:
             q = ",".join("?" * len(ids))
             prof = {r["id"]: r["profile"] or "ema_vwap_3m" for r in db.q(f"SELECT id, profile FROM signals WHERE id IN ({q})", tuple(ids))}
-        out = account_metrics(rows, init, snaps, self.acc(account).snapshot(), prof)
+        out = account_metrics(rows, init, snaps, self.acc(account).snapshot(), prof,
+                              # replay: "adesso" è l'ultima operazione simulata, non la data di oggi
+                              now_ms=max(r["close_ts"] for r in rows) if account == "replay" and rows else None)
         out.update({"account": account, "reset_ts": reset_ts or None})
         return out
 
@@ -227,7 +235,10 @@ class PaperEngine:
         return buf.getvalue()
 
     def reset(self, account: str):
+        old = self.accounts.get(account)
         acc = PaperAccount(account, config["paper"])
+        if old:  # azzerato a replay in corso: ora simulata e prezzo attuale restano
+            acc.clock, acc.marks = old.clock, dict(old.marks)
         acc.on_event = (lambda n: (lambda kind, data: self._on_event(n, kind, data)))(account)
         self.accounts[account] = acc
         db.x("DELETE FROM journal WHERE account=?", (account,))

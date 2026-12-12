@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Search, X } from 'lucide-react'
-import { loadReplayHistory } from '../lib/chartData'
+import { chart } from '../lib/chartData'
 import { NO_FAVS, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
-import { ddhhmm, instKind, shortInst } from '../lib/format'
+import { ddhhmm, instKind, num, shortInst } from '../lib/format'
 import { Popover, Seg } from './ui'
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -34,6 +34,8 @@ export function ReplayStart({ anchor, inst: initial, onClose, align = 'right' }:
   const [when, setWhen] = useState(localInput(def))
   const [speed, setSpeed] = useState('1')
   const [busy, setBusy] = useState(false)
+  const [reset, setReset] = useState(false)
+  const balance = useStore((s) => s.paper.replay?.balance)
 
   const list = useMemo(() => {
     const qq = q.trim().toUpperCase()
@@ -52,12 +54,14 @@ export function ReplayStart({ anchor, inst: initial, onClose, align = 'right' }:
 
   const startTs = new Date(when).getTime()
   const bad = !isFinite(startTs) ? 'Scegli data e ora di partenza.' : startTs > Date.now() - 3_600_000 ? 'La partenza deve essere almeno un’ora fa.' : null
+  // order flow passato: esiste solo da quando lo scanner lo registra (si sa solo per la coppia sul grafico)
+  const flowFrom = inst && chart.get().inst === inst ? chart.get().coverage.from : null
   const start = async () => {
     if (!inst || bad) return
     setBusy(true)
     try {
-      const r = await link.call('replay_start', { inst, start_ts: startTs, speed: Number(speed) })
-      loadReplayHistory(r.history, instruments[inst])
+      // parte sul timeframe del grafico; il grafico si carica da sé quando il programma dice che il replay è attivo
+      await link.call('replay_start', { inst, start_ts: startTs, speed: Number(speed), bar: chart.get().bar || '3m', reset })
       onClose()
     } catch (e: any) {
       toast({ kind: 'error', title: 'Replay non avviato', body: e.message })
@@ -84,7 +88,7 @@ export function ReplayStart({ anchor, inst: initial, onClose, align = 'right' }:
           <div className="dlg-head"><span className="strong">Replay in corso · {shortInst(replay.inst ?? '')}</span></div>
           <div className="dlg-body">
             <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>
-              Sei a {replay.cursor_ts ? ddhhmm(replay.cursor_ts) : '–'}, {replay.remaining} candele rimaste. Play, pausa e velocità sono nella barra sotto il grafico.
+              Play, pausa, velocità e “Pausa sui segnali” sono nella barra in basso sul grafico. Il ticket e le posizioni a destra lavorano sul conto replay.
               Per cambiare asset o data esci dal replay e avviane un altro.
             </p>
           </div>
@@ -146,7 +150,10 @@ export function ReplayStart({ anchor, inst: initial, onClose, align = 'right' }:
             <Seg full value={speed} onChange={setSpeed} options={[{ v: '1', label: '1x' }, { v: '2', label: '2x' }, { v: '5', label: '5x' }, { v: '10', label: '10x' }]} />
           </div>
           {bad && <p className="down" style={{ margin: 0 }}>{bad}</p>}
-          <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>Candele da 3 minuti, fino a 2 giorni dopo la partenza; 1x = una candela al secondo. Gli ordini vanno sul conto di replay, separato da Paper e Reale. Footprint solo per i periodi registrati.</p>
+          <label className="check"><input type="checkbox" checked={reset} onChange={(e) => setReset(e.target.checked)} />Riparti dal saldo iniziale{balance != null && <span className="faint num">· ora {num(balance, 2)} USDT</span>}</label>
+          {reset && <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>Cancella anche il diario e le metriche delle prove di replay precedenti.</p>}
+          <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>Parte sul timeframe del grafico e arriva fino a oggi; 1x = una candela al secondo. Gli ordini vanno sul conto di replay, separato da Paper e Reale.</p>
+          {flowFrom && !bad && startTs < flowFrom && <p className="faint" style={{ margin: 0, lineHeight: 1.5 }}>Footprint, delta, big trades e liquidazioni sono registrati dal {ddhhmm(flowFrom)}: prima di allora restano vuoti.</p>}
         </div>
         <div className="dlg-foot">
           <button className="btn ghost" onClick={onClose}>Annulla</button>
