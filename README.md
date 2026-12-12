@@ -21,7 +21,7 @@ All'avvio il programma scarica lo storico di ogni strumento per scaldare EMA e V
 - **`avvio.bat`** (doppio clic): acceso con una finestra di testo che mostra cosa fa. Chiudendo la finestra si spegne.
 - **`avvio-silenzioso.vbs`** (doppio clic): acceso in background, senza finestre, e apre la dashboard. Resta acceso finché non lo spegni.
 - **Spegnere:** ⚙ Impostazioni → Programma → "Spegni il programma", oppure doppio clic su `ferma.bat`. Prima di chiudere salva il conto paper.
-- **Avvio automatico con Windows:** doppio clic su `avvio-automatico-attiva.bat` (lo toglie `avvio-automatico-disattiva.bat`). Lo scanner parte da solo, in background, a ogni accesso.
+- **Avvio automatico con Windows:** doppio clic su `avvio-automatico-attiva.bat` (lo toglie `avvio-automatico-disattiva.bat`). Lo scanner parte da solo, in background, a ogni accesso, senza aprire la dashboard: la trovi su http://localhost:8000.
 
 Cosa lo rende stabile:
 - se il programma si chiude per un errore, il lanciatore lo riavvia da solo dopo 5 secondi; uno spegnimento voluto invece non viene annullato;

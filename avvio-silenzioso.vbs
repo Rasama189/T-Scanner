@@ -4,5 +4,8 @@ Set sh = CreateObject("WScript.Shell")
 dir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
 sh.CurrentDirectory = dir
 sh.Run "cmd /c """ & dir & "\avvio.bat"" --silenzioso", 0, False
-WScript.Sleep 4000
-sh.Run "http://localhost:8000"
+' Con l'opzione /senzabrowser (la usa l'avvio automatico con Windows) la dashboard non si apre.
+If Not WScript.Arguments.Named.Exists("senzabrowser") Then
+  WScript.Sleep 4000
+  sh.Run "http://localhost:8000"
+End If
