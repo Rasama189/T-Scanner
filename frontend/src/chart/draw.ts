@@ -42,6 +42,7 @@ export interface Layers {
   vwapBands: boolean
   prevDay: boolean
   alphaTrend: boolean
+  emaCloud: boolean
   ctx4h: boolean
   pivots: boolean
 }
@@ -1294,6 +1295,93 @@ export function drawContext4h(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   const cur = segs[segs.length - 1][1]
   label(g, cur == null ? '4h: storico insufficiente' : `4h ${CTX4H_TEXT[String(cur) as keyof typeof CTX4H_TEXT]}`, 6, y - 5,
     cur == null ? C.bone + '0.45)' : col(cur) + (cur === 0 ? '0.6)' : '0.95)'), 'left')
+}
+
+/** EMA alla TradingView sulla chiusura: media semplice delle prime n candele, poi esponenziale. */
+function emaClose(cs: { c: number }[], n: number): number[] {
+  const out: number[] = new Array(cs.length).fill(NaN)
+  if (cs.length < n) return out
+  let v = 0
+  for (let i = 0; i < n; i++) v += cs[i].c
+  v /= n
+  out[n - 1] = v
+  const a = 2 / (n + 1)
+  for (let i = n; i < cs.length; i++) out[i] = v = a * cs[i].c + (1 - a) * v
+  return out
+}
+
+/** EMA cloud: area fra due EMA, verde quando la corta sta sopra la lunga, rossa quando sta sotto. Due nuvole: veloce
+ * (5/12, i ritracciamenti) e lenta (34/50, la tendenza). Si disegna prima la lenta, così la veloce resta leggibile. */
+let ecCache: { key: string; e: number[][] } | null = null
+export function drawEmaCloud(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const p = P()
+  const cs = d.candles
+  if (cs.length < 3) return
+  const last = cs[cs.length - 1]
+  const lens = [p.ecSlow1, p.ecSlow2, p.ecFast1, p.ecFast2].map((n) => Math.max(2, Math.round(n)))
+  const key = `${d.inst}|${d.barMs}|${cs.length}|${cs[0].ts}|${last.c}|${lens.join(',')}`
+  if (!ecCache || ecCache.key !== key) ecCache = { key, e: lens.map((n) => emaClose(cs, n)) }
+  const e = ecCache.e
+  const vis: number[] = []
+  for (let i = 0; i < cs.length; i++) if (cs[i].ts >= m.from - d.barMs * 2 && cs[i].ts <= m.to + d.barMs) vis.push(i)
+  if (vis.length < 2) return
+  const up = pcol('ecUpColor')
+  const dn = pcol('ecDnColor')
+  const cloud = (a: number[], b: number[], fill: number) => {
+    for (let k = 1; k < vis.length; k++) {
+      const i = vis[k]
+      const j = vis[k - 1]
+      if (isNaN(a[j]) || isNaN(b[j]) || isNaN(a[i]) || isNaN(b[i])) continue
+      const x0 = m.x(cs[j].ts)
+      const x1 = m.x(cs[i].ts)
+      const ya0 = m.y(a[j])
+      const ya1 = m.y(a[i])
+      const yb0 = m.y(b[j])
+      const yb1 = m.y(b[i])
+      if (x0 == null || x1 == null || ya0 == null || ya1 == null || yb0 == null || yb1 == null) continue
+      const d0 = a[j] - b[j]
+      const d1 = a[i] - b[i]
+      const paint = (xa: number, xb: number, y1a: number, y1b: number, y2a: number, y2b: number, isUp: boolean) => {
+        g.fillStyle = (isUp ? up : dn) + fill + ')'
+        g.beginPath()
+        g.moveTo(xa, y1a)
+        g.lineTo(xb, y1b)
+        g.lineTo(xb, y2b)
+        g.lineTo(xa, y2a)
+        g.closePath()
+        g.fill()
+      }
+      if (d0 * d1 < 0) {
+        // le due EMA si incrociano fra le candele: il colore cambia nel punto d'incrocio
+        const t = d0 / (d0 - d1)
+        const xc = x0 + (x1 - x0) * t
+        const yc = ya0 + (ya1 - ya0) * t
+        paint(x0, xc, ya0, yc, yb0, yc, d0 > 0)
+        paint(xc, x1, yc, ya1, yc, yb1, d1 > 0)
+      } else paint(x0, x1, ya0, ya1, yb0, yb1, (d1 || d0) > 0)
+    }
+    if (!p.ecLines) return
+    for (const s of [a, b]) {
+      g.beginPath()
+      let pen = false
+      for (const i of vis) {
+        const x = m.x(cs[i].ts)
+        const y = isNaN(s[i]) ? null : m.y(s[i])
+        if (x == null || y == null) {
+          pen = false
+          continue
+        }
+        if (pen) g.lineTo(x, y)
+        else g.moveTo(x, y)
+        pen = true
+      }
+      g.strokeStyle = (a[vis[vis.length - 1]] >= b[vis[vis.length - 1]] ? up : dn) + '0.55)'
+      g.lineWidth = 1
+      g.stroke()
+    }
+  }
+  if (p.ecShowSlow) cloud(e[0], e[1], p.ecSlowFill / 100)
+  if (p.ecShowFast) cloud(e[2], e[3], p.ecFastFill / 100)
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

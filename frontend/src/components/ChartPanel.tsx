@@ -19,7 +19,7 @@ const DEFAULT_IND: Indicators = {
   ema: true, vwap: true, volume: true, markers: true, cvd: true, footprint: false, fpMode: 'bidask', volFootprint: false, profile: true,
   deltaProfile: false, tpo: false, bigTrades: true, icebergs: false, divergences: true, effort: false, zones: false,
   walls: true, heatmap: true, sessionStats: true,
-  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, ctx4h: true, pivots: false, tradeMarks: true, params: DEFAULT_PARAMS,
+  liquidations: true, vwapBands: false, prevDay: true, oi: true, alphaTrend: false, emaCloud: false, ctx4h: true, pivots: false, tradeMarks: true, params: DEFAULT_PARAMS,
 }
 
 function useChart() {
@@ -348,6 +348,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
             <C k="volume" label="Volume" />
             <C k="markers" label="Segnali, ingressi e uscite" />
             <C k="tradeMarks" label="Trade eseguiti" hint="Entry · Exit · P&L" />
+            <C k="emaCloud" label="EMA cloud" hint={`${pp.ecFast1}/${pp.ecFast2} · ${pp.ecSlow1}/${pp.ecSlow2}`} />
             <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
             <C k="pivots" label="Pivot swing" hint={`${pp.pvLeft} · ${pp.pvRight}`} />
             <C k="ctx4h" label="Contesto 4h" hint="EMA200 · AlphaTrend" />

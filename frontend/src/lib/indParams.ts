@@ -21,6 +21,10 @@ interface BaseParams {
   iceSec: number
   atMult: number
   atPeriod: number
+  ecFast1: number
+  ecFast2: number
+  ecSlow1: number
+  ecSlow2: number
   atNoVol: number
   atSignals: number
   lvnPct: number
@@ -53,6 +57,7 @@ export const STYLE_DEFAULTS = {
   volUpColor: '#5cc98a', volDnColor: '#f05d46', volAlpha: 28, volHeight: 16,
   mkSignals: 1, mkEntries: 1, mkExits: 1, mkLongColor: '#5cc98a', mkShortColor: '#f05d46', mkEntryColor: '#ede4d1', mkExitColor: '#f0b43c', mkSize: 1,
   atColor: '#8db9da', atLagColor: '#f05d46', atUpColor: '#5cc98a', atDnColor: '#f05d46', atFill: 16, atWidth: 2,
+  ecUpColor: '#5cc98a', ecDnColor: '#f05d46', ecFastFill: 22, ecSlowFill: 14, ecShowFast: 1, ecShowSlow: 1, ecLines: 1,
   pvWidth: 1, pvSize: 6,
   fpBuyColor: '#5cc98a', fpSellColor: '#f05d46', fpPocColor: '#f0b43c', fpImb: 3, fpAlpha: 100, fpPoc: 1,
   vfpCandle: 1, vfpBuyColor: '#5cc98a', vfpSellColor: '#f05d46', vfpAlpha: 100, vfpLabels: 1,
@@ -80,6 +85,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -107,6 +113,23 @@ export interface ParamField {
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
 export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; note?: string }> = {
+  emaCloud: {
+    title: 'EMA cloud',
+    fields: [
+      { key: 'ecShowFast', label: 'Nuvola veloce', min: 0, max: 1, step: 1, bool: true, section: { title: 'Nuvola veloce (ritracciamenti)' } },
+      { key: 'ecFast1', label: 'EMA corta', hint: 'Candele', min: 2, max: 500, step: 1, int: true },
+      { key: 'ecFast2', label: 'EMA lunga', hint: 'Candele', min: 2, max: 500, step: 1, int: true },
+      { key: 'ecFastFill', label: 'Riempimento', min: 0, max: 80, step: 2, suffix: '%', int: true },
+      { key: 'ecShowSlow', label: 'Nuvola lenta', min: 0, max: 1, step: 1, bool: true, section: { title: 'Nuvola lenta (tendenza)' } },
+      { key: 'ecSlow1', label: 'EMA corta', hint: 'Candele', min: 2, max: 500, step: 1, int: true },
+      { key: 'ecSlow2', label: 'EMA lunga', hint: 'Candele', min: 2, max: 500, step: 1, int: true },
+      { key: 'ecSlowFill', label: 'Riempimento', min: 0, max: 80, step: 2, suffix: '%', int: true },
+      { key: 'ecUpColor', label: 'Colore al rialzo', min: 0, max: 0, step: 0, color: true, section: { title: 'Aspetto' } },
+      { key: 'ecDnColor', label: 'Colore al ribasso', min: 0, max: 0, step: 0, color: true },
+      { key: 'ecLines', label: 'Bordi delle nuvole', min: 0, max: 1, step: 1, bool: true },
+    ],
+    note: 'Predefiniti come le EMA Clouds più diffuse su TradingView: 5/12 per i ritracciamenti, 34/50 per la tendenza. Calcolate sulla chiusura, sulle candele del timeframe del grafico.',
+  },
   alphaTrend: {
     title: 'AlphaTrend',
     fields: [

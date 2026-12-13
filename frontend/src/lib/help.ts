@@ -101,6 +101,22 @@ export const HELP: Record<string, Help> = {
     ],
     limits: 'Le frecce compaiono solo sul timeframe del profilo (15m, 1h, 4h o 1D) e solo per i profili accesi. Sul 3m non ci sono più segnali.',
   },
+  emaCloud: {
+    title: 'EMA cloud',
+    kind: 'prezzo',
+    what: 'Due “nuvole”, ognuna è l’area fra due medie mobili esponenziali sulla chiusura: verde quando la media corta sta sopra la lunga, rossa quando sta sotto. La nuvola veloce (5 e 12 candele) segue i movimenti brevi, la lenta (34 e 50) la tendenza. Periodi, colori e riempimento si cambiano con “Modifica”.',
+    read: [
+      'Nuvola lenta verde e prezzo sopra: tendenza al rialzo. Rossa e prezzo sotto: al ribasso.',
+      'Più la nuvola è larga, più la tendenza è forte; quando si stringe e cambia colore la tendenza sta girando.',
+      'In tendenza i ritracciamenti tornano spesso dentro la nuvola veloce: è lì che si cerca l’ingresso, a favore della nuvola lenta.',
+      'Nuvole sottili, intrecciate, che cambiano colore spesso: mercato laterale, i segnali di tendenza perdono affidabilità.',
+    ],
+    use: [
+      'Da sola dà la direzione e la zona; il momento d’ingresso conviene confermarlo con il prezzo sul VWAP o su un livello del volume profile e con delta/CVD che smettono di spingere contro.',
+      'Chiusura del prezzo dall’altra parte della nuvola lenta: la tendenza è finita, uscita per chi la seguiva.',
+    ],
+    limits: 'Calcolata sulle candele del timeframe del grafico caricate: le prime 50 candele dello storico non hanno ancora la nuvola lenta. Non è (ancora) un profilo dello scanner: non dà segnali né avvisi.',
+  },
   alphaTrend: {
     title: 'AlphaTrend',
     kind: 'prezzo',
