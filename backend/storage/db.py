@@ -154,15 +154,44 @@ class DB:
     def set(self, k: str, v) -> None:
         self.x("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
 
-    def prune_orderflow(self, days: int) -> None:
-        cutoff = int(time.time() * 1000) - days * 86_400_000
-        self.x("DELETE FROM of_trades WHERE ts < ?", (cutoff,))
-        self.x("DELETE FROM of_fp1m WHERE t < ?", (cutoff,))
-        self.x("DELETE FROM of_orders WHERE ts < ?", (cutoff,))
-        self.x("DELETE FROM of_min WHERE t < ?", (cutoff,))
-        # fotografie del book: solo gli ultimi giorni (la heatmap ne mostra poche ore, e da ±10% pesano)
-        self.x("DELETE FROM of_book WHERE ts < ?", (max(cutoff, int(time.time() * 1000) - 2 * 86_400_000),))
-        self.x("DELETE FROM liquidations WHERE ts < ?", (cutoff,))
+    # tabelle dell'order flow: (nome, colonna del tempo); tutte hanno un indice che parte da (inst, tempo)
+    OF_TABLES = (("of_trades", "ts"), ("of_fp1m", "t"), ("of_orders", "ts"), ("of_min", "t"), ("of_book", "ts"),
+                 ("liquidations", "ts"))
+    PRUNE_STEP = 3_600_000  # un'ora di dati per volta: ogni cancellazione dura poco
+
+    def prune_orderflow(self, days: int, now: int | None = None) -> int:
+        """Toglie l'order flow più vecchio di `days` giorni (il book oltre i 2 giorni). Restituisce le righe tolte.
+
+        Si cancella strumento per strumento e un'ora alla volta, seguendo l'indice (inst, tempo): ogni passo tiene il
+        database per pochi millesimi. Prima un'unica DELETE per tabella scorreva tutti i trade registrati (decine di
+        milioni, oltre 30 s anche senza niente da togliere) tenendo il database: lo scanner si fermava ogni ora."""
+        now = now if now is not None else int(time.time() * 1000)
+        cutoff = now - days * 86_400_000
+        total = 0
+        for table, col in self.OF_TABLES:
+            # fotografie del book: solo gli ultimi giorni (la heatmap ne mostra poche ore, e da ±10% pesano)
+            cut = max(cutoff, now - 2 * 86_400_000) if table == "of_book" else cutoff
+            for inst in self._insts(table):
+                with self.lock:
+                    lo = self.conn.execute(f"SELECT MIN({col}) FROM {table} WHERE inst=?", (inst,)).fetchone()[0]
+                while lo is not None and lo < cut:
+                    hi = min(cut, lo + self.PRUNE_STEP)
+                    with self.lock:
+                        total += self.conn.execute(f"DELETE FROM {table} WHERE inst=? AND {col}>=? AND {col}<?",
+                                                   (inst, lo, hi)).rowcount
+                    lo = hi
+                    time.sleep(0.002)  # fra un passo e l'altro passano le letture e scritture del resto del programma
+        return total
+
+    def _insts(self, table: str) -> list[str]:
+        """Strumenti presenti in una tabella, saltando di strumento in strumento lungo l'indice (senza leggere le righe)."""
+        out: list[str] = []
+        with self.lock:
+            cur = self.conn.execute(f"SELECT MIN(inst) FROM {table}").fetchone()[0]
+            while cur is not None:
+                out.append(cur)
+                cur = self.conn.execute(f"SELECT MIN(inst) FROM {table} WHERE inst>?", (cur,)).fetchone()[0]
+        return out
 
 
 db = DB()
