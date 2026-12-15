@@ -1220,14 +1220,17 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   flush(up1.length)
   line(up1, 0.55, [4, 3])
   line(dn1, 0.55, [4, 3])
-  const outer = !!P().vbOuter
-  if (outer) {
-    line(pts(k2), 0.4, [1, 3])
-    line(pts(-k2), 0.4, [1, 3])
+  // seconda e terza banda: si accendono ognuna per conto suo
+  const extra: [number, number][] = []
+  if (P().vbOuter) extra.push([k2, 0.4])
+  if (P().vbThird) extra.push([P().bandK3, 0.6])
+  for (const [k, alpha] of extra) {
+    line(pts(k), alpha, [1, 3])
+    line(pts(-k), alpha, [1, 3])
   }
   const last = d.candles.length - 1
   if (last >= 0) {
-    for (const k of outer ? [k2, k1, -k1, -k2] : [k1, -k1]) {
+    for (const k of [k1, ...extra.map((x) => x[0])].flatMap((v) => [v, -v])) {
       const y = m.y(bands[last].vwap + k * bands[last].sd)
       if (y != null) label(g, `${k > 0 ? '+' : '−'}${String(Math.abs(k)).replace('.', ',')}σ`, m.width - 6, y - 3, vc + '0.85)', 'right')
     }

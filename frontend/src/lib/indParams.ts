@@ -5,6 +5,7 @@ interface BaseParams {
   emaLen: number
   bandK1: number
   bandK2: number
+  bandK3: number
   vaPct: number
   tpoMin: number
   ibMin: number
@@ -71,7 +72,7 @@ export const STYLE_DEFAULTS = {
   dpBuyColor: '#5cc98a', dpSellColor: '#f05d46', dpWidth: 50, dpAlpha: 60,
   tpoColor: '#ede4d1', tpoIbColor: '#8db9da', tpoSingleColor: '#f0b43c',
   ssColor: '#8db9da', ssStyle: 1, ssSep: 1, ssIbEnd: 1,
-  vbColor: '#8db9da', vbFill: 5, vbWidth: 1.2, vbOuter: 1,
+  vbColor: '#8db9da', vbFill: 5, vbWidth: 1.2, vbOuter: 1, vbThird: 0,
   pdHL: 1, pdVwap: 1, pdPoc: 1, pdVa: 1, pdColor: '#ede4d1', pdVwapColor: '#8db9da', pdPocColor: '#f0b43c',
   anBarColor: '#8db9da', anPocColor: '#f0b43c', anWidth: 15, anOverlapColor: '#f4efe2',
   hmMin: 3, hmRef: 97, hmAlpha: 100, hmPalette: 0,
@@ -83,7 +84,7 @@ export type IndParams = BaseParams & typeof STYLE_DEFAULTS
 
 export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
-  emaLen: 9, bandK1: 1, bandK2: 2, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
+  emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
   ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
@@ -180,6 +181,7 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     fields: [
       { key: 'bandK1', label: 'Banda interna', hint: 'Deviazioni standard', min: 0.1, max: 5, step: 0.25, suffix: 'σ' },
       { key: 'bandK2', label: 'Banda esterna', hint: 'Deviazioni standard', min: 0.1, max: 6, step: 0.25, suffix: 'σ' },
+      { key: 'bandK3', label: 'Terza banda', hint: 'Deviazioni standard', min: 0.1, max: 8, step: 0.25, suffix: 'σ' },
     ],
   },
   profile: {
@@ -319,7 +321,7 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
   },
   tpo: { title: 'TPO', fields: [col('tpoColor', 'Colore delle lettere'), col('tpoIbColor', 'Colore initial balance (A, B)'), col('tpoSingleColor', 'Colore single print')] },
   sessionStats: { title: 'Statistiche di sessione', fields: [col('ssColor', 'Colore'), lstyle('ssStyle'), yes('ssIbEnd', 'Linea di fine initial balance'), yes('ssSep', 'Separatore della sessione (00:00 UTC)')] },
-  vwapBands: { title: 'Bande del VWAP', fields: [yes('vbOuter', 'Mostra la banda esterna'), col('vbColor', 'Colore'), pctF('vbFill', 'Riempimento tra le bande interne', undefined, 0, 40), width('vbWidth', 'Spessore', 4)] },
+  vwapBands: { title: 'Bande del VWAP', fields: [yes('vbOuter', 'Mostra la banda esterna'), yes('vbThird', 'Mostra la terza banda'), col('vbColor', 'Colore'), pctF('vbFill', 'Riempimento tra le bande interne', undefined, 0, 40), width('vbWidth', 'Spessore', 4)] },
   prevDay: {
     title: 'Livelli di ieri',
     fields: [yes('pdHL', 'Massimo e minimo'), yes('pdVwap', 'VWAP'), yes('pdPoc', 'POC'), yes('pdVa', 'VAH e VAL'),

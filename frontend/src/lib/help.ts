@@ -53,7 +53,7 @@ export const HELP: Record<string, Help> = {
       'Ritorno al VWAP 1h: il VWAP è il target. Il segnale scatta quando una candela si allontana oltre 2 ATR dal VWAP e chiude girando verso di lui.',
       'Nelle prime ore dopo le 00:00 UTC il VWAP è ancora giovane: il Ritorno al VWAP non dà segnali nelle prime 2 ore della sessione.',
       'Un breakout dell’ORB New York nato già oltre +2σ è un ingresso tardivo: rischio di ritorno al VWAP prima del target.',
-      'Con “Modifica” cambi in un’unica finestra la linea del VWAP e le bande (per esempio ±1,5σ e ±3σ).',
+      'Con “Modifica” cambi in un’unica finestra la linea del VWAP e le bande (per esempio ±1,5σ e ±2,5σ) e accendi la terza banda, di partenza a ±3σ: il prezzo ci arriva di rado, quasi solo nei movimenti violenti.',
     ],
     limits: 'Riparte ogni giorno, quindi non compare con candele giornaliere e settimanali. Per i perpetual lineari di OKX il volume in contratti e quello in valuta base differiscono di una costante, quindi il VWAP è lo stesso in entrambi i casi.',
   },

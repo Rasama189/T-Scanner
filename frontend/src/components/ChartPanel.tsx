@@ -340,7 +340,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
               <label className="check"><input type="checkbox" checked={ind.vwap} onChange={(e) => set('vwap', e.target.checked)} />VWAP e bande</label>
               <button className={`ind-chip ${ind.vwapBands ? 'on' : ''}`} onClick={() => set('vwapBands', !ind.vwapBands)} aria-pressed={ind.vwapBands}
                 title={ind.vwapBands ? 'Bande accese: clic per spegnerle' : 'Bande spente: clic per accenderle'}>
-                bande ±{nb(pp.bandK1)}σ ±{nb(pp.bandK2)}σ
+                bande ±{nb(pp.bandK1)}σ{pp.vbOuter ? ` ±${nb(pp.bandK2)}σ` : ''}{pp.vbThird ? ` ±${nb(pp.bandK3)}σ` : ''}
               </button>
               <button className="ind-edit" onClick={() => setEdit('vwap')} title="Modifica i parametri: VWAP e bande">Modifica</button>
               <HelpButton onClick={() => setHelp('vwap')} label="VWAP e bande" />
