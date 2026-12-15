@@ -135,7 +135,23 @@ class Scanner:
         t0 = time.monotonic()
         await asyncio.gather(*(one(i) for i in todo))
         log.info("storico 1D pronto: %d strumenti in %.0f s", len(todo), time.monotonic() - t0)
+        if self.fill_trsi_levels():
+            hub.push("active", self.signals(active_only=True))
         await self.warm_h4(insts)
+
+    def fill_trsi_levels(self) -> int:
+        """Stop e target sui segnali Triple RSI azioni salvati prima che il profilo li avesse (15/12/2026). Le posizioni
+        già seguite non si toccano: restano con la regola con cui sono state aperte."""
+        n = 0
+        for r in db.q("SELECT id, inst, ts FROM signals WHERE profile='trsi_stock' AND stop IS NULL AND target IS NULL"):
+            rows = trsi.daily_rows("trsi_stock", self.d1.get(r["inst"]) or [])
+            s = next((s for s in trsi.signals("trsi_stock", rows) if s["ts"] == r["ts"]), None)
+            if s and s["target"] is not None:
+                db.x("UPDATE signals SET stop=?, target=? WHERE id=?", (s["stop"], s["target"], r["id"]))
+                n += 1
+        if n:
+            log.info("stop e target aggiunti a %d segnali Triple RSI azioni", n)
+        return n
 
     def lib_universe(self, pid: str, insts: list[str]) -> list[str]:
         """Strumenti di un profilo della libreria: tutti, oppure (universe "crypto_top100") le 100 crypto con più
@@ -749,7 +765,7 @@ class Scanner:
                 if c[0] >= (t["entry_ts"] // BAR) * BAR + BAR:
                     hit = stop_target_hit(t["side"], t["stop"], t.get("target"), c[1], c[2], c[3],
                                           TRAIL_LABEL if t.get("target") is None or (
-                                              t.get("profile") in trsi.TRSI_PROFILES) else "stop")
+                                              trsi.TRSI_PROFILES.get(t.get("profile"), {}).get("trail_atr")) else "stop")
             elif t.get("profile") in trsi.TRSI_PROFILES:
                 hit = None  # uscita sull'RSI giornaliero (check_day_exits)
             elif t.get("profile") == "ema_vwap_3m" and t.get("signal_id") and st.exit_triggered(t["side"], t["candle_ts"]):

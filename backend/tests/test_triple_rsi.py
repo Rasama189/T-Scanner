@@ -59,7 +59,30 @@ def test_signal_after_three_declines_and_filters(monkeypatch):
     assert not t.signals("trsi_stock", candles(cl), only_last=True)
     monkeypatch.setitem(t.TRSI_PROFILES["trsi_stock"], "prior", 100.0)
     st = t.signals("trsi_stock", candles(cl), only_last=True)
-    assert st and st[0]["stop"] is None and st[0]["target"] is None
+    a = st[0]["atr"]
+    assert st[0]["stop"] == pytest.approx(cl[-1] - 5 * a) and st[0]["target"] == pytest.approx(cl[-1] + 2 * a)
+    # titolo appena quotato (meno di 14 giorni): il segnale resta, senza livelli
+    new = t.signals("trsi_stock", candles(cl[-10:]), only_last=True)
+    assert new and new[0]["stop"] is None and new[0]["target"] is None
+
+
+def test_old_stock_signals_get_levels(monkeypatch, tmp_path):
+    from backend.scanner import engine
+    from backend.storage.db import DB
+    db = DB(tmp_path / "t.db")
+    monkeypatch.setattr(engine, "db", db)
+    monkeypatch.setitem(t.TRSI_PROFILES["trsi_stock"], "prior", 100.0)
+    monkeypatch.setattr(t, "weekday", lambda ts: 0)
+    cl = [100 + i * 0.5 for i in range(30)] + [110, 105, 99]
+    sc = engine.Scanner()
+    sc.d1["AAPL"] = candles(cl)
+    ts = (len(cl) - 1) * DAY
+    for inst in ("AAPL", "ALTRO"):  # il secondo non ha candele: resta com'è
+        db.x("INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,profile,bar) VALUES(?,?,?,'long',1,99,'trsi_stock','1D')",
+             (ts, ts + DAY, inst))
+    assert sc.fill_trsi_levels() == 1 and sc.fill_trsi_levels() == 0
+    a, b = db.q("SELECT stop, target FROM signals ORDER BY id")
+    assert a["stop"] < 99 < a["target"] and b["stop"] is None
 
 
 def test_rsi_exit_and_trail():

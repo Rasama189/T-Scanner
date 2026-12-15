@@ -39,8 +39,8 @@ export const TRSI_PROFILES: { id: string; name: string; short: string; pill: str
   },
   {
     id: 'trsi_stock', name: 'Triple RSI azioni 1D', short: 'RSI az. 1D', pill: 'Triple RSI azioni',
-    desc: 'Solo perpetual azionari OKX, candele giornaliere dei giorni feriali (il weekend non conta), solo long. Ingresso alla chiusura quando l’RSI(5) è sotto 20, è sceso per 3 giorni di fila e 3 giorni prima era sotto 60. Nessuno stop: uscita alla chiusura del giorno in cui l’RSI(5) torna sopra 60.',
-    stats: { robust: true, is: '213 titoli, 2010–19: PF 1,7, win 70%', oos: '2020–26: PF 1,62 su 4036 trade, win 69%, +2% a trade; dati OKX 2026: PF 2,0. Titoli scelti da OKX perché saliti: rendimenti gonfiati' },
+    desc: 'Solo perpetual azionari OKX, candele giornaliere dei giorni feriali (il weekend non conta), solo long. Ingresso alla chiusura quando l’RSI(5) è sotto 20, è sceso per 3 giorni di fila e 3 giorni prima era sotto 60. Uscita alla prima tra: RSI(5) sopra 60 in chiusura, target a 2 ATR, stop fisso a 5 ATR dall’ingresso. Lo stop è largo apposta (in media circa il 20%): la strategia compra mentre il titolo scende e uno stop vicino la butta fuori prima del rimbalzo. Va quindi usata con leva bassa.',
+    stats: { robust: true, is: '216 titoli, 2010–19: PF 1,49, win 71%', oos: '2020–26: PF 1,47 su 4433 trade, win 69%, +1,6% a trade; dati OKX 2026: PF 1,8 (senza stop né target: 1,55 e 2,1). Titoli scelti da OKX perché saliti: rendimenti gonfiati' },
   },
 ]
 
@@ -83,7 +83,11 @@ export function levelsText(t: Pick<Tracked, 'stop' | 'target'>): string {
 
 /** Cosa fa lo scanner dopo "Entrato" su questa posizione. */
 export function exitRule(t: Pick<Tracked, 'profile' | 'stop' | 'target'>): string {
-  if (t.profile === 'trsi_stock') return 'Ti avviso alla chiusura del giorno in cui l’RSI(5) torna sopra 60.'
+  if (t.profile === 'trsi_stock') {
+    return t.stop != null && t.target != null
+      ? `Ti avviso al target (${px(t.target)}), allo stop (${px(t.stop)}) o quando l’RSI(5) chiude sopra 60.`
+      : 'Ti avviso alla chiusura del giorno in cui l’RSI(5) torna sopra 60.'
+  }
   if (t.profile === 'trsi_crypto' && t.stop != null) {
     return `Ti avviso al target (${px(t.target)}), allo stop mobile (${px(t.stop)}, lo alzo a ogni chiusura del giorno) o quando l’RSI(3) chiude sopra 70.`
   }

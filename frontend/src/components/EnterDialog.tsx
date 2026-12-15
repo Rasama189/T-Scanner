@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { link } from '../lib/ws'
 import { toast, useStore } from '../lib/store'
-import { decimalsFor, num, shortInst } from '../lib/format'
+import { decimalsFor, num, pct, px, shortInst } from '../lib/format'
 import { tickerFor } from '../lib/chartData'
 import type { Signal } from '../lib/types'
 import { Dir, Popover } from './ui'
@@ -28,6 +28,12 @@ export function EnterDialog({ anchor, signal, onClose }: { anchor: DOMRect; sign
 
   const p = Number(price.replace(',', '.'))
   const u = Number(usd.replace(',', '.'))
+  // stop e target del segnale rispetto al prezzo d'ingresso scritto qui
+  const dir = signal.side === 'long' ? 1 : -1
+  const slPct = signal.stop != null && p > 0 ? (dir * (signal.stop - p)) / p : null
+  const tpPct = signal.target != null && p > 0 ? (dir * (signal.target - p)) / p : null
+  // margine isolato: la liquidazione arriva a circa 1/leva meno il mantenimento. Oltre, lo stop non serve a niente
+  const maxLev = slPct != null && slPct < 0 ? Math.max(1, Math.floor(1 / (-slPct + 0.005))) : null
   const valid = p > 0 && (!paper || (u > 0 && u / lev <= avail))
 
   const submit = async () => {
@@ -65,6 +71,16 @@ export function EnterDialog({ anchor, signal, onClose }: { anchor: DOMRect; sign
             <span className="label">Orario di ingresso</span>
             <input className="input num" type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} />
           </label>
+          {(slPct != null || tpPct != null) && (
+            <div className="num">
+              {slPct != null && <>Stop {px(signal.stop, tick)} <span className="down">{pct(slPct, 1)}</span></>}
+              {slPct != null && tpPct != null && ' · '}
+              {tpPct != null && <>Target {px(signal.target, tick)} <span className="up">{pct(tpPct, 1)}</span></>}
+            </div>
+          )}
+          {maxLev != null && maxLev < lev && (
+            <div className="form-error">A {lev}x con margine isolato verresti liquidato prima dello stop: per questo segnale usa al massimo {maxLev}x.</div>
+          )}
           <label className="check">
             <input type="checkbox" checked={paper} onChange={(e) => setPaper(e.target.checked)} />
             Apri anche la posizione in paper trading

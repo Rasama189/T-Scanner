@@ -13,7 +13,10 @@ Crypto (BTC 1D 2018-2026, selezione 2018-23 / verifica 2024-26): RSI(3) < 35, 3 
 target 2 ATR / stop mobile 3 ATR -> 53 trade, win 81%, CAGR 21,5%, drawdown 16%, regge in verifica.
 Azioni (213 titoli presenti su OKX, storia 2010-2026, selezione 2010-19 / verifica 2020-26): RSI(5) < 20, 3 cali,
 RSI 3 candele fa < 60, nessun filtro trend, uscita RSI > 60 -> verifica PF 1,62 su 4036 trade, win 69%; sui dati OKX
-reali (feb-dic 2026) PF 2,0. Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
+reali (feb-dic 2026) PF 2,0. Dal 15/12/2026 anche target a 2 ATR e stop fisso a `stop_atr` = 5 ATR dall'ingresso (216
+titoli, stessi periodi: PF 1,49 / 1,47, OKX 1,82; senza livelli 1,67 / 1,55, OKX 2,07). Il target non toglie niente; lo
+stop è un paracadute, e più è vicino più rovina la strategia, che compra mentre il titolo scende (verifica: 3 ATR PF
+1,36, 1,5 ATR 1,27). Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
 quotano con volumi minimi e sfaserebbero l'RSI rispetto ai giorni di borsa.
 """
 from __future__ import annotations
@@ -27,10 +30,10 @@ DAY = 86_400_000
 TRSI_PROFILES: dict[str, dict] = {
     "trsi_crypto": {"name": "Triple RSI crypto 1D", "short": "RSI 1D", "category": "1", "weekdays": False,
                     "rsi_len": 3, "below": 35.0, "n_down": 3, "prior": 100.0, "trend_len": 150,
-                    "exit_rsi": 70.0, "target_atr": 2.0, "trail_atr": 3.0},
+                    "exit_rsi": 70.0, "target_atr": 2.0, "trail_atr": 3.0, "stop_atr": 0.0},
     "trsi_stock": {"name": "Triple RSI azioni 1D", "short": "RSI az. 1D", "category": "3", "weekdays": True,
                    "rsi_len": 5, "below": 20.0, "n_down": 3, "prior": 60.0, "trend_len": 0,
-                   "exit_rsi": 60.0, "target_atr": 0.0, "trail_atr": 0.0},
+                   "exit_rsi": 60.0, "target_atr": 2.0, "trail_atr": 0.0, "stop_atr": 5.0},
 }
 RSI_EXIT = "RSI sopra"
 
@@ -76,7 +79,8 @@ def daily_rows(pid: str, candles: list[list[float]]) -> list[list[float]]:
 
 def signals(pid: str, candles: list[list[float]], only_last: bool = False) -> list[dict]:
     """Segnali long su candele giornaliere chiuse [ts,o,h,l,c,vol] in ordine crescente (già filtrate con daily_rows).
-    Lo stop è quello mobile iniziale (None se spento), il target è fisso (None se spento)."""
+    Lo stop è quello mobile iniziale (trail_atr) o quello fisso (stop_atr), il target è fisso; None se spenti, o se lo
+    strumento è troppo nuovo per avere un ATR."""
     p = TRSI_PROFILES[pid]
     n, nd = p["rsi_len"], p["n_down"]
     cl = [c[4] for c in candles]
@@ -98,11 +102,12 @@ def signals(pid: str, candles: list[list[float]], only_last: bool = False) -> li
         if ma is not None and (math.isnan(ma[i]) or not cl[i] > ma[i]):
             continue
         a, c = atr[i], cl[i]
-        if math.isnan(a) and (p["trail_atr"] or p["target_atr"]):
-            continue  # l'ATR serve solo per stop e target
+        if math.isnan(a) and p["trail_atr"]:
+            continue  # senza ATR non c'è lo stop mobile, che è parte della strategia
+        stop_k, has = p["trail_atr"] or p["stop_atr"], not math.isnan(a)
         out.append({"ts": int(candles[i][0]), "side": "long", "price": c, "atr": a, "rsi": r[i],
-                    "stop": c - p["trail_atr"] * a if p["trail_atr"] else None,
-                    "target": c + p["target_atr"] * a if p["target_atr"] else None})
+                    "stop": c - stop_k * a if stop_k and has and c > stop_k * a else None,
+                    "target": c + p["target_atr"] * a if p["target_atr"] and has else None})
     return out
 
 
