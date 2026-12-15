@@ -40,7 +40,7 @@ export const TRSI_PROFILES: { id: string; name: string; short: string; pill: str
   {
     id: 'trsi_stock', name: 'Triple RSI azioni 1D', short: 'RSI az. 1D', pill: 'Triple RSI azioni',
     desc: 'Solo perpetual azionari OKX, candele giornaliere dei giorni feriali (il weekend non conta), solo long. Ingresso alla chiusura quando l’RSI(5) è sotto 20, è sceso per 3 giorni di fila e 3 giorni prima era sotto 60. Uscita alla prima tra: RSI(5) sopra 60 in chiusura, target a 2 ATR, stop fisso a 5 ATR dall’ingresso. Lo stop è largo apposta (in media circa il 20%): la strategia compra mentre il titolo scende e uno stop vicino la butta fuori prima del rimbalzo. Va quindi usata con leva bassa.',
-    stats: { robust: true, is: '216 titoli, 2010–19: PF 1,49, win 71%', oos: '2020–26: PF 1,47 su 4433 trade, win 69%, +1,6% a trade; dati OKX 2026: PF 1,8 (senza stop né target: 1,55 e 2,1). Titoli scelti da OKX perché saliti: rendimenti gonfiati' },
+    stats: { robust: true, is: '216 titoli, 2010–19: PF 1,49, win 71%', oos: '2020–26: PF 1,47 su 4433 trade, win 69%, +1,6% a trade; dati OKX 2026: PF 1,9 (senza stop né target: 1,55 e 2,1). Titoli scelti da OKX perché saliti: rendimenti gonfiati' },
   },
 ]
 

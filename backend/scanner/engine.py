@@ -143,11 +143,14 @@ class Scanner:
         """Stop e target sui segnali Triple RSI azioni salvati prima che il profilo li avesse (15/12/2026). Le posizioni
         già seguite non si toccano: restano con la regola con cui sono state aperte."""
         n = 0
-        for r in db.q("SELECT id, inst, ts FROM signals WHERE profile='trsi_stock' AND stop IS NULL AND target IS NULL"):
-            rows = trsi.daily_rows("trsi_stock", self.d1.get(r["inst"]) or [])
+        for r in db.q("SELECT id, inst, ts, target FROM signals WHERE profile='trsi_stock' AND stop IS NULL"):
+            if not self.d1.get(r["inst"]):
+                continue
+            rows = trsi.daily_rows("trsi_stock", self.d1[r["inst"]])
             s = next((s for s in trsi.signals("trsi_stock", rows) if s["ts"] == r["ts"]), None)
-            if s and s["target"] is not None:
-                db.x("UPDATE signals SET stop=?, target=? WHERE id=?", (s["stop"], s["target"], r["id"]))
+            new = (s["stop"], s["target"]) if s else (None, None)
+            if new != (None, r["target"]):
+                db.x("UPDATE signals SET stop=?, target=? WHERE id=?", (*new, r["id"]))
                 n += 1
         if n:
             log.info("stop e target aggiunti a %d segnali Triple RSI azioni", n)

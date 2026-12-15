@@ -14,7 +14,7 @@ target 2 ATR / stop mobile 3 ATR -> 53 trade, win 81%, CAGR 21,5%, drawdown 16%,
 Azioni (213 titoli presenti su OKX, storia 2010-2026, selezione 2010-19 / verifica 2020-26): RSI(5) < 20, 3 cali,
 RSI 3 candele fa < 60, nessun filtro trend, uscita RSI > 60 -> verifica PF 1,62 su 4036 trade, win 69%; sui dati OKX
 reali (feb-dic 2026) PF 2,0. Dal 15/12/2026 anche target a 2 ATR e stop fisso a `stop_atr` = 5 ATR dall'ingresso (216
-titoli, stessi periodi: PF 1,49 / 1,47, OKX 1,82; senza livelli 1,67 / 1,55, OKX 2,07). Il target non toglie niente; lo
+titoli, stessi periodi: PF 1,49 / 1,47, OKX 1,90; senza livelli 1,67 / 1,55, OKX 2,13). Il target non toglie niente; lo
 stop è un paracadute, e più è vicino più rovina la strategia, che compra mentre il titolo scende (verifica: 3 ATR PF
 1,36, 1,5 ATR 1,27). Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
 quotano con volumi minimi e sfaserebbero l'RSI rispetto ai giorni di borsa.
@@ -70,10 +70,46 @@ def weekday(ts: float) -> int:
     return (int(ts) // DAY + 3) % 7  # 1/1/1970 era giovedì: 0 = lunedì ... 5 = sabato, 6 = domenica
 
 
+SPLITS = (2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100)
+
+
+def split_factor(prev_close: float, close: float) -> float | None:
+    """Fattore che riporta i prezzi vecchi alla scala nuova se fra le due chiusure c'è stato uno split (o un
+    raggruppamento), altrimenti None. Un 2:1 si riconosce solo se la chiusura è quasi esattamente la metà (o il doppio):
+    un titolo può perdere davvero il 40% in un giorno."""
+    if not (prev_close > 0 and close > 0):
+        return None
+    r = close / prev_close
+    n = min(SPLITS, key=lambda k: abs(math.log(max(r, 1 / r) / k)))
+    if abs(math.log(max(r, 1 / r) / n)) > math.log(1.06 if n == 2 else 1.25) or (n > 2 and max(r, 1 / r) < 2.5):
+        return None
+    return float(n) if r > 1 else 1 / n
+
+
+def adjust_splits(candles: list[list[float]]) -> list[list[float]]:
+    """Candele con i prezzi prima di uno split riportati alla scala di oggi: OKX non lo fa, e un 10:1 sembrerebbe un
+    crollo del 90% (RSI e ATR sbagliati per settimane). La candela del giorno dello split ha prezzi misti."""
+    out = candles
+    for i in range(len(candles) - 1, 0, -1):
+        f = split_factor(candles[i - 1][4], candles[i][4])
+        if f is None:
+            continue
+        if out is candles:
+            out = [list(c) for c in candles]
+        k = out[i][4] / candles[i][4]  # scala già applicata da uno split successivo
+        old, c = candles[i - 1][4], candles[i][4]
+        day = [x * f if abs(math.log(x / old)) < abs(math.log(x / c)) else x for x in candles[i][1:4]]
+        o, h, l = day[0] * k, max(*day, c) * k, min(*day, c) * k
+        out[i][1:4] = [o, h, l]
+        for row in out[:i]:
+            row[1:5] = [x * f for x in row[1:5]]
+    return out
+
+
 def daily_rows(pid: str, candles: list[list[float]]) -> list[list[float]]:
-    """Candele su cui lavora il profilo: per le azioni solo i giorni feriali."""
+    """Candele su cui lavora il profilo: per le azioni solo i giorni feriali, con gli split corretti."""
     if TRSI_PROFILES[pid]["weekdays"]:
-        return [c for c in candles if weekday(c[0]) < 5]
+        return [c for c in adjust_splits(candles) if weekday(c[0]) < 5]
     return candles
 
 

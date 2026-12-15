@@ -66,6 +66,23 @@ def test_signal_after_three_declines_and_filters(monkeypatch):
     assert new and new[0]["stop"] is None and new[0]["target"] is None
 
 
+def test_split_is_not_a_crash():
+    # SanDisk, 20/11/2026: 748,3 -> 81 con uno split 10:1 a metà giornata
+    rows = [[0, 780, 846, 736, 748.3, 1], [DAY, 750, 752.18, 78.25, 81, 1], [2 * DAY, 84.3, 100.67, 81.35, 88, 1]]
+    a = t.adjust_splits(rows)
+    assert a[0][1:5] == pytest.approx([78, 84.6, 73.6, 74.83])
+    assert a[1][1:5] == pytest.approx([75, 81, 75, 81]) and a[2] == rows[2]
+    assert rows[0][4] == 748.3  # gli originali non cambiano
+    # due split: i prezzi più vecchi li prendono entrambi
+    b = t.adjust_splits([[0, 800, 800, 800, 800, 1], [DAY, 400, 404, 396, 400, 1], [2 * DAY, 100, 101, 99, 100, 1]])
+    assert b[0][4] == pytest.approx(100) and b[1][1:5] == pytest.approx([100, 101, 99, 100])
+    # raggruppamento 1:8
+    assert t.split_factor(2.02, 15.6) == 8
+    # movimenti veri: non si toccano
+    for p, c in ((100, 58.4), (100, 42), (100, 170), (100, 235), (81, 88)):
+        assert t.split_factor(p, c) is None, (p, c)
+
+
 def test_old_stock_signals_get_levels(monkeypatch, tmp_path):
     from backend.scanner import engine
     from backend.storage.db import DB
