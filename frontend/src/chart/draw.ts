@@ -1,3 +1,4 @@
+import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { P, dashOf, pcol } from '../lib/indParams'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import type { ChartData } from '../lib/chartData'
@@ -75,8 +76,8 @@ const THERMAL: readonly Stop[] = [
   [0.92, [232, 48, 24, 1]],
   [1, [255, 236, 220, 1]],
 ]
-const ramp = (stops: readonly Stop[]): string[] => {
-  const out: string[] = []
+const ramp = (stops: readonly Stop[]): Rgba[] => {
+  const out: Rgba[] = []
   for (let i = 0; i < 64; i++) {
     const t = i / 63
     let k = 0
@@ -85,65 +86,16 @@ const ramp = (stops: readonly Stop[]): string[] => {
     const [t1, b] = stops[k + 1]
     const f = (t - t0) / (t1 - t0)
     const m = (j: number) => a[j] + (b[j] - a[j]) * f
-    out.push(`rgba(${m(0) | 0},${m(1) | 0},${m(2) | 0},${m(3).toFixed(3)})`)
+    out.push([m(0), m(1), m(2), m(3)])
   }
   return out
 }
 const HEAT_EMBER = ramp(EMBER)
 const HEAT_THERMAL = ramp(THERMAL)
 
-export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
-  const cols = d.heat
-  if (!cols.length) return
-  // riferimento di intensità: 96° percentile delle quantità visibili
-  const sample: number[] = []
-  for (let i = 0; i < cols.length; i += Math.max(1, Math.floor(cols.length / 200))) {
-    const c = cols[i]
-    if (c.ts < m.from - 600_000 || c.ts > m.to + d.barMs) continue
-    for (const l of c.b) sample.push(l[1])
-    for (const l of c.a) sample.push(l[1])
-  }
-  if (!sample.length) return
-  sample.sort((a, b) => a - b)
-  const hp = P()
-  const ref = sample[Math.min(sample.length - 1, Math.floor(sample.length * Math.max(0.5, Math.min(1, hp.hmRef / 100))))] || 1
-  const cut = Math.max(0, hp.hmMin) / 100
-  const thermal = hp.hmPalette !== 1
-  const HEAT = thermal ? HEAT_THERMAL : HEAT_EMBER
-  // termica: curva più morbida, così anche la liquidità media si vede (come nelle heatmap da desk)
-  const gamma = thermal ? 0.55 : 1
-  const ga = g.globalAlpha
-  g.globalAlpha = ga * Math.max(0.1, Math.min(1, hp.hmAlpha / 100))
-  for (let i = 0; i < cols.length; i++) {
-    const c = cols[i]
-    const next = cols[i + 1]
-    if (c.ts > m.to + d.barMs) break
-    const endTs = next ? Math.min(next.ts, c.ts + 60_000) : c.ts + 2000
-    if (endTs < m.from - d.barMs) continue
-    const x0 = m.xt(c.ts)
-    const x1 = m.xt(endTs)
-    if (x0 == null || x1 == null || x1 < 0 || x0 > m.width) continue
-    const w = Math.max(1, x1 - x0 + 0.6)
-    // fasce fini vicino al prezzo, fasce larghe (fs) fino a ±10%: la quantità delle larghe si divide per quante
-    // fasce fini contengono, così il colore misura la stessa densità di liquidità
-    const fs = c.fs || c.step
-    // bid arrotondati per difetto (fascia [p, p+passo]), ask per eccesso (fascia [p−passo, p])
-    for (const [side, st, up] of [[c.b, c.step, 1], [c.a, c.step, 0], [c.fb ?? [], fs, 1], [c.fa ?? [], fs, 0]] as const) {
-      const per = st / c.step
-      for (const [p, s0] of side) {
-        if (p < m.pMin - st || p > m.pMax + st) continue
-        const y0 = m.y(up ? p + st : p)
-        const y1 = m.y(up ? p : p - st)
-        if (y0 == null || y1 == null) continue
-        const s = s0 / per
-        const t = Math.pow(Math.min(1, s / ref), gamma)
-        if (t < cut) continue
-        g.fillStyle = HEAT[Math.round(t * 63)]
-        g.fillRect(x0, y0, w, Math.max(1, y1 - y0))
-      }
-    }
-  }
-  g.globalAlpha = ga
+/** Heatmap della liquidità (chart/heatmap.ts). Ritorna true se conviene ridisegnare fra poco: colori da riallineare alla vista. */
+export function drawHeatmap(g: CanvasRenderingContext2D, d: ChartData, m: Mapper): boolean {
+  return paintHeatmap(g, d, m, HEAT_EMBER, HEAT_THERMAL)
 }
 
 export function drawZonesAndWalls(g: CanvasRenderingContext2D, d: ChartData, m: Mapper, L: Layers) {

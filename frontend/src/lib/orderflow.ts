@@ -358,7 +358,16 @@ export function effort(candles: Candle[], n = P().effortN): number[] {
 }
 
 /** Zone di liquidità: fasce con quantità in attesa persistentemente alta nella heatmap. */
-export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin) {
+type Zones = ReturnType<typeof findZones>
+let zoneCache: { cols: HeatCol[]; key: string; out: Zones } | null = null
+/** Zone di liquidità: si ricalcolano quando arriva una fotografia del book, non a ogni fotogramma del grafico. */
+export function liquidityZones(cols: HeatCol[], minutes = P().zonesMin): Zones {
+  const key = `${cols.length}|${cols[cols.length - 1]?.ts}|${minutes}|${P().zonesMult}`
+  if (!zoneCache || zoneCache.cols !== cols || zoneCache.key !== key) zoneCache = { cols, key, out: findZones(cols, minutes) }
+  return zoneCache.out
+}
+
+function findZones(cols: HeatCol[], minutes: number) {
   // per tempo, non per numero di colonne: lo storico ha un'istantanea ogni 5 s, la diretta una al secondo
   const lastTs = cols.length ? cols[cols.length - 1].ts : 0
   const recent = cols.filter((c) => c.ts >= lastTs - minutes * 60_000)

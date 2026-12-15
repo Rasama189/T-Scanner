@@ -560,6 +560,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
   // ------------------------------------------------------------- disegno dei livelli
   useEffect(() => {
     let raf = 0
+    let heatTimer: ReturnType<typeof setTimeout> | undefined
     let sig = ''
     const frame = () => {
       raf = requestAnimationFrame(frame)
@@ -678,7 +679,11 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (L.heatmap) layer('heatmap', () => {
         // con il footprint visibile la heatmap resta sullo sfondo, per non coprire i numeri
         gu.globalAlpha = fpOn ? 0.3 : vfpOn ? 0.55 : 1
-        drawHeatmap(gu, d, m)
+        // mentre si scorre i colori si riallineano alla vista ogni tanto: un ultimo ridisegno da fermi
+        if (drawHeatmap(gu, d, m)) {
+          clearTimeout(heatTimer)
+          heatTimer = setTimeout(() => { dirty.current = true }, 450)
+        }
         gu.globalAlpha = 1
       })
       if (L.zones || L.walls) layer('liquidità', () => drawZonesAndWalls(gu, d, m, L))
@@ -707,7 +712,10 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       drawDrawings(go, m, drawings.get(), pending.current, d.instrument?.tickSz)
     }
     frame()
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(heatTimer)
+    }
   }, [])
 
   // ------------------------------------------------------------- interazione: trascinamento linee, ancoraggio, menu
