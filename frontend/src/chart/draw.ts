@@ -1173,12 +1173,13 @@ export function drawVwapBands(g: CanvasRenderingContext2D, d: ChartData, m: Mapp
   line(up1, 0.55, [4, 3])
   line(dn1, 0.55, [4, 3])
   // seconda e terza banda: si accendono ognuna per conto suo
-  const extra: [number, number][] = []
-  if (P().vbOuter) extra.push([k2, 0.4])
-  if (P().vbThird) extra.push([P().bandK3, 0.6])
-  for (const [k, alpha] of extra) {
-    line(pts(k), alpha, [1, 3])
-    line(pts(-k), alpha, [1, 3])
+  // la terza banda è tratteggiata e più marcata: punteggiata come la seconda non si distingueva
+  const extra: [number, number, number[]][] = []
+  if (P().vbOuter) extra.push([k2, 0.4, [1, 3]])
+  if (P().vbThird) extra.push([P().bandK3, 0.75, [6, 4]])
+  for (const [k, alpha, dash] of extra) {
+    line(pts(k), alpha, dash)
+    line(pts(-k), alpha, dash)
   }
   const last = d.candles.length - 1
   if (last >= 0) {

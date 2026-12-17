@@ -310,6 +310,10 @@ function loadAnchored(): Record<string, [number, number][]> {
   return out
 }
 
+// cambiare il valore di una banda del VWAP spenta la accende: altrimenti la modifica non si vede
+const BAND_ON: Record<string, string> = { bandK2: 'vbOuter', bandK3: 'vbThird' }
+const bandOn = (key: string, changed: boolean): Partial<IndParams> => (changed && BAND_ON[key] ? { [BAND_ON[key]]: 1 } : {})
+
 function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, onAnchored }: { anchor: DOMRect; ind: Indicators; set: <K extends keyof Indicators>(k: K, v: Indicators[K]) => void; onClose: () => void; anchoredOn: boolean; anchoredCount: number; onAnchored: (on: boolean) => void }) {
   const [help, setHelp] = useState<string | null>(null)
   const [edit, setEdit] = useState<string | null>(null)
@@ -432,7 +436,7 @@ function ParamEditor({ id, params, onChange, onBack, ind, onToggle }: { id: stri
         </label>
       ) : (
         <ParamInput key={f.key} label={f.label} hint={f.hint} suffix={f.suffix} value={Number(params[f.key])}
-          onCommit={(v) => Number.isFinite(v) && onChange({ ...params, [f.key]: clampParam(f, v) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
+          onCommit={(v) => Number.isFinite(v) && onChange({ ...params, [f.key]: clampParam(f, v), ...bandOn(f.key, clampParam(f, v) !== params[f.key]) })} range={`${String(f.min).replace('.', ',')}–${String(f.max).replace('.', ',')}`} />
       )])}
       {spec.note && <p className="faint ind-param-note">{spec.note}</p>}
       <div className="ind-param-foot">
