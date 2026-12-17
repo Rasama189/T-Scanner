@@ -152,8 +152,15 @@ class Scanner:
             if new != (None, r["target"]):
                 db.x("UPDATE signals SET stop=?, target=? WHERE id=?", (*new, r["id"]))
                 n += 1
+        # tetto allo stop (17/12/2026): i segnali salvati con lo stop oltre il 20% dall'ingresso lo avvicinano
+        cap = trsi.TRSI_PROFILES["trsi_stock"].get("stop_cap") or 0
+        if cap:
+            for r in db.q("""SELECT id, price, stop FROM signals WHERE profile='trsi_stock' AND stop IS NOT NULL
+                             AND price > 0 AND stop < price * ? - 1e-9""", (1 - cap,)):
+                db.x("UPDATE signals SET stop=? WHERE id=?", (r["price"] * (1 - cap), r["id"]))
+                n += 1
         if n:
-            log.info("stop e target aggiunti a %d segnali Triple RSI azioni", n)
+            log.info("stop e target aggiornati su %d segnali Triple RSI azioni", n)
         return n
 
     def lib_universe(self, pid: str, insts: list[str]) -> list[str]:

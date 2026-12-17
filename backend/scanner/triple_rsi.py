@@ -16,7 +16,11 @@ RSI 3 candele fa < 60, nessun filtro trend, uscita RSI > 60 -> verifica PF 1,62 
 reali (feb-dic 2026) PF 2,0. Dal 15/12/2026 anche target a 2 ATR e stop fisso a `stop_atr` = 5 ATR dall'ingresso (216
 titoli, stessi periodi: PF 1,49 / 1,47, OKX 1,90; senza livelli 1,67 / 1,55, OKX 2,13). Il target non toglie niente; lo
 stop è un paracadute, e più è vicino più rovina la strategia, che compra mentre il titolo scende (verifica: 3 ATR PF
-1,36, 1,5 ATR 1,27). Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
+1,36, 1,5 ATR 1,27). Dal 17/12/2026 lo stop non sta mai oltre `stop_cap` = 20% dall'ingresso: sui titoli molto
+volatili 5 ATR arrivava al -70% (MSTR con ATR al 14%). Verifica 2020-26: PF 1,32 invece di 1,47, ma l'1% dei trade
+peggiori perde il 28% invece del 51% e, a rischio fisso, il guadagno per unità di rischio sale (+0,07 R contro +0,05;
+dati OKX +0,17 contro +0,05). Escludere i titoli molto volatili invece peggiora: i segnali con ATR oltre il 10% sono i
+migliori (PF 2,05). Per le azioni si usano solo le candele dei giorni feriali: nel weekend i perpetual OKX
 quotano con volumi minimi e sfaserebbero l'RSI rispetto ai giorni di borsa.
 """
 from __future__ import annotations
@@ -30,10 +34,10 @@ DAY = 86_400_000
 TRSI_PROFILES: dict[str, dict] = {
     "trsi_crypto": {"name": "Triple RSI crypto 1D", "short": "RSI 1D", "category": "1", "weekdays": False,
                     "rsi_len": 3, "below": 35.0, "n_down": 3, "prior": 100.0, "trend_len": 150,
-                    "exit_rsi": 70.0, "target_atr": 2.0, "trail_atr": 3.0, "stop_atr": 0.0},
+                    "exit_rsi": 70.0, "target_atr": 2.0, "trail_atr": 3.0, "stop_atr": 0.0, "stop_cap": 0.0},
     "trsi_stock": {"name": "Triple RSI azioni 1D", "short": "RSI az. 1D", "category": "3", "weekdays": True,
                    "rsi_len": 5, "below": 20.0, "n_down": 3, "prior": 60.0, "trend_len": 0,
-                   "exit_rsi": 60.0, "target_atr": 2.0, "trail_atr": 0.0, "stop_atr": 5.0},
+                   "exit_rsi": 60.0, "target_atr": 2.0, "trail_atr": 0.0, "stop_atr": 5.0, "stop_cap": 0.20},
 }
 RSI_EXIT = "RSI sopra"
 
@@ -141,8 +145,11 @@ def signals(pid: str, candles: list[list[float]], only_last: bool = False) -> li
         if math.isnan(a) and p["trail_atr"]:
             continue  # senza ATR non c'è lo stop mobile, che è parte della strategia
         stop_k, has = p["trail_atr"] or p["stop_atr"], not math.isnan(a)
+        dist = stop_k * a if stop_k and has else math.nan
+        if p.get("stop_cap"):
+            dist = min(dist, p["stop_cap"] * c)
         out.append({"ts": int(candles[i][0]), "side": "long", "price": c, "atr": a, "rsi": r[i],
-                    "stop": c - stop_k * a if stop_k and has and c > stop_k * a else None,
+                    "stop": c - dist if stop_k and has and c > dist else None,
                     "target": c + p["target_atr"] * a if p["target_atr"] and has else None})
     return out
 

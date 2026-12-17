@@ -126,3 +126,29 @@ def test_registered_as_profiles():
     for pid in t.TRSI_PROFILES:
         assert PROFILES[pid]["bar"] == "1D" and pid in LEVEL_PROFILES
     assert clean_profiles({"trsi_stock": {"enabled": False}}) == {"trsi_stock": {"enabled": False}}
+
+
+def test_stock_stop_capped_at_20pct(monkeypatch, tmp_path):
+    # titolo molto volatile: 5 ATR sarebbero oltre il 20% dall'ingresso, lo stop si ferma al 20%
+    monkeypatch.setitem(t.TRSI_PROFILES["trsi_stock"], "prior", 100.0)
+    up = [100 + i * 0.5 for i in range(30)]
+    cl = up + [up[-1] * 0.8, up[-1] * 0.62, up[-1] * 0.5]
+    rows = [[i * DAY, c, c * 1.12, c * 0.88, c, 1] for i, c in enumerate(cl)]
+    s = t.signals("trsi_stock", rows, only_last=True)[0]
+    assert 5 * s["atr"] > 0.2 * s["price"]
+    assert s["stop"] == pytest.approx(s["price"] * 0.8) and s["target"] == pytest.approx(s["price"] + 2 * s["atr"])
+    # titolo tranquillo: resta 5 ATR
+    calm = t.signals("trsi_stock", candles([100 + i * 0.5 for i in range(30)] + [110, 105, 99]), only_last=True)[0]
+    assert calm["stop"] == pytest.approx(99 - 5 * calm["atr"]) and calm["stop"] > 99 * 0.8
+    # segnali già salvati con lo stop oltre il 20%: si avvicinano all'avvio, gli altri non cambiano
+    from backend.scanner import engine
+    from backend.storage.db import DB
+    db = DB(tmp_path / "t.db")
+    monkeypatch.setattr(engine, "db", db)
+    for stop in (15.02, 50.0):
+        db.x("INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,stop,target,profile,bar) "
+             "VALUES(0,1,'MSTR','long',1,54.43,?,70.19,'trsi_stock','1D')", (stop,))
+    sc = engine.Scanner()
+    assert sc.fill_trsi_levels() == 1 and sc.fill_trsi_levels() == 0
+    a, b = db.q("SELECT stop FROM signals ORDER BY id")
+    assert a["stop"] == pytest.approx(54.43 * 0.8) and b["stop"] == 50.0
