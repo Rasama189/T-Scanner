@@ -575,17 +575,29 @@ class OkxAccount:
 
     async def _promote(self, inst_id: str, sl, tp, attached_cl: str):
         """Dopo l'esecuzione: SL/TP di posizione con i prezzi dell'ordine, poi via quelli agganciati (mai scoperti).
-        Se quello agganciato copre già tutta la posizione è lui lo SL/TP di posizione: resta com'è."""
+        Se quello agganciato copre già tutta la posizione è lui lo SL/TP di posizione: resta com'è.
+        Con un secondo ordine nella stessa direzione si tolgono anche gli agganciati degli ordini precedenti: ora
+        coprono solo una parte, e resta una posizione sola (prezzo medio) con un solo stop e un solo target."""
         try:
             await self.resync()
             if inst_id not in self.positions:
                 return
             cur_sl, cur_tp = self._current_sltp(inst_id)
-            extra = [k for k, a in self.algos.items() if a["inst"] == inst_id and a.get("cl_id") == attached_cl
-                     and not self._is_pos_sltp(a)]
+            extra = [k for k, a in self.algos.items() if a["inst"] == inst_id and not self._is_pos_sltp(a)
+                     and (a.get("cl_id") == attached_cl or self._attached_to_order(a))]
             await self._replace_position_sltp(inst_id, sl or cur_sl, tp or cur_tp, also_cancel=extra)
         except ValueError as e:
             self._emit("reject", {"inst": inst_id, "error": f"SL/TP di posizione non aggiornato: {e}"})
+        finally:
+            self._reload_soon()  # il canale non sempre manda il nuovo SL/TP e la cancellazione dei vecchi
+
+    def _attached_to_order(self, a: dict) -> bool:
+        """SL/TP che lo scanner ha agganciato a un suo ordine d'apertura (clOrdId dell'ordine + "a"), che chiude la
+        posizione. Non quelli parziali messi a mano."""
+        p = self.positions.get(a["inst"])
+        cl = a.get("cl_id") or ""
+        return bool(p and a["scanner"] and cl.endswith("a") and a["reduce_only"] and a["kind"] in ("conditional", "oco")
+                    and a["side"] == ("sell" if p["side"] == "long" else "buy"))
 
     async def on_algo_msg(self, a: dict):
         if a.get("state") == "live":

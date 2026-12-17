@@ -254,6 +254,54 @@ def test_fill_adding_to_a_position_moves_attached_sltp_onto_the_position_one():
     assert rest.posts("/api/v5/trade/order-algo") == []
 
 
+def test_second_order_same_side_leaves_one_sltp_on_the_whole_position():
+    """Secondo acquisto con SL/TP sulla stessa coppia: lo SL/TP agganciato al primo ordine copriva tutta la posizione,
+    ora ne copre solo una parte. Si mette quello di posizione intera e si tolgono entrambi gli agganciati, così
+    resta una posizione sola con un solo stop e un solo target (prima quello del primo ordine restava vivo)."""
+    rest = FakeRest()
+    acc, _ = make(rest, cap=1e9)
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=90000, tp=110000, confirmed=True))
+    cl1 = rest.posts("/api/v5/trade/order")[0][1]["clOrdId"]
+    rest.positions = [pos("long", "1")]
+    rest.algos["oco"] = [attached("att1", cl=cl1 + "a")]
+    run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "1", "clOrdId": cl1, "state": "filled", "side": "buy",
+                          "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "100000", "avgPx": "100000"}))
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=92000, tp=112000, confirmed=True))
+    cl2 = rest.posts("/api/v5/trade/order")[-1][1]["clOrdId"]
+    rest.positions = [pos("long", "2", avg="101000")]
+    rest.algos["oco"] = [attached("att1", cl=cl1 + "a"), attached("att2", cl=cl2 + "a", sl="92000", tp="112000")]
+    rest.calls.clear()
+    run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "2", "clOrdId": cl2, "state": "filled", "side": "buy",
+                          "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "102000", "avgPx": "102000"}))
+    new = rest.posts("/api/v5/trade/order-algo")
+    assert len(new) == 1 and new[0][1]["closeFraction"] == "1"
+    assert new[0][1]["slTriggerPx"] == "92000" and new[0][1]["tpTriggerPx"] == "112000"
+    order = [p for p, _ in rest.posts()]
+    assert order.index("/api/v5/trade/order-algo") < order.index("/api/v5/trade/cancel-algos")
+    cancelled = {x["algoId"] for _, b in rest.posts("/api/v5/trade/cancel-algos") for x in b}
+    assert cancelled == {"att1", "att2"}
+
+
+def test_partial_take_profit_set_by_hand_survives_a_second_order():
+    """Un TP parziale messo a mano non è agganciato a un ordine: il secondo acquisto non lo tocca."""
+    rest = FakeRest()
+    rest.positions = [pos("long", "1")]
+    rest.algos["conditional"] = [{"algoId": "part", "algoClOrdId": "", "instId": "BTC-USDT-SWAP", "side": "sell",
+                                  "ordType": "conditional", "closeFraction": "", "sz": "1", "tpTriggerPx": "120000",
+                                  "slTriggerPx": "", "reduceOnly": "true", "cTime": "1"}]
+    acc, _ = make(rest, cap=1e9)
+    run(acc.resync())
+    run(acc.place("BTC-USDT-SWAP", "buy", "market", 0.01, sl=95000, confirmed=True))
+    cl = rest.posts("/api/v5/trade/order")[0][1]["clOrdId"]
+    rest.positions = [pos("long", "2")]
+    rest.algos["oco"] = [attached("att", cl=cl + "a", sl="95000", tp="")]
+    rest.calls.clear()
+    run(acc.on_order_msg({"instId": "BTC-USDT-SWAP", "ordId": "1", "clOrdId": cl, "state": "filled", "side": "buy",
+                          "ordType": "market", "sz": "1", "fillSz": "1", "fillPx": "100000", "avgPx": "100000"}))
+    cancelled = {x["algoId"] for _, b in rest.posts("/api/v5/trade/cancel-algos") for x in b}
+    assert cancelled == {"att"}
+
+
 def test_cancel_orders_cancels_foreign_but_keeps_position_sltp():
     rest = FakeRest()
     rest.positions = [pos("long")]
