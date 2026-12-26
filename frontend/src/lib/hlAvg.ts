@@ -134,3 +134,17 @@ export function hlSignals(cs: HlSigCandle[], line: number[], dir: 1 | -1, after:
   }
   return out
 }
+
+/** Bordo esterno di più linee: la più alta (dir 1) o la più bassa (dir -1) a ogni candela. Vuoto dove ne manca una. */
+export function hlOuter(lines: number[][], dir: 1 | -1): number[] {
+  return lines[0].map((_, i) => (dir > 0 ? Math.max : Math.min)(...lines.map((s) => s[i])))
+}
+
+/** Per ogni candela la direzione dell'ultimo segnale uscito: 1 long, -1 short, 0 nessuno. */
+export function hlStates(n: number, longs: number[], shorts: number[]): number[] {
+  const out = new Array<number>(n).fill(0)
+  for (const i of longs) out[i] = 1
+  for (const i of shorts) out[i] = -1
+  for (let i = 1; i < n; i++) if (!out[i]) out[i] = out[i - 1]
+  return out
+}

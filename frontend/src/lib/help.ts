@@ -120,12 +120,12 @@ export const HELP: Record<string, Help> = {
   hlAvg: {
     title: 'Canale medio',
     kind: 'prezzo',
-    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Si possono aggiungere una seconda media dei massimi e una seconda dei minimi (50 candele all’inizio, colori più chiari), ognuna con timeframe, periodi e colore suoi, da accendere o spegnere. Le etichette LONG e SHORT segnano le rotture confermate dal volume: sopra la verde e sotto la rossa. Con “Modifica” si scelgono il timeframe (quello del grafico, la sessione dalle 00:00 UTC o uno specifico, per esempio 4h su un grafico 15m), il numero di candele X (20 all’inizio), i colori e lo spessore.',
+    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Si possono aggiungere una seconda media dei massimi e una seconda dei minimi (50 candele all’inizio, colori più chiari), ognuna con timeframe, periodi e colore suoi, da accendere o spegnere. Le etichette LONG e SHORT segnano le rotture confermate dal volume: sopra tutte le linee accese o sotto tutte. Dopo un LONG il grafico si colora di verde dalla seconda media dei massimi in su, dopo uno SHORT di rosso dalla seconda media dei minimi in giù, fino al segnale opposto. Con “Modifica” si scelgono il timeframe (quello del grafico, la sessione dalle 00:00 UTC o uno specifico, per esempio 4h su un grafico 15m), il numero di candele X (20 all’inizio), i colori e lo spessore.',
     read: [
       'Prezzo fra le due linee: si muove nella sua fascia abituale.',
       'Chiusure sopra la verde: il prezzo sta sopra la media dei massimi recenti, spinta al rialzo. Chiusure sotto la rossa: spinta al ribasso.',
-      'LONG: una candela ha chiuso sopra la verde e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
-      'SHORT: lo stesso al contrario, con una chiusura sotto la rossa; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
+      'LONG: una candela ha chiuso sopra tutte le linee accese e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
+      'SHORT: lo stesso al contrario, con una chiusura sotto tutte le linee; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
       'Seconde medie con più periodi: mostrano il canale più lento, utile per capire se la rottura va a favore del movimento più ampio.',
       'Linee che si allontanano: candele più ampie, volatilità in aumento. Linee che si avvicinano: mercato più calmo.',
     ],
