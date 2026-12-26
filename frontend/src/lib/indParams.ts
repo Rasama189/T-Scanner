@@ -134,7 +134,7 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     note: 'Predefiniti come le EMA Clouds più diffuse su TradingView: 5/12 per i ritracciamenti, 34/50 per la tendenza. Calcolate sulla chiusura, sulle candele del timeframe del grafico.',
   },
   hlAvg: {
-    title: 'Media minimi e massimi',
+    title: 'Canale medio',
     fields: [
       { key: 'hlLen', label: 'Periodi (X)', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true },
     ],
@@ -283,7 +283,7 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
     fields: [col('atColor', 'Colore della linea'), col('atLagColor', 'Colore della linea ritardata (2 candele)'), col('atUpColor', 'Riempimento e BUY in rialzo'),
       col('atDnColor', 'Riempimento e SELL in ribasso'), pctF('atFill', 'Opacità del riempimento'), width('atWidth', 'Spessore', 5)],
   },
-  hlAvg: { title: 'Media minimi e massimi', fields: [col('hlLowColor', 'Colore media dei minimi'), col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle')] },
+  hlAvg: { title: 'Canale medio', fields: [col('hlLowColor', 'Colore media dei minimi'), col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle')] },
   pivots: { title: 'Pivot swing', fields: [width('pvWidth', 'Spessore della linea', 4), { key: 'pvSize', label: 'Grandezza del triangolo', min: 2, max: 14, step: 1, suffix: 'px', int: true }] },
   footprint: {
     title: 'Footprint',

@@ -118,7 +118,7 @@ export const HELP: Record<string, Help> = {
     limits: 'Calcolata sulle candele del timeframe del grafico caricate: le prime 50 candele dello storico non hanno ancora la nuvola lenta. Non è (ancora) un profilo dello scanner: non dà segnali né avvisi.',
   },
   hlAvg: {
-    title: 'Media minimi e massimi',
+    title: 'Canale medio',
     kind: 'prezzo',
     what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Il numero di candele X (20 all’inizio), i colori e lo spessore si cambiano con “Modifica”.',
     read: [

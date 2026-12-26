@@ -1353,7 +1353,7 @@ function smaOf(cs: ChartData['candles'], n: number, val: (c: ChartData['candles'
   return out
 }
 
-/** Media minimi e massimi: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde) delle ultime X candele. */
+/** Canale medio: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde) delle ultime X candele. */
 let hlCache: { key: string; lo: number[]; hi: number[] } | null = null
 export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()

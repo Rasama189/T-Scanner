@@ -353,7 +353,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
             <C k="markers" label="Segnali, ingressi e uscite" />
             <C k="tradeMarks" label="Trade eseguiti" hint="Entry · Exit · P&L" />
             <C k="emaCloud" label="EMA cloud" hint={`${pp.ecFast1}/${pp.ecFast2} · ${pp.ecSlow1}/${pp.ecSlow2}`} />
-            <C k="hlAvg" label="Media minimi e massimi" hint={`${pp.hlLen} candele`} />
+            <C k="hlAvg" label="Canale medio" hint={`${pp.hlLen} candele`} />
             <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
             <C k="pivots" label="Pivot swing" hint={`${pp.pvLeft} · ${pp.pvRight}`} />
             <C k="ctx4h" label="Contesto 4h" hint="EMA200 · AlphaTrend" />
