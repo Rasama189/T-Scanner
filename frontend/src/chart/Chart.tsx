@@ -15,7 +15,7 @@ import { confirmRealOrder } from '../components/ConfirmOrder'
 import { ticket, useTicket } from '../lib/ticket'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
-  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawEmaCloud, drawContext4h, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
+  drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawEmaCloud, drawHlAvg, drawContext4h, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
   drawAnchoredProfiles, drawTradeMarks, type AnchoredBox, type Layers, type Mapper, type TradeMark,
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
@@ -701,6 +701,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (L.vwapBands) layer('bande VWAP', () => drawVwapBands(gu, d, m))
       if (L.prevDay) layer('livelli di ieri', () => drawPrevDay(gu, d, m))
       if (L.emaCloud) layer('EMA cloud', () => drawEmaCloud(gu, d, m))
+      if (L.hlAvg) layer('media minimi e massimi', () => drawHlAvg(gu, d, m))
       if (L.alphaTrend) layer('AlphaTrend', () => drawAlphaTrend(gu, d, m))
       if (L.pivots) layer('pivot', () => drawPivots(go, d, m))
       if (L.liquidations) layer('liquidazioni', () => drawLiquidations(go, d, m))

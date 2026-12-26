@@ -44,6 +44,7 @@ export interface Layers {
   prevDay: boolean
   alphaTrend: boolean
   emaCloud: boolean
+  hlAvg: boolean
   ctx4h: boolean
   pivots: boolean
 }
@@ -1338,6 +1339,53 @@ export function drawEmaCloud(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   }
   if (p.ecShowSlow) cloud(e[0], e[1], p.ecSlowFill / 100)
   if (p.ecShowFast) cloud(e[2], e[3], p.ecFastFill / 100)
+}
+
+/** Media semplice di `val` sulle ultime n candele, compresa quella in corso; NaN finché non ce ne sono n. */
+function smaOf(cs: ChartData['candles'], n: number, val: (c: ChartData['candles'][number]) => number): number[] {
+  const out = new Array<number>(cs.length).fill(NaN)
+  let sum = 0
+  for (let i = 0; i < cs.length; i++) {
+    sum += val(cs[i])
+    if (i >= n) sum -= val(cs[i - n])
+    if (i >= n - 1) out[i] = sum / n
+  }
+  return out
+}
+
+/** Media minimi e massimi: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde) delle ultime X candele. */
+let hlCache: { key: string; lo: number[]; hi: number[] } | null = null
+export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const p = P()
+  const cs = d.candles
+  const n = Math.max(1, Math.round(p.hlLen))
+  if (cs.length < n) return
+  const last = cs[cs.length - 1]
+  const key = `${d.inst}|${d.barMs}|${cs.length}|${cs[0].ts}|${last.ts}|${last.h}|${last.l}|${n}`
+  if (!hlCache || hlCache.key !== key) hlCache = { key, lo: smaOf(cs, n, (c) => c.l), hi: smaOf(cs, n, (c) => c.h) }
+  const line = (s: number[], color: string) => {
+    g.beginPath()
+    let pen = false
+    for (let i = 0; i < cs.length; i++) {
+      if (cs[i].ts < m.from - d.barMs * 2 || cs[i].ts > m.to + d.barMs) continue
+      const x = m.x(cs[i].ts)
+      const y = isNaN(s[i]) ? null : m.y(s[i])
+      if (x == null || y == null) {
+        pen = false
+        continue
+      }
+      if (pen) g.lineTo(x, y)
+      else g.moveTo(x, y)
+      pen = true
+    }
+    g.strokeStyle = color + '0.95)'
+    g.stroke()
+  }
+  g.lineWidth = p.hlWidth
+  g.setLineDash(dashOf(p.hlStyle))
+  line(hlCache.lo, pcol('hlLowColor'))
+  line(hlCache.hi, pcol('hlHighColor'))
+  g.setLineDash([])
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,
