@@ -105,3 +105,32 @@ export function hlClosed(cs: HlCandle[], B: number, T: number, n: number, bars: 
   }
   return out
 }
+
+export interface HlSigCandle { c: number; vol: number; confirm: boolean }
+
+/** Segnali del canale. dir 1 = long: la candela chiude sopra `line` (media dei massimi) mentre la precedente no;
+ * dir -1 = short: chiude sotto `line` (media dei minimi). Su quella candela di rottura o su una delle `after` successive
+ * il volume supera `mult` volte la media delle `volN` candele prima di lei. Conta la prima candela che lo fa, una per
+ * rottura; se il prezzo richiude dall'altra parte della linea la rottura è finita.
+ * Solo candele chiuse: un segnale comparso non sparisce. Dà gli indici delle candele. */
+export function hlSignals(cs: HlSigCandle[], line: number[], dir: 1 | -1, after: number, volN: number, mult: number): number[] {
+  const out: number[] = []
+  let sum = 0 // volume delle volN candele prima di i
+  let left = 0 // candele in cui la rottura vale ancora, compresa questa
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i]
+    if (!c.confirm) break
+    const broken = (c.c - line[i]) * dir > 0
+    if (!broken) left = 0
+    else if (i && (cs[i - 1].c - line[i - 1]) * dir <= 0) left = after + 1
+    if (left > 0) {
+      if (i >= volN && c.vol > (sum / volN) * mult) {
+        out.push(i)
+        left = 0
+      } else left--
+    }
+    sum += c.vol
+    if (i >= volN) sum -= cs[i - volN].vol
+  }
+  return out
+}

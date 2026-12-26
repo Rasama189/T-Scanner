@@ -1,6 +1,6 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
-import { firstFull, fromChart, hlClosed, hlHigher, hlSession, type HlBar, type HlLines } from '../lib/hlAvg'
+import { firstFull, fromChart, hlClosed, hlHigher, hlSignals, hlSession, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import { tfBars, type ChartData } from '../lib/chartData'
 import {
@@ -1358,7 +1358,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   let bars: HlBar[] = []
   if (!session && T !== B) {
     const f0 = firstFull(cs, T)
-    bars = chartBars ? tfBars(d, T, f0 - (n - 1) * T, f0) : tfBars(d, T, Math.max(m.from, cs[0].ts) - n * T, null)
+    bars = chartBars ? tfBars(d, T, f0 - (n - 1) * T, f0) : tfBars(d, T, Math.max(m.from - (p.hlSig || p.hlSigS ? p.hlSigAfter + 2 : 0) * B, cs[0].ts) - n * T, null)
   }
   const last = cs[cs.length - 1]
   const key = [d.inst, B, cs.length, cs[0].ts, last.ts, last.h, last.l, n, p.hlTf, bars.length, bars[0]?.[0], bars[bars.length - 1]?.[0]].join('|')
@@ -1389,6 +1389,32 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   line(hlCache.r.lo, pcol('hlLowColor'))
   line(hlCache.r.hi, pcol('hlHighColor'))
   g.setLineDash([])
+  g.font = '700 9.5px Archivo'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  // etichette: LONG sotto il minimo della candela, SHORT sopra il massimo, con la punta verso la candela
+  const labels = (dir: 1 | -1, line: number[], text: string, w: number, color: string) => {
+    for (const i of hlSignals(cs, line, dir, Math.round(p.hlSigAfter), Math.max(1, Math.round(p.hlVolLen)), p.hlVolMult)) {
+      if (cs[i].ts < m.from - B || cs[i].ts > m.to + B) continue
+      const x = m.x(cs[i].ts)
+      const yc = m.y(dir > 0 ? cs[i].l : cs[i].h)
+      if (x == null || yc == null) continue
+      const y = yc + 17 * dir
+      g.fillStyle = color + '0.95)'
+      g.beginPath()
+      g.roundRect(x - w / 2, y - 7, w, 14, 3)
+      g.fill()
+      g.beginPath()
+      g.moveTo(x - 4, y - 7 * dir)
+      g.lineTo(x, y - 11 * dir)
+      g.lineTo(x + 4, y - 7 * dir)
+      g.fill()
+      g.fillStyle = '#0b0a09'
+      g.fillText(text, x, y + 0.5)
+    }
+  }
+  if (p.hlSig) labels(1, hlCache.r.hi, 'LONG', 34, pcol('hlHighColor'))
+  if (p.hlSigS) labels(-1, hlCache.r.lo, 'SHORT', 40, pcol('hlLowColor'))
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

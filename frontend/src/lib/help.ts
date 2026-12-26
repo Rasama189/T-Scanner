@@ -120,17 +120,19 @@ export const HELP: Record<string, Help> = {
   hlAvg: {
     title: 'Canale medio',
     kind: 'prezzo',
-    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Con “Modifica” si scelgono il timeframe (quello del grafico, la sessione dalle 00:00 UTC o uno specifico, per esempio 4h su un grafico 15m), il numero di candele X (20 all’inizio), i colori e lo spessore.',
+    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Le etichette LONG e SHORT segnano le rotture confermate dal volume: sopra la verde e sotto la rossa. Con “Modifica” si scelgono il timeframe (quello del grafico, la sessione dalle 00:00 UTC o uno specifico, per esempio 4h su un grafico 15m), il numero di candele X (20 all’inizio), i colori e lo spessore.',
     read: [
       'Prezzo fra le due linee: si muove nella sua fascia abituale.',
       'Chiusure sopra la verde: il prezzo sta sopra la media dei massimi recenti, spinta al rialzo. Chiusure sotto la rossa: spinta al ribasso.',
+      'LONG: una candela ha chiuso sopra la verde e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
+      'SHORT: lo stesso al contrario, con una chiusura sotto la rossa; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
       'Linee che si allontanano: candele più ampie, volatilità in aumento. Linee che si avvicinano: mercato più calmo.',
     ],
     use: [
       'X piccolo segue il prezzo da vicino e dà più incroci; X grande è più lento e più stabile.',
       'In tendenza la linea opposta al movimento (la rossa se si sale, la verde se si scende) si può guardare come zona di ritracciamento.',
     ],
-    limits: 'La media comprende la candela in corso, quindi l’ultimo punto si muove finché la candela non chiude. Con un timeframe più corto di quello del grafico contano solo le candele chiuse. Con “Sessione” X non si usa e la linea riparte ogni giorno. Non è un profilo dello scanner: non dà segnali né avvisi.',
+    limits: 'La media comprende la candela in corso, quindi l’ultimo punto si muove finché la candela non chiude. Con un timeframe più corto di quello del grafico contano solo le candele chiuse. Con “Sessione” X non si usa e la linea riparte ogni giorno. LONG e SHORT compaiono a candela chiusa, solo sul grafico: non sono un profilo dello scanner, non mandano avvisi e non sono stati provati sullo storico.',
   },
   alphaTrend: {
     title: 'AlphaTrend',

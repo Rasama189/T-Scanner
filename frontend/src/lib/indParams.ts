@@ -28,6 +28,11 @@ interface BaseParams {
   ecSlow2: number
   hlLen: number
   hlTf: number
+  hlSig: number
+  hlSigS: number
+  hlSigAfter: number
+  hlVolLen: number
+  hlVolMult: number
   atNoVol: number
   atSignals: number
   lvnPct: number
@@ -89,7 +94,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -150,8 +155,13 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     fields: [
       { key: 'hlTf', label: 'Timeframe', hint: 'Su quali candele si calcola', min: -1, max: 1440, step: 1, int: true, select: true, options: HL_TFS },
       { key: 'hlLen', label: 'Periodi (X)', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true, when: (p) => p.hlTf !== HL_SESSION },
+      { key: 'hlSig', label: 'Mostra il segnale LONG', min: 0, max: 1, step: 1, bool: true, section: { title: 'Segnali di rottura' } },
+      { key: 'hlSigS', label: 'Mostra il segnale SHORT', min: 0, max: 1, step: 1, bool: true },
+      { key: 'hlSigAfter', label: 'Candele dopo la rottura', hint: 'Entro quante candele deve arrivare il volume (0 = solo quella di rottura)', min: 0, max: 200, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
+      { key: 'hlVolLen', label: 'Periodi del volume medio', hint: 'Candele prima di quella controllata', min: 1, max: 500, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
+      { key: 'hlVolMult', label: 'Volume minimo', hint: 'Volte il volume medio', min: 1, max: 20, step: 0.1, suffix: '×', when: (p) => !!(p.hlSig || p.hlSigS) },
     ],
-    note: 'Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
+    note: 'LONG: una candela chiude sopra la linea verde e, su quella o entro le candele indicate, il volume supera quello medio mentre il prezzo è ancora sopra. SHORT: lo stesso sotto la linea rossa. Un solo segnale per rottura, a candela chiusa. Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
   },
   alphaTrend: {
     title: 'AlphaTrend',
@@ -296,7 +306,7 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
     fields: [col('atColor', 'Colore della linea'), col('atLagColor', 'Colore della linea ritardata (2 candele)'), col('atUpColor', 'Riempimento e BUY in rialzo'),
       col('atDnColor', 'Riempimento e SELL in ribasso'), pctF('atFill', 'Opacità del riempimento'), width('atWidth', 'Spessore', 5)],
   },
-  hlAvg: { title: 'Canale medio', fields: [col('hlLowColor', 'Colore media dei minimi'), col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle')] },
+  hlAvg: { title: 'Canale medio', fields: [{ ...col('hlLowColor', 'Colore media dei minimi'), section: { title: 'Aspetto' } }, col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle')] },
   pivots: { title: 'Pivot swing', fields: [width('pvWidth', 'Spessore della linea', 4), { key: 'pvSize', label: 'Grandezza del triangolo', min: 2, max: 14, step: 1, suffix: 'px', int: true }] },
   footprint: {
     title: 'Footprint',
