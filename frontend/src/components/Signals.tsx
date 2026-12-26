@@ -4,7 +4,7 @@ import { select, setState, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
 import { compact, hhmm, ddhhmm, pct, px, shortInst } from '../lib/format'
 import type { Signal, SoldiersProfile, TrendProfile } from '../lib/types'
-import { LEVEL_PROFILES, PROFILES, isTrsi, profileShort, type ProfileId } from '../lib/profiles'
+import { LEVEL_PROFILES, PROFILES, isTrsi, profileShort, trailsWithTarget, type ProfileId } from '../lib/profiles'
 import { Ctx4h, Dir, FavStar, Seg, Tick, useNow } from './ui'
 import { FavoritesList } from './Favorites'
 import { InPosition } from './InPosition'
@@ -164,7 +164,7 @@ function SignalRow({ s, active }: { s: Signal; active: boolean }) {
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> mobile
             </span>
           ) : trend && s.stop != null && s.target != null ? (
-            <span className="num faint sig-shrink" title={`Stop ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
+            <span className="num faint sig-shrink" title={`${trailsWithTarget(s.profile) ? 'Stop mobile iniziale' : 'Stop'} ${px(s.stop, tick)} · target ${px(s.target, tick)}`}>
               <span className="down">{pct((s.stop - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span> / <span className="up">{pct((s.target - s.price) / s.price * (s.side === 'long' ? 1 : -1), 1)}</span>
             </span>
           ) : (

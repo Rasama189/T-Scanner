@@ -172,5 +172,32 @@ def test_alphatrend_4h_profile_matches_backtest():
     sigs = {s["ts"]: s for s in pr.lib_signals("alphatrend_4h", cs)}
     r = run_instrument("X", cs, pr.lib_params("alphatrend_4h"))
     assert r["trades"] and all(t["entry_ts"] - 4 * H1 in sigs for t in r["trades"])
-    for s in sigs.values():  # stop mobile: niente target, stop iniziale a 4 ATR
-        assert s["target"] is None and abs(abs(s["price"] - s["stop"]) - 4 * s["atr"]) < 1e-9 * s["price"]
+    for s in sigs.values():  # stop mobile iniziale a 4 ATR, target a 8 ATR dal lato opposto
+        d = 1 if s["side"] == "long" else -1
+        assert d * (s["price"] - s["stop"]) == pytest.approx(4 * s["atr"])
+        assert d * (s["target"] - s["price"]) == pytest.approx(8 * s["atr"])
+    hit = [t for t in r["trades"] if t["reason"] == "target"]
+    assert hit and all(t["exit_px"] == pytest.approx(sigs[t["entry_ts"] - 4 * H1]["target"]) for t in hit)
+    assert any(t["reason"] == "stop mobile" for t in r["trades"])  # lo stop mobile resta attivo
+
+
+def test_alphatrend_4h_stop_trails_with_a_target_and_old_signals_get_one(monkeypatch, tmp_path):
+    from backend.scanner import engine
+    from backend.storage.db import DB
+    db = DB(tmp_path / "t.db")
+    monkeypatch.setattr(engine, "db", db)
+    monkeypatch.setattr(engine.hub, "push", lambda *a, **k: None)
+    sc = engine.Scanner()
+    for side, stop, target in (("long", 90, None), ("short", 110, None), ("long", 90, 115), ("short", 160, None)):  # l'ultimo: 2R sotto zero, resta senza
+        db.x("INSERT INTO signals(ts,close_ts,inst,side,confirmed,price,stop,target,profile,bar) "
+             "VALUES(0,1,?,?,1,100,?,?,'alphatrend_4h','4H')", (f"{side}{target}", side, stop, target))
+    assert sc.fill_trail_targets() == 2 and sc.fill_trail_targets() == 0
+    assert [r["target"] for r in db.q("SELECT target FROM signals ORDER BY id")] == [120, 80, 115, None]
+    # posizione seguita con target: lo stop sale a ogni chiusura delle 4 ore, il target non si muove
+    h4 = [[float(i * 4 * H1), 100 + i, 101 + i, 99 + i, 100 + i, 1.0] for i in range(40)]
+    sc.h4["X"] = h4
+    db.x("INSERT INTO tracked(inst,side,entry_px,entry_ts,candle_ts,paper_pos,real_pos,profile,stop,target,status) "
+         "VALUES('X','long',120,?,0,0,0,'alphatrend_4h',110,200,'open')", (20 * 4 * H1,))
+    sc.update_trails_bar(int(h4[-1][0]), "4H")
+    t = db.q("SELECT stop, target FROM tracked")[0]
+    assert 110 < t["stop"] < 140 and t["target"] == 200

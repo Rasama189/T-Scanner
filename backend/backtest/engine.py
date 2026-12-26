@@ -7,7 +7,8 @@ incrocio EMA/VWAP con conferma in chiusura. Esecuzione:
 - uscite: chiusura oltre l'EMA (regola attuale), chiusura oltre il VWAP, stop/target in multipli di ATR
   (se nella stessa candela vengono toccati entrambi conta lo stop: ipotesi prudente; un gap oltre lo stop si
   esegue all'apertura), oppure stop mobile "chandelier" (trail): stop iniziale a trail_atr × ATR dall'ingresso,
-  poi a ogni chiusura trail_atr × ATR dall'estremo favorevole raggiunto, mai a sfavore (uscita del profilo Trend 1h);
+  poi a ogni chiusura trail_atr × ATR dall'estremo favorevole raggiunto, mai a sfavore (uscita del profilo Trend 1h),
+  con un target fisso facoltativo a trail_target × ATR (profilo AlphaTrend 4h);
 - commissione applicata su ingresso e uscita; niente slippage né funding;
 - leva (x1–x10, margine isolato): rendimenti in % del margine = movimento del prezzo × leva; se il prezzo tocca il
   prezzo di liquidazione (movimento contrario di 1/leva meno il margine di mantenimento) il margine è perso (−100%).
@@ -41,6 +42,7 @@ class Params:
     atr_stop: float = 1.5
     atr_target: float = 3.0
     trail_atr: float = 2.0  # uscita "trail": distanza dello stop mobile in multipli di ATR(14)
+    trail_target: float = 0.0  # uscita "trail": target fisso in multipli di ATR(14) dall'ingresso (0 = nessuno)
     max_bars: int = 0  # uscita a tempo dopo N candele (0 = no)
     fee_pct: float = 0.05  # per lato, in percentuale
     # filtri (0 / False / None = spento)
@@ -95,6 +97,7 @@ class Params:
         p.fee_pct = max(0.0, float(p.fee_pct))
         p.atr_stop, p.atr_target = max(0.1, float(p.atr_stop)), max(0.1, float(p.atr_target))
         p.trail_atr = max(0.1, min(20.0, float(p.trail_atr)))
+        p.trail_target = max(0.0, min(100.0, float(p.trail_target or 0)))
         p.rvol_min, p.atr_min_pct = max(0.0, float(p.rvol_min or 0)), max(0.0, float(p.atr_min_pct or 0))
         p.leverage = max(1.0, min(10.0, float(p.leverage or 1)))
         p.mmr_pct = max(0.0, min(5.0, float(p.mmr_pct)))
@@ -139,6 +142,12 @@ def atr_series(candles: list[list[float]], n: int = 14) -> list[float]:
         a = sum(tr[-n:]) / n if math.isnan(a) else (a * (n - 1) + t) / n
         out.append(a)
     return out
+
+
+def trail_target(price: float, side: int, atr: float, mult: float) -> float | None:
+    """Target fisso dell'uscita "trail" a mult × ATR dal prezzo; None se spento o se per uno short finirebbe sotto zero."""
+    t = price + side * mult * atr
+    return t if mult and t > 0 else None
 
 
 def rvol_series(candles: list[list[float]], n: int = 20) -> list[float]:
@@ -372,6 +381,7 @@ def run_instrument(inst: str, candles: list[list[float]], p: Params, start_ts: i
             stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
         elif p.exit == "trail":
             stop = c - side * p.trail_atr * a
+            target = trail_target(c, side, a, p.trail_target)
         elif p.exit == "levels":
             stop, target = lv[1], lv[2]
         elif p.exit == "pattern":

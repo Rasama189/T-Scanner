@@ -13,7 +13,7 @@ import time
 
 from backend.config import config, passes_min_vol
 from backend.hub import hub
-from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, aggregate_15m,
+from backend.scanner.profiles import (H1, LEVEL_PROFILES, LIB_PROFILES, M15, PROFILES, TRAIL_LABEL, TRAIL_PROFILES, aggregate_15m,
                                       aggregate_hour, lib_params, lib_signals, soldiers_signals, stop_target_hit,
                                       trail_stop, trend_params, trend_signals, with_orderflow)
 from backend.scanner import context as ctx4
@@ -69,6 +69,8 @@ class Scanner:
     async def warm(self, insts: list[str]):
         self.warm_total += len(insts)
         self._push_status()
+        if self.fill_trail_targets():
+            hub.push("active", self.signals(active_only=True))
 
         async def one(inst):
             async with self._warm_sem:
@@ -138,6 +140,24 @@ class Scanner:
         if self.fill_trsi_levels():
             hub.push("active", self.signals(active_only=True))
         await self.warm_h4(insts)
+
+    def fill_trail_targets(self) -> int:
+        """Target sui segnali salvati prima che il profilo a stop mobile lo avesse (AlphaTrend 4h, 26/12/2026): lo stop
+        salvato è a trail_atr × ATR dal prezzo, quindi il target è a trail_target / trail_atr volte quella distanza.
+        Le posizioni già seguite non si toccano."""
+        n = 0
+        for pid in TRAIL_PROFILES:
+            p = lib_params(pid)
+            if not p.trail_target:
+                continue
+            for r in db.q("SELECT id, price, stop FROM signals WHERE profile=? AND target IS NULL AND stop IS NOT NULL", (pid,)):
+                target = r["price"] + (r["price"] - r["stop"]) * p.trail_target / p.trail_atr
+                if target > 0:
+                    db.x("UPDATE signals SET target=? WHERE id=?", (target, r["id"]))
+                    n += 1
+        if n:
+            log.info("target aggiunto a %d segnali a stop mobile", n)
+        return n
 
     def fill_trsi_levels(self) -> int:
         """Stop e target sui segnali Triple RSI azioni salvati prima che il profilo li avesse (15/12/2026). Le posizioni
@@ -593,7 +613,7 @@ class Scanner:
         if not mults or store is None:
             return
         rows = db.q(f"""SELECT * FROM tracked WHERE status='open' AND exit_signal_ts IS NULL
-                       AND profile IN ({",".join("?" * len(mults))}) AND stop IS NOT NULL AND target IS NULL""", tuple(mults))
+                       AND profile IN ({",".join("?" * len(mults))}) AND stop IS NOT NULL""", tuple(mults))
         moved = False
         for t in rows:
             h = store.get(t["inst"])
@@ -774,7 +794,7 @@ class Scanner:
                 # stop (fisso o mobile) e target controllati su ogni candela 3m chiusa dopo quella dell'ingresso
                 if c[0] >= (t["entry_ts"] // BAR) * BAR + BAR:
                     hit = stop_target_hit(t["side"], t["stop"], t.get("target"), c[1], c[2], c[3],
-                                          TRAIL_LABEL if t.get("target") is None or (
+                                          TRAIL_LABEL if t.get("target") is None or t["profile"] in TRAIL_PROFILES or (
                                               trsi.TRSI_PROFILES.get(t.get("profile"), {}).get("trail_atr")) else "stop")
             elif t.get("profile") in trsi.TRSI_PROFILES:
                 hit = None  # uscita sull'RSI giornaliero (check_day_exits)

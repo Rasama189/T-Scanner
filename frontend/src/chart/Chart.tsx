@@ -1,6 +1,6 @@
 import { P, pcol, type IndParams } from '../lib/indParams'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { profileShort } from '../lib/profiles'
+import { profileShort, trailsWithTarget } from '../lib/profiles'
 import {
   CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Logical, type Time, type UTCTimestamp,
@@ -531,7 +531,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       staticLines.current.push(mk(t.entry_px, 'rgba(179,169,145,0.9)', LineStyle.LargeDashed, `Seguita ${t.side === 'long' ? 'L' : 'S'}`))
     }
     // stop (fisso o mobile) e target suggeriti dal profilo Trend 1h: della posizione seguita (se non c'è già la
-    // posizione paper con i suoi livelli) oppure del segnale attivo su questa coppia. Con lo stop mobile non c'è target.
+    // posizione paper con i suoi livelli) oppure del segnale attivo su questa coppia. Con lo stop mobile il target può mancare.
     if (!replay) {
       const own = tracked.find((t) => t.inst === inst && t.stop != null)
       const sig = active.find((x) => x.inst === inst && x.stop != null)
@@ -541,11 +541,13 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (show) {
         const tf = profileShort(src.profile) ?? '1h'
         const label = own ? `seguita ${tf}` : `segnale ${tf} ${src.side === 'long' ? 'L' : 'S'}`
-        staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `${trail || src.profile === 'trsi_crypto' ? 'SL mobile' : 'SL'} ${label}`))
+        staticLines.current.push(mk(src.stop!, 'rgba(240,93,70,0.8)', LineStyle.LargeDashed, `${trail || trailsWithTarget(src.profile) ? 'SL mobile' : 'SL'} ${label}`))
         if (!trail) staticLines.current.push(mk(src.target!, 'rgba(92,201,138,0.8)', LineStyle.LargeDashed, `TP ${label}`))
       }
-      // la scala dei prezzi si allarga per far stare in vista stop e target suggeriti
-      const lv = show ? (trail ? [src.stop!] : [src.stop!, src.target!]) : []
+      // la scala dei prezzi si allarga per far stare in vista stop e target suggeriti; il target dell'AlphaTrend 4h è
+      // lontano (spesso 20-35%) e sotto l'ora schiaccerebbe le candele: lì la linea c'è ma la scala non la insegue
+      const far = src?.profile === 'alphatrend_4h' && d.barMs < 3_600_000
+      const lv = show ? (trail || far ? [src.stop!] : [src.stop!, src.target!]) : []
       a.candles.applyOptions({
         autoscaleInfoProvider: (orig: () => any) => {
           const r = orig()

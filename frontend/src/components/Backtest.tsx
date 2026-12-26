@@ -27,6 +27,7 @@ interface Form {
   atr_stop: number
   atr_target: number
   trail_atr: number
+  trail_target: number
   max_bars: number
   fee_pct: number | null
   rvol_min: number
@@ -43,7 +44,7 @@ interface Form {
 
 const DEFAULT: Form = {
   universe: 'chart', top: 10, list: '', days: 30, bar: '3m', ema_len: 9, confirm: true, sides: 'both', exit: 'ema',
-  atr_stop: 1.5, atr_target: 3, trail_atr: 2, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
+  atr_stop: 1.5, atr_target: 3, trail_atr: 2, trail_target: 0, max_bars: 0, fee_pct: null, rvol_min: 0, trend_len: 0, vwap_slope: false,
   atr_min_pct: 0, hours: false, hour_from: 13, hour_to: 21, mtf: 'off', leverage: 1, margin_pct: 100,
   entry: 'ema_vwap', body_atr: 0.5, wick_max: 0.35, context: 'none', r_target: 2, sp: {},
 }
@@ -96,7 +97,7 @@ export function Backtest() {
     }
     const params = {
       bar: f.bar, ema_len: f.ema_len, confirm: f.confirm, sides: f.sides, exit: f.exit, atr_stop: f.atr_stop,
-      atr_target: f.atr_target, trail_atr: f.trail_atr, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
+      atr_target: f.atr_target, trail_atr: f.trail_atr, trail_target: f.trail_target, max_bars: f.max_bars, fee_pct: fee, rvol_min: f.rvol_min, trend_len: f.trend_len,
       vwap_slope: f.vwap_slope, atr_min_pct: f.atr_min_pct, mtf: f.mtf, leverage: f.leverage, margin_pct: f.margin_pct,
       entry: f.entry, body_atr: f.body_atr, wick_max: f.wick_max, context: f.context, r_target: f.r_target,
       sp: isStrategy(f.entry) ? spOf(f, f.entry) : {},
@@ -205,7 +206,10 @@ export function Backtest() {
                 <Field label="Target × rischio" hint="Stop oltre le tre candele del segnale"><NumIn value={f.r_target} step={0.5} onChange={(v) => set('r_target', v)} /></Field>
               )}
               {f.exit === 'trail' && (
-                <Field label="Stop mobile × ATR" hint="Profilo Trend 1h: 2"><NumIn value={f.trail_atr} step={0.25} onChange={(v) => set('trail_atr', v)} /></Field>
+                <div className="bt-two">
+                  <Field label="Stop mobile × ATR" hint="Trend 1h: 2 · AlphaTrend 4h: 4"><NumIn value={f.trail_atr} step={0.25} onChange={(v) => set('trail_atr', v)} /></Field>
+                  <Field label="Target × ATR" hint="0 = nessuno · AlphaTrend 4h: 8"><NumIn value={f.trail_target} step={0.5} onChange={(v) => set('trail_target', v)} /></Field>
+                </div>
               )}
               {f.exit === 'atr' && (
                 <div className="bt-two">

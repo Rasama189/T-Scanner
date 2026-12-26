@@ -135,7 +135,7 @@ export const HELP: Record<string, Help> = {
       'Solo long funziona nei mercati in salita e crolla in quelli in discesa: nel test vinceva fino a metà 2025 e perdeva dopo.',
       'Sulle azioni OKX (storico di meno di un anno) nessuna variante ha retto con continuità.',
     ],
-    limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR), non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
+    limits: 'Il profilo AlphaTrend 4h dello scanner usa la variante migliore del test (moltiplicatore 1,0, periodo 42, EMA200, stop mobile a 4 ATR) con in più un target a 8 ATR, che nel test non cambia il risultato medio; non i parametri del grafico: quelli del grafico si cambiano con “Modifica” e servono solo a guardare. Calcolato sulle candele OKX del timeframe del grafico: piccole differenze da TradingView sono possibili all’inizio dello storico caricato, finché la linea non si è assestata.',
   },
   ctx4h: {
     title: 'Contesto 4h',

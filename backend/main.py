@@ -480,8 +480,8 @@ async def cmd_enter(inst: str, side: str, entry_px: float, entry_ts: int | None 
     if paper_usd:
         tk = market.tickers.get(inst) or {"last": entry_px}
         qty = float(paper_usd) / tk["last"]
-        # segnale con stop e target (Trend 1h): li porta anche sulla posizione paper; con lo stop mobile non c'è
-        # target e lo stop loss paper segue lo stop a ogni chiusura dell'ora (scanner.update_trails)
+        # segnale con stop e target (Trend 1h): li porta anche sulla posizione paper; con lo stop mobile il
+        # target può mancare e lo stop loss paper segue lo stop a ogni chiusura dell'ora (scanner.update_trails)
         sl = t.get("stop") if t.get("profile") in LEVEL_PROFILES else None
         tp = t.get("target") if t.get("profile") in LEVEL_PROFILES else None
         if sl is not None:

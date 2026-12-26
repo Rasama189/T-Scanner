@@ -25,8 +25,8 @@ export const LIB_PROFILES: { id: string; name: string; short: string; pill: stri
   },
   {
     id: 'alphatrend_4h', name: 'AlphaTrend 4h', short: 'AT 4h', pill: 'AlphaTrend 4h',
-    desc: 'AlphaTrend (moltiplicatore 1,0, periodo 42, MFI) sulle candele da 4 ore, solo sulle 100 crypto più scambiate nelle 24 ore. Long al BUY e short al SELL, solo dal lato giusto dell’EMA200. Uscita con stop mobile: parte a 4×ATR(14) dall’ingresso e a ogni chiusura delle 4 ore segue il massimo (long) o il minimo (short) raggiunto, mai all’indietro.',
-    stats: { robust: true, is: 'PF 1,35 su 3810 trade (tutte le crypto OKX, dic 2024 – dic 2025)', oos: 'PF 1,30 su 4926 trade (2026), win 40%, 7 trimestri su 8 e 170 crypto su 270 in utile; funding escluso' },
+    desc: 'AlphaTrend (moltiplicatore 1,0, periodo 42, MFI) sulle candele da 4 ore, solo sulle 100 crypto più scambiate nelle 24 ore. Long al BUY e short al SELL, solo dal lato giusto dell’EMA200. Uscita con stop mobile: parte a 4×ATR(14) dall’ingresso e a ogni chiusura delle 4 ore segue il massimo (long) o il minimo (short) raggiunto, mai all’indietro. Target a 8×ATR, cioè 2 volte il rischio: lo raggiunge circa un trade su 7, gli altri escono sullo stop mobile. Un target più vicino nel test peggiorava la strategia.',
+    stats: { robust: true, is: 'PF 1,35 su 3810 trade (tutte le crypto OKX, dic 2024 – dic 2025)', oos: 'PF 1,30 su 4926 trade (2026), win 40%, 7 trimestri su 8 e 170 crypto su 270 in utile; funding escluso. Numeri senza target: con il target a 8 ATR il risultato medio è lo stesso (169 crypto, 2022–26, costi doppi: PF 1,19 contro 1,16)' },
   },
 ]
 
@@ -60,6 +60,8 @@ export const PROFILES: { id: ProfileId; name: string; short: string; desc: strin
 
 /** Profili con regole d'uscita proprie (stop, target, RSI), controllate dallo scanner. */
 export const LEVEL_PROFILES = ['trend_1h', 'soldiers_15m', ...LIB_PROFILES.map((p) => p.id), ...TRSI_PROFILES.map((p) => p.id)]
+/** Profili con lo stop mobile anche quando il segnale ha un target. */
+export const trailsWithTarget = (id?: string) => id === 'trsi_crypto' || id === 'alphatrend_4h'
 export const isTrsi = (id?: string) => !!id && id.startsWith('trsi_')
 export const profileShort = (id?: string) => PROFILES.find((p) => p.id === id)?.short
 
@@ -76,9 +78,9 @@ export function exitText(t: Tracked): string {
 }
 
 /** Livelli del Trend 1h in breve: stop mobile, oppure stop e target fissi. */
-export function levelsText(t: Pick<Tracked, 'stop' | 'target'>): string {
+export function levelsText(t: Pick<Tracked, 'profile' | 'stop' | 'target'>): string {
   if (t.stop == null) return 'uscita sull’RSI giornaliero'
-  return t.target == null ? `stop mobile ${px(t.stop)}` : `stop ${px(t.stop)} · target ${px(t.target)}`
+  return t.target == null ? `stop mobile ${px(t.stop)}` : `${trailsWithTarget(t.profile) ? 'stop mobile' : 'stop'} ${px(t.stop)} · target ${px(t.target)}`
 }
 
 /** Cosa fa lo scanner dopo "Entrato" su questa posizione. */
@@ -90,6 +92,9 @@ export function exitRule(t: Pick<Tracked, 'profile' | 'stop' | 'target'>): strin
   }
   if (t.profile === 'trsi_crypto' && t.stop != null) {
     return `Ti avviso al target (${px(t.target)}), allo stop mobile (${px(t.stop)}, lo alzo a ogni chiusura del giorno) o quando l’RSI(3) chiude sopra 70.`
+  }
+  if (t.profile === 'alphatrend_4h' && t.stop != null && t.target != null) {
+    return `Ti avviso al target (${px(t.target)}) o allo stop mobile (${px(t.stop)}, lo avvicino a ogni chiusura delle 4 ore).`
   }
   if (t.profile && LEVEL_PROFILES.includes(t.profile) && t.stop != null) {
     return t.target == null

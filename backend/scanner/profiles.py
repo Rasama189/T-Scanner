@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 
 from backend.backtest import strategies as lib
-from backend.backtest.engine import BAR_MS, Params, atr_series, build_filter, rvol_series, soldiers_side
+from backend.backtest.engine import BAR_MS, Params, atr_series, build_filter, rvol_series, soldiers_side, trail_target
 from backend.indicators.core import DAY_MS, crossover, crossunder, ema_series, vwap_series
 from backend.scanner.triple_rsi import TRSI_PROFILES
 
@@ -55,8 +55,11 @@ LIB_PROFILES: dict[str, dict] = {
     # dicembre 2024 (selezione fino al 2025Q4): PF 1,35 -> 1,30 in verifica, 7 trimestri su 8 in utile, varianti vicine
     # (moltiplicatore 0,5-1,5) uguali. Solo le 100 crypto più scambiate (slittamento e funding pesano sulle piccole);
     # le azioni OKX nel test non reggevano.
+    # Target a 8 ATR (2 volte il rischio) dal 2026-12-26, lo stop mobile resta: su 169 crypto 2022-2026, costi 0,10% per
+    # lato, guadagno medio +0,068 R contro +0,069 senza target (PF 1,19 / 1,16) e uguale in ogni periodo; lo tocca il 14%
+    # dei trade. Più vicino peggiora (2 ATR +0,013 R, 4 ATR +0,043, 6 ATR +0,058), più lontano non cambia niente.
     "alphatrend_4h": {"name": "AlphaTrend 4h", "short": "AT 4h", "bar": "4H", "strategy": "alphatrend", "exit": "trail",
-                      "params": {"trend_len": 200, "trail_atr": 4.0}, "universe": "crypto_top100", "robust": True,
+                      "params": {"trend_len": 200, "trail_atr": 4.0, "trail_target": 8.0}, "universe": "crypto_top100", "robust": True,
                       "sp": {"mult": 1.0, "period": 42, "exit_mode": "reverse", "delay": 0}},
     # Tolti il 2026-12-03 perché non reggevano o doppiavano l'ORB (restano provabili nel Backtest): Ventaglio EMA 1h
     # (PF 1,07/1,13), Breakout 1h (1,13/0,87), Pullback VWAP 1h (0,95/0,88), Initial balance NY (1,13/1,16, quasi
@@ -210,6 +213,8 @@ def aggregate_hour(candles3m: list[list[float]], hour_ts: int) -> list[float] | 
 
 
 TRAIL_LABEL = "stop mobile"
+# profili della libreria con lo stop mobile: si sposta anche se il segnale ha un target
+TRAIL_PROFILES = tuple(pid for pid, d in LIB_PROFILES.items() if d.get("exit") == "trail")
 
 
 def trail_stop(candles: list[list[float]], side: str, entry_px: float, stop: float, mult: float, from_ts: int) -> float:
@@ -308,7 +313,7 @@ def lib_signals(pid: str, candles: list[list[float]], cfg: dict | None = None, o
             continue
         c, a = candles[i][4], ctx["atr"][i]
         if p.exit == "trail":
-            stop, target = c - side * p.trail_atr * a, None
+            stop, target = c - side * p.trail_atr * a, trail_target(c, side, a, p.trail_target)
         elif p.exit == "atr":
             stop, target = c - side * p.atr_stop * a, c + side * p.atr_target * a
         out.append({"ts": int(candles[i][0]), "side": "long" if side == 1 else "short", "price": c, "stop": stop,
