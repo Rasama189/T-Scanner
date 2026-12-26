@@ -1,6 +1,6 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
-import { firstFull, fromChart, hlClosed, hlHigher, hlOuter, hlSession, hlSignals, hlStates, type HlBar, type HlLines } from '../lib/hlAvg'
+import { firstFull, fromChart, hlClosed, hlExits, hlHigher, hlOuter, hlSession, hlSignals, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import { tfBars, type ChartData } from '../lib/chartData'
 import {
@@ -1370,7 +1370,7 @@ function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number,
 }
 
 /** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
- * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese e l'area colorata dopo ogni segnale. */
+ * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla seconda linea e l'area colorata fra i due. */
 export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()
   const cs = d.candles
@@ -1396,7 +1396,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
     g.stroke()
   }
   // segnali e area dipendono anche da candele a sinistra di quelle visibili
-  const back = p.hlArea ? 300 : p.hlSig || p.hlSigS ? p.hlSigAfter + 2 : 0
+  const back = p.hlArea || p.hlExit ? 300 : p.hlSig || p.hlSigS ? p.hlSigAfter + 2 : 0
   const main = hlLines('main', d, m, p.hlTf, p.hlLen, back)
   const hi2 = p.hlHi2 ? hlLines('hi2', d, m, p.hlHi2Tf, p.hlHi2Len, back) : null
   const lo2 = p.hlLo2 ? hlLines('lo2', d, m, p.hlLo2Tf, p.hlLo2Len, back) : null
@@ -1406,15 +1406,16 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
     ? hlSignals(cs, hlOuter(all, dir), dir, Math.round(p.hlSigAfter), Math.max(1, Math.round(p.hlVolLen)), p.hlVolMult) : [])
   const longs = sig(p.hlSig, 1)
   const shorts = sig(p.hlSigS, -1)
-  if (p.hlArea && main && (longs.length || shorts.length)) {
-    const st = hlStates(cs.length, longs, shorts)
-    const up = hi2?.hi ?? main.hi
-    const dn = lo2?.lo ?? main.lo
+  // la seconda linea fa da uscita e da bordo dell'area; se è spenta vale la prima
+  const up = hi2?.hi ?? main?.hi ?? []
+  const dn = lo2?.lo ?? main?.lo ?? []
+  const { state: st, exits } = hlExits(cs, up, dn, longs, shorts)
+  if (p.hlArea && (longs.length || shorts.length)) {
     g.save()
     g.beginPath()
     g.rect(0, 0, m.width, m.height)
     g.clip()
-    // un poligono per ogni tratto fra un segnale e quello opposto: dalla linea al bordo alto o basso del grafico
+    // un poligono per ogni tratto fra un segnale e la sua uscita: dalla linea al bordo alto o basso del grafico
     let pts: [number, number][] = []
     const flush = (dir: number) => {
       if (pts.length > 1) {
@@ -1440,7 +1441,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
     for (let i = 0; i < cs.length; i++) {
       if (cs[i].ts < m.from - B * 2 || cs[i].ts > m.to + B) continue
       if (st[i] !== dir) {
-        if (dir) add(i, dir) // il tratto finisce sulla candela del segnale opposto
+        if (dir) add(i, dir) // il tratto finisce sulla candela d'uscita
         flush(dir)
         dir = st[i]
       }
@@ -1465,13 +1466,13 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   // etichette: LONG sotto il minimo della candela, SHORT sopra il massimo, con la punta verso la candela
-  const labels = (dir: 1 | -1, at: number[], text: string, w: number, color: string) => {
+  const labels = (dir: number, at: number[], text: string, w: number, color: string, far?: Set<number>) => {
     for (const i of at) {
       if (cs[i].ts < m.from - B || cs[i].ts > m.to + B) continue
       const x = m.x(cs[i].ts)
       const yc = m.y(dir > 0 ? cs[i].l : cs[i].h)
       if (x == null || yc == null) continue
-      const y = yc + 17 * dir
+      const y = yc + (far?.has(i) ? 36 : 17) * dir
       g.fillStyle = color + '0.95)'
       g.beginPath()
       g.roundRect(x - w / 2, y - 7, w, 14, 3)
@@ -1487,6 +1488,8 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   }
   labels(1, longs, 'LONG', 34, pcol('hlHighColor'))
   labels(-1, shorts, 'SHORT', 40, pcol('hlLowColor'))
+  // EXIT dalla parte opposta all'ingresso; più in là se sulla stessa candela c'è già il segnale contrario
+  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir).map((e) => e.i), 'EXIT', 32, pcol('hlExitColor'), new Set(dir > 0 ? shorts : longs))
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

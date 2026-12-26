@@ -140,11 +140,20 @@ export function hlOuter(lines: number[][], dir: 1 | -1): number[] {
   return lines[0].map((_, i) => (dir > 0 ? Math.max : Math.min)(...lines.map((s) => s[i])))
 }
 
-/** Per ogni candela la direzione dell'ultimo segnale uscito: 1 long, -1 short, 0 nessuno. */
-export function hlStates(n: number, longs: number[], shorts: number[]): number[] {
-  const out = new Array<number>(n).fill(0)
-  for (const i of longs) out[i] = 1
-  for (const i of shorts) out[i] = -1
-  for (let i = 1; i < n; i++) if (!out[i]) out[i] = out[i - 1]
-  return out
+/** Cosa resta aperto dopo ogni candela (1 long, -1 short, 0 niente) e le uscite. Un long si chiude quando una candela
+ * chiude di nuovo sotto `up` (seconda media dei massimi), uno short quando chiude sopra `dn` (seconda dei minimi). */
+export function hlExits(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[]) {
+  const state = new Array<number>(cs.length).fill(0)
+  const exits: { i: number; dir: number }[] = []
+  for (const i of longs) state[i] = 1
+  for (const i of shorts) state[i] = -1
+  let dir = 0
+  for (let i = 0; i < cs.length; i++) {
+    if (cs[i].confirm && (dir > 0 ? cs[i].c < up[i] : dir < 0 && cs[i].c > dn[i])) {
+      exits.push({ i, dir })
+      dir = 0
+    }
+    dir = state[i] = state[i] || dir
+  }
+  return { state, exits }
 }

@@ -39,6 +39,7 @@ interface BaseParams {
   hlSigAfter: number
   hlVolLen: number
   hlVolMult: number
+  hlExit: number
   hlArea: number
   hlAreaAlpha: number
   atNoVol: number
@@ -75,7 +76,7 @@ export const STYLE_DEFAULTS = {
   atColor: '#8db9da', atLagColor: '#f05d46', atUpColor: '#5cc98a', atDnColor: '#f05d46', atFill: 16, atWidth: 2,
   ecUpColor: '#5cc98a', ecDnColor: '#f05d46', ecFastFill: 22, ecSlowFill: 14, ecShowFast: 1, ecShowSlow: 1, ecLines: 1,
   hlLowColor: '#ff3030', hlHighColor: '#1fdc64', hlWidth: 1.5, hlStyle: 0,
-  hlHi2Color: '#a8f0c0', hlLo2Color: '#ffa3a3', hl2Width: 1.5, hl2Style: 0, hlAreaUpColor: '#1fdc64', hlAreaDnColor: '#ff3030',
+  hlHi2Color: '#a8f0c0', hlLo2Color: '#ffa3a3', hl2Width: 1.5, hl2Style: 0, hlExitColor: '#f0b43c', hlAreaUpColor: '#1fdc64', hlAreaDnColor: '#ff3030',
   pvWidth: 1, pvSize: 6,
   fpBuyColor: '#5cc98a', fpSellColor: '#f05d46', fpPocColor: '#f0b43c', fpImb: 3, fpAlpha: 100, fpPoc: 1,
   vfpCandle: 1, vfpBuyColor: '#5cc98a', vfpSellColor: '#f05d46', vfpAlpha: 100, vfpLabels: 1,
@@ -103,7 +104,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlHi2: 1, hlHi2Tf: 0, hlHi2Len: 50, hlLo2: 1, hlLo2Tf: 0, hlLo2Len: 50, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1, hlArea: 1, hlAreaAlpha: 12,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlHi2: 1, hlHi2Tf: 0, hlHi2Len: 50, hlLo2: 1, hlLo2Tf: 0, hlLo2Len: 50, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1, hlExit: 1, hlArea: 1, hlAreaAlpha: 12,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -177,12 +178,14 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
       { key: 'hlSigAfter', label: 'Candele dopo la rottura', hint: 'Entro quante candele deve arrivare il volume (0 = solo quella di rottura)', min: 0, max: 200, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlVolLen', label: 'Periodi del volume medio', hint: 'Candele prima di quella controllata', min: 1, max: 500, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlVolMult', label: 'Volume minimo', hint: 'Volte il volume medio', min: 1, max: 20, step: 0.1, suffix: '×', when: (p) => !!(p.hlSig || p.hlSigS) },
+      { key: 'hlExit', label: 'Mostra l’uscita (EXIT)', min: 0, max: 1, step: 1, bool: true, when: (p) => !!(p.hlSig || p.hlSigS) },
+      { key: 'hlExitColor', label: 'Colore di EXIT', min: 0, max: 0, step: 0, color: true, when: (p) => !!(p.hlExit && (p.hlSig || p.hlSigS)) },
       { key: 'hlArea', label: 'Colora l’area dopo il segnale', min: 0, max: 1, step: 1, bool: true, section: { title: 'Area colorata' } },
       { key: 'hlAreaUpColor', label: 'Colore dopo un LONG', min: 0, max: 0, step: 0, color: true, when: (p) => !!p.hlArea },
       { key: 'hlAreaDnColor', label: 'Colore dopo uno SHORT', min: 0, max: 0, step: 0, color: true, when: (p) => !!p.hlArea },
       { key: 'hlAreaAlpha', label: 'Opacità', min: 2, max: 60, step: 2, suffix: '%', int: true, when: (p) => !!p.hlArea },
     ],
-    note: 'LONG: una candela chiude sopra tutte le linee accese e, su quella o entro le candele indicate, il volume supera quello medio mentre il prezzo è ancora sopra. SHORT: lo stesso sotto tutte le linee. Un solo segnale per rottura, a candela chiusa. L’area colorata va dal segnale fino a quello opposto: sopra la seconda media dei massimi per il LONG, sotto la seconda media dei minimi per lo SHORT (se è spenta vale la prima). Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
+    note: 'LONG: una candela chiude sopra tutte le linee accese e, su quella o entro le candele indicate, il volume supera quello medio mentre il prezzo è ancora sopra. SHORT: lo stesso sotto tutte le linee. Un solo segnale per rottura, a candela chiusa. EXIT: dopo un LONG una candela chiude di nuovo sotto la seconda media dei massimi, dopo uno SHORT chiude sopra la seconda media dei minimi (se è spenta vale la prima). L’area colorata va dal segnale a EXIT. Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
   },
   alphaTrend: {
     title: 'AlphaTrend',
