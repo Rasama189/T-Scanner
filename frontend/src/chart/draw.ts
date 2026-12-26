@@ -1,7 +1,8 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
-import { P, dashOf, pcol } from '../lib/indParams'
+import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
+import { firstFull, fromChart, hlClosed, hlHigher, hlSession, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
-import type { ChartData } from '../lib/chartData'
+import { tfBars, type ChartData } from '../lib/chartData'
 import {
   aggregate, barStartOf, bucketOf, deltaSeries, divergences, effort, fpFor, liquidityZones, niceStep, profile, sessionOf,
   sessionStats, tpo, liquidityWalls, vwapBands, prevDayLevels, type Profile, alphaTrend, lowVolumeNodes, highVolumeNodesOutsideVA, swingPivots, type Pivot } from '../lib/orderflow'
@@ -1341,33 +1342,35 @@ export function drawEmaCloud(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   if (p.ecShowFast) cloud(e[2], e[3], p.ecFastFill / 100)
 }
 
-/** Media semplice di `val` sulle ultime n candele, compresa quella in corso; NaN finché non ce ne sono n. */
-function smaOf(cs: ChartData['candles'], n: number, val: (c: ChartData['candles'][number]) => number): number[] {
-  const out = new Array<number>(cs.length).fill(NaN)
-  let sum = 0
-  for (let i = 0; i < cs.length; i++) {
-    sum += val(cs[i])
-    if (i >= n) sum -= val(cs[i - n])
-    if (i >= n - 1) out[i] = sum / n
-  }
-  return out
-}
-
-/** Canale medio: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde) delle ultime X candele. */
-let hlCache: { key: string; lo: number[]; hi: number[] } | null = null
+/** Canale medio: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde), sul timeframe scelto. */
+let hlCache: { key: string; r: HlLines } | null = null
 export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()
   const cs = d.candles
+  if (!cs.length) return
+  const B = d.barMs
   const n = Math.max(1, Math.round(p.hlLen))
-  if (cs.length < n) return
+  const session = p.hlTf === HL_SESSION
+  if (session && B >= DAY_MS) return // come il VWAP: una candela da 1D o 1W contiene già tutta la sessione
+  const T = p.hlTf > 0 ? p.hlTf * 60_000 : B
+  const chartBars = fromChart(B, T)
+  // candele chiuse di un altro timeframe che il grafico non ha: si chiedono e intanto si disegna quello che c'è
+  let bars: HlBar[] = []
+  if (!session && T !== B) {
+    const f0 = firstFull(cs, T)
+    bars = chartBars ? tfBars(d, T, f0 - (n - 1) * T, f0) : tfBars(d, T, Math.max(m.from, cs[0].ts) - n * T, null)
+  }
   const last = cs[cs.length - 1]
-  const key = `${d.inst}|${d.barMs}|${cs.length}|${cs[0].ts}|${last.ts}|${last.h}|${last.l}|${n}`
-  if (!hlCache || hlCache.key !== key) hlCache = { key, lo: smaOf(cs, n, (c) => c.l), hi: smaOf(cs, n, (c) => c.h) }
+  const key = [d.inst, B, cs.length, cs[0].ts, last.ts, last.h, last.l, n, p.hlTf, bars.length, bars[0]?.[0], bars[bars.length - 1]?.[0]].join('|')
+  if (!hlCache || hlCache.key !== key) {
+    hlCache = { key, r: session ? hlSession(cs) : chartBars ? hlHigher(cs, T, n, bars) : hlClosed(cs, B, T, n, bars) }
+  }
   const line = (s: number[], color: string) => {
     g.beginPath()
     let pen = false
     for (let i = 0; i < cs.length; i++) {
-      if (cs[i].ts < m.from - d.barMs * 2 || cs[i].ts > m.to + d.barMs) continue
+      if (cs[i].ts < m.from - B * 2 || cs[i].ts > m.to + B) continue
+      if (session && i && sessionOf(cs[i].ts) !== sessionOf(cs[i - 1].ts)) pen = false // ogni sessione è una linea a sé
       const x = m.x(cs[i].ts)
       const y = isNaN(s[i]) ? null : m.y(s[i])
       if (x == null || y == null) {
@@ -1383,8 +1386,8 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   }
   g.lineWidth = p.hlWidth
   g.setLineDash(dashOf(p.hlStyle))
-  line(hlCache.lo, pcol('hlLowColor'))
-  line(hlCache.hi, pcol('hlHighColor'))
+  line(hlCache.r.lo, pcol('hlLowColor'))
+  line(hlCache.r.hi, pcol('hlHighColor'))
   g.setLineDash([])
 }
 

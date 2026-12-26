@@ -27,6 +27,7 @@ interface BaseParams {
   ecSlow1: number
   ecSlow2: number
   hlLen: number
+  hlTf: number
   atNoVol: number
   atSignals: number
   lvnPct: number
@@ -88,7 +89,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -110,9 +111,20 @@ export interface ParamField {
   color?: boolean
   /** scelta tra poche voci, salvata come numero */
   options?: { v: number; label: string }[]
+  /** le voci in un menu a tendina invece che in una fila di pulsanti */
+  select?: boolean
+  /** il campo si mostra solo se serve con gli altri valori scelti */
+  when?: (p: IndParams) => boolean
   /** inizio di un gruppo nella finestra, con la casella per accendere o spegnere quell'indicatore */
   section?: { title: string; toggle?: string }
 }
+
+/** Timeframe del Canale medio, in minuti: 0 = quello del grafico, HL_SESSION = dall'inizio della sessione. */
+export const HL_SESSION = -1
+export const HL_TFS = [
+  { v: 0, label: 'Grafico' }, { v: HL_SESSION, label: 'Sessione' }, { v: 3, label: '3m' }, { v: 5, label: '5m' }, { v: 15, label: '15m' },
+  { v: 30, label: '30m' }, { v: 60, label: '1h' }, { v: 240, label: '4h' }, { v: 1440, label: '1D' },
+]
 
 /** Indicatori con parametri: chiave dell'indicatore → campi. */
 export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; note?: string }> = {
@@ -136,9 +148,10 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
   hlAvg: {
     title: 'Canale medio',
     fields: [
-      { key: 'hlLen', label: 'Periodi (X)', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true },
+      { key: 'hlTf', label: 'Timeframe', hint: 'Su quali candele si calcola', min: -1, max: 1440, step: 1, int: true, select: true, options: HL_TFS },
+      { key: 'hlLen', label: 'Periodi (X)', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true, when: (p) => p.hlTf !== HL_SESSION },
     ],
-    note: 'Media semplice dei minimi e media semplice dei massimi delle ultime X candele, compresa quella in corso, sul timeframe del grafico.',
+    note: 'Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
   },
   alphaTrend: {
     title: 'AlphaTrend',

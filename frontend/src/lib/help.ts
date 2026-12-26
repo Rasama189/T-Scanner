@@ -120,7 +120,7 @@ export const HELP: Record<string, Help> = {
   hlAvg: {
     title: 'Canale medio',
     kind: 'prezzo',
-    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Il numero di candele X (20 all’inizio), i colori e lo spessore si cambiano con “Modifica”.',
+    what: 'Due linee: la rossa è la media dei minimi delle ultime X candele, la verde è la media dei massimi. Insieme formano un canale attorno al prezzo. Con “Modifica” si scelgono il timeframe (quello del grafico, la sessione dalle 00:00 UTC o uno specifico, per esempio 4h su un grafico 15m), il numero di candele X (20 all’inizio), i colori e lo spessore.',
     read: [
       'Prezzo fra le due linee: si muove nella sua fascia abituale.',
       'Chiusure sopra la verde: il prezzo sta sopra la media dei massimi recenti, spinta al rialzo. Chiusure sotto la rossa: spinta al ribasso.',
@@ -130,7 +130,7 @@ export const HELP: Record<string, Help> = {
       'X piccolo segue il prezzo da vicino e dà più incroci; X grande è più lento e più stabile.',
       'In tendenza la linea opposta al movimento (la rossa se si sale, la verde se si scende) si può guardare come zona di ritracciamento.',
     ],
-    limits: 'La media comprende la candela in corso, quindi l’ultimo punto si muove finché la candela non chiude. Le prime X candele dello storico non hanno la linea. Non è un profilo dello scanner: non dà segnali né avvisi.',
+    limits: 'La media comprende la candela in corso, quindi l’ultimo punto si muove finché la candela non chiude. Con un timeframe più corto di quello del grafico contano solo le candele chiuse. Con “Sessione” X non si usa e la linea riparte ogni giorno. Non è un profilo dello scanner: non dà segnali né avvisi.',
   },
   alphaTrend: {
     title: 'AlphaTrend',

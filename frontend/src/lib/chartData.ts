@@ -1,6 +1,7 @@
 // Dati del grafico per lo strumento aperto: candele, EMA9, VWAP, footprint, book, nastro. Aggiornati in tempo reale.
 import { link } from './ws'
 import { IcebergDetector, aggregateTrades, barStartOf, sessionOf, type BigTrade, type Levels } from './orderflow'
+import type { HlBar } from './hlAvg'
 import type { Candle, FootprintCandle, HeatCol, Instrument, Ticker, Trade } from './types'
 import { getState } from './store'
 
@@ -321,6 +322,52 @@ export async function loadMore() {
     d.more = 'idle' // rete o programma occupato: si riprova al prossimo scorrimento
     notify()
   }
+}
+
+// candele di altri timeframe per il Canale medio: tratto continuo, solo chiuse. Legate al grafico aperto: cambiando
+// coppia, timeframe o istante del replay si riparte da zero
+interface TfStore { bars: HlBar[]; busy: boolean; done: boolean; wait: number }
+const tfStores = new WeakMap<ChartData, Map<number, TfStore>>()
+const TF_PAGE = 1500
+const TF_MAX = 9000
+
+/** Candele chiuse di durata T (ms) da `from` a `to` (escluso; null = adesso). Dà quelle che ha già e chiede le altre:
+ * quando arrivano il grafico si ridisegna. */
+export function tfBars(d: ChartData, T: number, from: number, to: number | null): HlBar[] {
+  const bar = Object.keys(BAR_MS).find((b) => BAR_MS[b] === T)
+  if (!bar || d.loading || d !== data) return []
+  let all = tfStores.get(d)
+  if (!all) tfStores.set(d, (all = new Map()))
+  let s = all.get(T)
+  if (!s) all.set(T, (s = { bars: [], busy: false, done: false, wait: 0 }))
+  const now = d.mode === 'replay' ? d.simNow : Date.now()
+  const end = to ?? now - (now % T)
+  const start = Math.max(from, end - TF_MAX * T)
+  if (s.busy || Date.now() < s.wait) return s.bars
+  const first = s.bars[0]?.[0]
+  const next = s.bars.length ? s.bars[s.bars.length - 1][0] + T : 0
+  if (!s.bars.length) {
+    if (start < end && !s.done) void askBars(d, s, bar, end, (end - start) / T, true)
+  } else if (next < end) void askBars(d, s, bar, end, (end - next) / T, false)
+  else if (first > start && !s.done) void askBars(d, s, bar, first, (first - start) / T, true)
+  return s.bars
+}
+
+async function askBars(d: ChartData, s: TfStore, bar: string, before: number, need: number, back: boolean) {
+  s.busy = true
+  try {
+    const r: any = await link.call('bars', { inst: d.inst, bar, before, count: Math.min(TF_PAGE, Math.max(1, Math.ceil(need))) })
+    const got = new Map<number, HlBar>(s.bars.map((b) => [b[0], b]))
+    for (const b of r.bars as HlBar[]) got.set(b[0], b)
+    s.bars = [...got.values()].sort((a, b) => a[0] - b[0])
+    if (back && r.done) s.done = true
+    // la candela appena chiusa può arrivare qualche secondo dopo: non si richiede a ogni ridisegno
+    if (!back) s.wait = Date.now() + 3000
+  } catch {
+    s.wait = Date.now() + 15_000
+  }
+  s.busy = false
+  if (d === data) notify()
 }
 
 // ---------------------------------------------------------------- eventi live

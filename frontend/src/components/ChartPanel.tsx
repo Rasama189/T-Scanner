@@ -3,7 +3,7 @@ import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Rectangl
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { BAR_MS, chart as store, loadChart, loadReplay, setEmaLen } from '../lib/chartData'
-import { DEFAULT_PARAMS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
+import { DEFAULT_PARAMS, HL_SESSION, HL_TFS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
@@ -353,7 +353,7 @@ function IndicatorsMenu({ anchor, ind, set, onClose, anchoredOn, anchoredCount, 
             <C k="markers" label="Segnali, ingressi e uscite" />
             <C k="tradeMarks" label="Trade eseguiti" hint="Entry · Exit · P&L" />
             <C k="emaCloud" label="EMA cloud" hint={`${pp.ecFast1}/${pp.ecFast2} · ${pp.ecSlow1}/${pp.ecSlow2}`} />
-            <C k="hlAvg" label="Canale medio" hint={`${pp.hlLen} candele`} />
+            <C k="hlAvg" label="Canale medio" hint={pp.hlTf === HL_SESSION ? 'sessione' : `${pp.hlLen} candele${pp.hlTf ? ` · ${HL_TFS.find((x) => x.v === pp.hlTf)?.label ?? ''}` : ''}`} />
             <C k="alphaTrend" label="AlphaTrend" hint={`${nb(pp.atMult)} · ${pp.atPeriod}`} />
             <C k="pivots" label="Pivot swing" hint={`${pp.pvLeft} · ${pp.pvRight}`} />
             <C k="ctx4h" label="Contesto 4h" hint="EMA200 · AlphaTrend" />
@@ -421,8 +421,15 @@ function ParamEditor({ id, params, onChange, onBack, ind, onToggle }: { id: stri
         <button className="btn ghost sm" onClick={onBack}>‹ Indicatori</button>
         <span className="strong">{spec.title}</span>
       </div>
-      {spec.fields.flatMap((f) => [head(f), f.bool ? (
+      {spec.fields.filter((f) => !f.when || f.when(params)).flatMap((f) => [head(f), f.bool ? (
         <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
+      ) : f.options && f.select ? (
+        <label key={f.key} className="ind-param-row">
+          <span><span>{f.label}</span>{f.hint && <span className="faint">{f.hint}</span>}</span>
+          <select className="select" value={Number(params[f.key])} onChange={(e) => onChange({ ...params, [f.key]: Number(e.target.value) })}>
+            {f.options.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+          </select>
+        </label>
       ) : f.options ? (
         <div key={f.key} className="ind-param-opts">
           <span>{f.label}</span>

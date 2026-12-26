@@ -421,6 +421,19 @@ async def cmd_chart_more(inst: str, bar: str, before: int, count: int = 600):
     }
 
 
+@hub.command("bars")
+async def cmd_bars(inst: str, bar: str, before: int, count: int = 300):
+    """Solo massimi e minimi [ts, h, l] delle candele chiuse prima di `before`: servono agli indicatori del grafico
+    calcolati su un altro timeframe. `done` dice che lo storico di OKX finisce qui."""
+    if not market.spec(inst):
+        raise ValueError(f"Strumento non disponibile: {inst}")
+    if bar not in CHART_BARS:
+        raise ValueError(f"Timeframe non supportato: {bar}")
+    count = max(1, min(int(count), 1500))
+    cs = await rest.candles_range(inst, CHART_BARS[bar], count, end=int(before))
+    return {"bars": [[c["ts"], c["h"], c["l"]] for c in cs if c["confirm"] and c["ts"] < before], "done": len(cs) < count}
+
+
 async def _fetch_liquidations(inst: str) -> None:
     """Le ultime 100 liquidazioni da OKX (coprono anche i periodi a programma spento), salvate con le registrate."""
     try:

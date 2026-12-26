@@ -64,3 +64,15 @@ def test_unknown_instrument_or_bar(env):
         asyncio.run(main.cmd_chart_more("XXX-USDT-SWAP", "15m", T0, 600))
     with pytest.raises(ValueError):
         asyncio.run(main.cmd_chart_more("BTC-USDT-SWAP", "7m", T0, 600))
+
+
+def test_bars_only_closed_highs_and_lows(env):
+    env.setup(500)
+    before = T0 + 400 * BAR
+    r = asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "15m", before, 20))
+    assert [b[0] for b in r["bars"]] == [T0 + i * BAR for i in range(380, 400)]
+    c = candle(399)
+    assert r["bars"][-1] == [c["ts"], c["h"], c["l"]] and r["done"] is False
+    assert asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "15m", T0 + 5 * BAR, 20))["done"] is True
+    with pytest.raises(ValueError):
+        asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "7m", before, 20))
