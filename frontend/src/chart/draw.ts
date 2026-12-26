@@ -1407,7 +1407,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   // la seconda linea fa da bordo dell'area e, se scelta, da uscita; se è spenta vale la prima
   const up = hi2?.hi ?? main?.hi ?? []
   const dn = lo2?.lo ?? main?.lo ?? []
-  const { state: st, exits, entries } = hlTrades(cs, p.hlExitLine === 1 ? main?.hi ?? [] : up, p.hlExitLine === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1))
+  const { state: st, exits, entries } = hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1))
   const longs = entries.filter((e) => e.dir > 0).map((e) => e.i)
   const shorts = entries.filter((e) => e.dir < 0).map((e) => e.i)
   if (p.hlArea && (longs.length || shorts.length)) {

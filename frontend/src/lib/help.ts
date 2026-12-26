@@ -127,7 +127,7 @@ export const HELP: Record<string, Help> = {
       'LONG: una candela ha chiuso sopra tutte le linee accese e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
       'SHORT: lo stesso al contrario, con una chiusura sotto tutte le linee; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
       'Un’operazione alla volta: dopo un LONG o uno SHORT non compaiono altri segnali fino a EXIT.',
-      'EXIT: dopo un LONG una candela ha chiuso di nuovo sotto la seconda media dei massimi; dopo uno SHORT ha chiuso sopra la seconda media dei minimi. Con “Modifica” si può usare la prima linea: esce prima, ma nella prova sullo storico ha reso meno.',
+      'EXIT: dopo un LONG una candela ha chiuso di nuovo sotto la prima linea verde; dopo uno SHORT ha chiuso sopra la prima linea rossa. Con “Modifica” si può usare la seconda linea, che esce più tardi.',
       'Seconde medie con più periodi: mostrano il canale più lento, utile per capire se la rottura va a favore del movimento più ampio.',
       'Linee che si allontanano: candele più ampie, volatilità in aumento. Linee che si avvicinano: mercato più calmo.',
     ],
