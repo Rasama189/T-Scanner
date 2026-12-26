@@ -1,6 +1,6 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
-import { firstFull, fromChart, hlClosed, hlExits, hlHigher, hlOuter, hlSession, hlSignals, type HlBar, type HlLines } from '../lib/hlAvg'
+import { firstFull, fromChart, hlClosed, hlHigher, hlOuter, hlSession, hlSignals, hlTrades, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import { tfBars, type ChartData } from '../lib/chartData'
 import {
@@ -1370,7 +1370,7 @@ function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number,
 }
 
 /** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
- * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla seconda linea e l'area colorata fra i due. */
+ * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla linea scelta e l'area colorata fra i due. */
 export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()
   const cs = d.candles
@@ -1404,12 +1404,12 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   const all = main ? [main.hi, main.lo, ...(hi2 ? [hi2.hi] : []), ...(lo2 ? [lo2.lo] : [])] : []
   const sig = (on: number, dir: 1 | -1) => (on && all.length
     ? hlSignals(cs, hlOuter(all, dir), dir, Math.round(p.hlSigAfter), Math.max(1, Math.round(p.hlVolLen)), p.hlVolMult) : [])
-  const longs = sig(p.hlSig, 1)
-  const shorts = sig(p.hlSigS, -1)
-  // la seconda linea fa da uscita e da bordo dell'area; se è spenta vale la prima
+  // la seconda linea fa da bordo dell'area e, se scelta, da uscita; se è spenta vale la prima
   const up = hi2?.hi ?? main?.hi ?? []
   const dn = lo2?.lo ?? main?.lo ?? []
-  const { state: st, exits } = hlExits(cs, up, dn, longs, shorts)
+  const { state: st, exits, entries } = hlTrades(cs, p.hlExitLine === 1 ? main?.hi ?? [] : up, p.hlExitLine === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1))
+  const longs = entries.filter((e) => e.dir > 0).map((e) => e.i)
+  const shorts = entries.filter((e) => e.dir < 0).map((e) => e.i)
   if (p.hlArea && (longs.length || shorts.length)) {
     g.save()
     g.beginPath()

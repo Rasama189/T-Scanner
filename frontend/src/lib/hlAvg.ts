@@ -140,20 +140,26 @@ export function hlOuter(lines: number[][], dir: 1 | -1): number[] {
   return lines[0].map((_, i) => (dir > 0 ? Math.max : Math.min)(...lines.map((s) => s[i])))
 }
 
-/** Cosa resta aperto dopo ogni candela (1 long, -1 short, 0 niente) e le uscite. Un long si chiude quando una candela
- * chiude di nuovo sotto `up` (seconda media dei massimi), uno short quando chiude sopra `dn` (seconda dei minimi). */
-export function hlExits(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[]) {
+/** Un'operazione alla volta: da un segnale fino alla sua uscita gli altri segnali si scartano. Un long si chiude quando una
+ * candela chiude di nuovo sotto `up` (la media dei massimi scelta per l'uscita), uno short quando chiude sopra `dn` (dei
+ * minimi); sulla candela d'uscita può già partire il segnale contrario. `state` = cosa resta aperto dopo ogni candela. */
+export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[]) {
   const state = new Array<number>(cs.length).fill(0)
   const exits: { i: number; dir: number }[] = []
-  for (const i of longs) state[i] = 1
-  for (const i of shorts) state[i] = -1
+  const entries: { i: number; dir: number }[] = []
+  const at = new Map<number, number>([...longs.map((i): [number, number] => [i, 1]), ...shorts.map((i): [number, number] => [i, -1])])
   let dir = 0
   for (let i = 0; i < cs.length; i++) {
     if (cs[i].confirm && (dir > 0 ? cs[i].c < up[i] : dir < 0 && cs[i].c > dn[i])) {
       exits.push({ i, dir })
       dir = 0
     }
-    dir = state[i] = state[i] || dir
+    const s = at.get(i)
+    if (!dir && s) {
+      dir = s
+      entries.push({ i, dir })
+    }
+    state[i] = dir
   }
-  return { state, exits }
+  return { state, exits, entries }
 }
