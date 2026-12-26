@@ -1528,12 +1528,21 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 4px 2px 2px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 0 10px 8px;
 }
+.ind-param > * { flex-shrink: 0; }
+/* titolo e "‹ Indicatori" restano in vista mentre i parametri scorrono */
 .ind-param-head {
+  position: sticky;
+  top: -2px;
+  z-index: 3;
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 0 4px;
+  background: var(--soot-2);
 }
 .ind-param-opts {
   display: flex;

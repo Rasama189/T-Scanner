@@ -1342,30 +1342,41 @@ export function drawEmaCloud(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
   if (p.ecShowFast) cloud(e[2], e[3], p.ecFastFill / 100)
 }
 
-/** Canale medio: una linea con la media dei minimi (rossa) e una con la media dei massimi (verde), sul timeframe scelto. */
-let hlCache: { key: string; r: HlLines } | null = null
-export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
-  const p = P()
+/** Medie di massimi e minimi per ogni candela del grafico, sul timeframe `tf` (minuti, 0 = grafico, HL_SESSION) con n periodi.
+ * `slot` = una delle linee del canale, ognuna con la sua copia già calcolata. `back` = candele in più a sinistra. */
+const hlCache = new Map<string, { key: string; r: HlLines }>()
+function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number, back: number): HlLines | null {
   const cs = d.candles
-  if (!cs.length) return
   const B = d.barMs
-  const n = Math.max(1, Math.round(p.hlLen))
-  const session = p.hlTf === HL_SESSION
-  if (session && B >= DAY_MS) return // come il VWAP: una candela da 1D o 1W contiene già tutta la sessione
-  const T = p.hlTf > 0 ? p.hlTf * 60_000 : B
+  const n = Math.max(1, Math.round(len))
+  const session = tf === HL_SESSION
+  if (session && B >= DAY_MS) return null // come il VWAP: una candela da 1D o 1W contiene già tutta la sessione
+  const T = tf > 0 ? tf * 60_000 : B
   const chartBars = fromChart(B, T)
   // candele chiuse di un altro timeframe che il grafico non ha: si chiedono e intanto si disegna quello che c'è
   let bars: HlBar[] = []
   if (!session && T !== B) {
     const f0 = firstFull(cs, T)
-    bars = chartBars ? tfBars(d, T, f0 - (n - 1) * T, f0) : tfBars(d, T, Math.max(m.from - (p.hlSig || p.hlSigS ? p.hlSigAfter + 2 : 0) * B, cs[0].ts) - n * T, null)
+    bars = chartBars ? tfBars(d, T, f0 - (n - 1) * T, f0) : tfBars(d, T, Math.max(m.from - back * B, cs[0].ts) - n * T, null)
   }
   const last = cs[cs.length - 1]
-  const key = [d.inst, B, cs.length, cs[0].ts, last.ts, last.h, last.l, n, p.hlTf, bars.length, bars[0]?.[0], bars[bars.length - 1]?.[0]].join('|')
-  if (!hlCache || hlCache.key !== key) {
-    hlCache = { key, r: session ? hlSession(cs) : chartBars ? hlHigher(cs, T, n, bars) : hlClosed(cs, B, T, n, bars) }
+  const key = [d.inst, B, cs.length, cs[0].ts, last.ts, last.h, last.l, n, tf, bars.length, bars[0]?.[0], bars[bars.length - 1]?.[0]].join('|')
+  let c = hlCache.get(slot)
+  if (!c || c.key !== key) {
+    c = { key, r: session ? hlSession(cs) : chartBars ? hlHigher(cs, T, n, bars) : hlClosed(cs, B, T, n, bars) }
+    hlCache.set(slot, c)
   }
-  const line = (s: number[], color: string) => {
+  return c.r
+}
+
+/** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
+ * ciascuna con impostazioni sue, e i segnali di rottura delle prime due. */
+export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+  const p = P()
+  const cs = d.candles
+  if (!cs.length) return
+  const B = d.barMs
+  const line = (s: number[], color: string, session: boolean) => {
     g.beginPath()
     let pen = false
     for (let i = 0; i < cs.length; i++) {
@@ -1384,10 +1395,20 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
     g.strokeStyle = color + '0.95)'
     g.stroke()
   }
+  // le seconde medie stanno sotto le prime
+  const hi2 = p.hlHi2 ? hlLines('hi2', d, m, p.hlHi2Tf, p.hlHi2Len, 0) : null
+  const lo2 = p.hlLo2 ? hlLines('lo2', d, m, p.hlLo2Tf, p.hlLo2Len, 0) : null
+  g.lineWidth = p.hl2Width
+  g.setLineDash(dashOf(p.hl2Style))
+  if (hi2) line(hi2.hi, pcol('hlHi2Color'), p.hlHi2Tf === HL_SESSION)
+  if (lo2) line(lo2.lo, pcol('hlLo2Color'), p.hlLo2Tf === HL_SESSION)
+  g.setLineDash([])
+  const main = hlLines('main', d, m, p.hlTf, p.hlLen, p.hlSig || p.hlSigS ? p.hlSigAfter + 2 : 0)
+  if (!main) return
   g.lineWidth = p.hlWidth
   g.setLineDash(dashOf(p.hlStyle))
-  line(hlCache.r.lo, pcol('hlLowColor'))
-  line(hlCache.r.hi, pcol('hlHighColor'))
+  line(main.lo, pcol('hlLowColor'), p.hlTf === HL_SESSION)
+  line(main.hi, pcol('hlHighColor'), p.hlTf === HL_SESSION)
   g.setLineDash([])
   g.font = '700 9.5px Archivo'
   g.textAlign = 'center'
@@ -1413,8 +1434,8 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
       g.fillText(text, x, y + 0.5)
     }
   }
-  if (p.hlSig) labels(1, hlCache.r.hi, 'LONG', 34, pcol('hlHighColor'))
-  if (p.hlSigS) labels(-1, hlCache.r.lo, 'SHORT', 40, pcol('hlLowColor'))
+  if (p.hlSig) labels(1, main.hi, 'LONG', 34, pcol('hlHighColor'))
+  if (p.hlSigS) labels(-1, main.lo, 'SHORT', 40, pcol('hlLowColor'))
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

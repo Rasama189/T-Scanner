@@ -28,6 +28,12 @@ interface BaseParams {
   ecSlow2: number
   hlLen: number
   hlTf: number
+  hlHi2: number
+  hlHi2Tf: number
+  hlHi2Len: number
+  hlLo2: number
+  hlLo2Tf: number
+  hlLo2Len: number
   hlSig: number
   hlSigS: number
   hlSigAfter: number
@@ -67,6 +73,7 @@ export const STYLE_DEFAULTS = {
   atColor: '#8db9da', atLagColor: '#f05d46', atUpColor: '#5cc98a', atDnColor: '#f05d46', atFill: 16, atWidth: 2,
   ecUpColor: '#5cc98a', ecDnColor: '#f05d46', ecFastFill: 22, ecSlowFill: 14, ecShowFast: 1, ecShowSlow: 1, ecLines: 1,
   hlLowColor: '#ff3030', hlHighColor: '#1fdc64', hlWidth: 1.5, hlStyle: 0,
+  hlHi2Color: '#a8f0c0', hlLo2Color: '#ffa3a3', hl2Width: 1.5, hl2Style: 0,
   pvWidth: 1, pvSize: 6,
   fpBuyColor: '#5cc98a', fpSellColor: '#f05d46', fpPocColor: '#f0b43c', fpImb: 3, fpAlpha: 100, fpPoc: 1,
   vfpCandle: 1, vfpBuyColor: '#5cc98a', vfpSellColor: '#f05d46', vfpAlpha: 100, vfpLabels: 1,
@@ -94,7 +101,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlHi2: 1, hlHi2Tf: 0, hlHi2Len: 50, hlLo2: 1, hlLo2Tf: 0, hlLo2Len: 50, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -155,13 +162,21 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
     fields: [
       { key: 'hlTf', label: 'Timeframe', hint: 'Su quali candele si calcola', min: -1, max: 1440, step: 1, int: true, select: true, options: HL_TFS },
       { key: 'hlLen', label: 'Periodi (X)', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true, when: (p) => p.hlTf !== HL_SESSION },
+      { key: 'hlHi2', label: 'Mostra la seconda media dei massimi', min: 0, max: 1, step: 1, bool: true, section: { title: 'Seconda media dei massimi' } },
+      { key: 'hlHi2Tf', label: 'Timeframe', hint: 'Su quali candele si calcola', min: -1, max: 1440, step: 1, int: true, select: true, options: HL_TFS, when: (p) => !!p.hlHi2 },
+      { key: 'hlHi2Len', label: 'Periodi', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true, when: (p) => !!p.hlHi2 && p.hlHi2Tf !== HL_SESSION },
+      { key: 'hlHi2Color', label: 'Colore', min: 0, max: 0, step: 0, color: true, when: (p) => !!p.hlHi2 },
+      { key: 'hlLo2', label: 'Mostra la seconda media dei minimi', min: 0, max: 1, step: 1, bool: true, section: { title: 'Seconda media dei minimi' } },
+      { key: 'hlLo2Tf', label: 'Timeframe', hint: 'Su quali candele si calcola', min: -1, max: 1440, step: 1, int: true, select: true, options: HL_TFS, when: (p) => !!p.hlLo2 },
+      { key: 'hlLo2Len', label: 'Periodi', hint: 'Quante candele entrano nella media', min: 1, max: 500, step: 1, int: true, when: (p) => !!p.hlLo2 && p.hlLo2Tf !== HL_SESSION },
+      { key: 'hlLo2Color', label: 'Colore', min: 0, max: 0, step: 0, color: true, when: (p) => !!p.hlLo2 },
       { key: 'hlSig', label: 'Mostra il segnale LONG', min: 0, max: 1, step: 1, bool: true, section: { title: 'Segnali di rottura' } },
       { key: 'hlSigS', label: 'Mostra il segnale SHORT', min: 0, max: 1, step: 1, bool: true },
       { key: 'hlSigAfter', label: 'Candele dopo la rottura', hint: 'Entro quante candele deve arrivare il volume (0 = solo quella di rottura)', min: 0, max: 200, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlVolLen', label: 'Periodi del volume medio', hint: 'Candele prima di quella controllata', min: 1, max: 500, step: 1, int: true, when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlVolMult', label: 'Volume minimo', hint: 'Volte il volume medio', min: 1, max: 20, step: 0.1, suffix: '×', when: (p) => !!(p.hlSig || p.hlSigS) },
     ],
-    note: 'LONG: una candela chiude sopra la linea verde e, su quella o entro le candele indicate, il volume supera quello medio mentre il prezzo è ancora sopra. SHORT: lo stesso sotto la linea rossa. Un solo segnale per rottura, a candela chiusa. Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
+    note: 'LONG: una candela chiude sopra la linea verde e, su quella o entro le candele indicate, il volume supera quello medio mentre il prezzo è ancora sopra. SHORT: lo stesso sotto la linea rossa. Un solo segnale per rottura, a candela chiusa. I segnali usano le prime due linee, non le seconde medie. Grafico: le ultime X candele del timeframe aperto. Sessione: tutte le candele dalle 00:00 UTC, e riparte ogni giorno (su 1D e 1W non si mostra). Un timeframe specifico: le ultime X candele di quel timeframe, su qualsiasi grafico.',
   },
   alphaTrend: {
     title: 'AlphaTrend',
@@ -306,7 +321,8 @@ const EXTRA: Record<string, { title: string; fields: F[]; note?: string }> = {
     fields: [col('atColor', 'Colore della linea'), col('atLagColor', 'Colore della linea ritardata (2 candele)'), col('atUpColor', 'Riempimento e BUY in rialzo'),
       col('atDnColor', 'Riempimento e SELL in ribasso'), pctF('atFill', 'Opacità del riempimento'), width('atWidth', 'Spessore', 5)],
   },
-  hlAvg: { title: 'Canale medio', fields: [{ ...col('hlLowColor', 'Colore media dei minimi'), section: { title: 'Aspetto' } }, col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle')] },
+  hlAvg: { title: 'Canale medio', fields: [{ ...col('hlLowColor', 'Colore media dei minimi'), section: { title: 'Aspetto' } }, col('hlHighColor', 'Colore media dei massimi'), width('hlWidth'), lstyle('hlStyle'),
+    { ...width('hl2Width', 'Spessore delle seconde medie'), when: (p) => !!(p.hlHi2 || p.hlLo2) }, { ...lstyle('hl2Style', 'Stile delle seconde medie'), when: (p) => !!(p.hlHi2 || p.hlLo2) }] },
   pivots: { title: 'Pivot swing', fields: [width('pvWidth', 'Spessore della linea', 4), { key: 'pvSize', label: 'Grandezza del triangolo', min: 2, max: 14, step: 1, suffix: 'px', int: true }] },
   footprint: {
     title: 'Footprint',
