@@ -1406,7 +1406,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
 }
 
 /** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
- * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla linea scelta e un'area per trade, verde se guadagna e rossa se perde. */
+ * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla linea scelta e un rettangolo per trade fra entrata e uscita, verde se guadagna e rossa se perde. */
 export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()
   const cs = d.candles
@@ -1440,7 +1440,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   const all = main ? [main.hi, main.lo, ...(hi2 ? [hi2.hi] : []), ...(lo2 ? [lo2.lo] : [])] : []
   const sig = (on: number, dir: 1 | -1) => (on && all.length
     ? hlSignals(cs, hlOuter(all, dir), dir, Math.round(p.hlSigAfter), Math.max(1, Math.round(p.hlVolLen)), p.hlVolMult) : [])
-  // la seconda linea fa da bordo dell'area e, se scelta, da uscita; se è spenta vale la prima
+  // la seconda linea, se scelta, fa da uscita; se è spenta vale la prima
   const up = hi2?.hi ?? main?.hi ?? []
   const dn = lo2?.lo ?? main?.lo ?? []
   // uscita al tocco: se la linea è di un timeframe più corto del grafico il tocco si cerca sulle sue candele
@@ -1461,35 +1461,29 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
     g.beginPath()
     g.rect(0, 0, m.width, m.height)
     g.clip()
-    // un'area per trade, dalla seconda linea al bordo alto (long) o basso (short): il colore è il risultato, tolti i costi.
-    // Il trade ancora aperto è grigio
+    // un rettangolo per trade, dal prezzo di entrata a quello di uscita e dalla candela del segnale a quella di EXIT:
+    // il colore è il risultato, tolti i costi. Il trade ancora aperto è grigio e arriva al prezzo di adesso
     entries.forEach((e, k) => {
       const x = exits[k] // un trade alla volta: la k-esima uscita chiude la k-esima entrata
       const end = x ? x.i : cs.length - 1
       if (cs[end].ts < m.from - B * 2 || cs[e.i].ts > m.to + B) return
-      const pts: [number, number][] = []
-      for (let i = e.i; i <= end; i++) {
-        if (cs[i].ts < m.from - B * 2 || cs[i].ts > m.to + B) continue
-        const v = (e.dir > 0 ? up : dn)[i]
-        const px0 = m.x(cs[i].ts)
-        const y = isNaN(v) ? null : m.y(v)
-        if (px0 != null && y != null) pts.push([px0, y])
+      const pIn = fill(e)
+      const pOut = x ? fill(x) : cs[end].c
+      let x0 = m.x(cs[e.i].ts)
+      let x1 = m.x(cs[end].ts)
+      const y0 = m.y(pIn)
+      const y1 = m.y(pOut)
+      if (x0 == null || x1 == null || y0 == null || y1 == null) return
+      if (end === e.i) {
+        // entrata e uscita nella stessa candela: largo quanto la candela
+        x0 -= m.spacing / 2
+        x1 += m.spacing / 2
       }
-      if (!pts.length) return
-      if (pts.length === 1) {
-        // entrata e uscita nella stessa candela: larga quanto la candela
-        const [c, y] = pts[0]
-        pts.splice(0, 1, [c - m.spacing / 2, y], [c + m.spacing / 2, y])
-      }
-      const net = x ? e.dir * (fill(x) / fill(e) - 1) - (2 * p.hlFee) / 100 : 0
-      const edge = e.dir > 0 ? -1e4 : 1e4
+      const net = x ? e.dir * (pOut / pIn - 1) - (2 * p.hlFee) / 100 : 0
       g.fillStyle = (x ? pcol(net > 0 ? 'hlAreaUpColor' : 'hlAreaDnColor') : C.bone) + p.hlAreaAlpha / 100 + ')'
-      g.beginPath()
-      g.moveTo(pts[0][0], edge)
-      for (const [a, b] of pts) g.lineTo(a, b)
-      g.lineTo(pts[pts.length - 1][0], edge)
-      g.closePath()
-      g.fill()
+      // con entrata e uscita quasi uguali resta almeno una riga visibile
+      const h = Math.max(2, Math.abs(y1 - y0))
+      g.fillRect(x0, (y0 + y1 - h) / 2, x1 - x0, h)
     })
     g.restore()
   }
