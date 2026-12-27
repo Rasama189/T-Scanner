@@ -1,5 +1,5 @@
 import { P, pcol, type IndParams } from '../lib/indParams'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { profileShort, trailsWithTarget } from '../lib/profiles'
 import {
   CandlestickSeries, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
@@ -20,9 +20,12 @@ import {
 } from './draw'
 import { candleColors, seriesColors } from '../lib/candleColors'
 import { Popover } from '../components/ui'
-import { Bell, BellOff, Trash2 } from 'lucide-react'
+import { ArrowUpDown, Bell, BellOff, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { FibEditor } from '../components/FibEditor'
+import { fibPrice, type FibStyle } from '../lib/fib'
+import { drawFib, fibSpan } from './drawFib'
 import { exitReason, loadTradeMarks, rememberSlTp, tradeMarks } from '../lib/tradeMarks'
-import { DRAW_COLORS, deleteDrawing, drawings, hexA, lastOpacity, linePrice, loadDrawings, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
+import { DRAW_COLORS, deleteDrawing, drawings, hexA, fibStyle, lastFib, lastOpacity, linePrice, loadDrawings, rememberFib, saveDrawing, type DrawKind, type Drawing } from '../lib/drawings'
 
 export interface Indicators extends Layers {
   ema: boolean
@@ -73,8 +76,8 @@ function avgRange(n = 14) {
   return cs.reduce((a, c) => a + (c.h - c.l), 0) / cs.length
 }
 
-/** Trendline o rettangolo in costruzione (primo punto messo, il secondo segue il mouse). */
-interface Pending { kind: 'trend' | 'rect'; p1: [number, number]; p2: [number, number]; x0: number; y0: number; click: boolean }
+/** Trendline, rettangolo o Fibonacci in costruzione (primo punto messo, il secondo segue il mouse). */
+interface Pending { kind: 'trend' | 'rect' | 'fib'; p1: [number, number]; p2: [number, number]; x0: number; y0: number; click: boolean }
 /**
  * Disegno trascinato: tutto, o uno dei punti. Rettangolo: p1 e p2 sono due angoli opposti,
  * q1 = [tempo di p1, prezzo di p2] e q2 = [tempo di p2, prezzo di p1] gli altri due.
@@ -155,6 +158,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
   const onDrawDoneRef = useRef(onDrawDone)
   onDrawDoneRef.current = onDrawDone
   const dw = useSyncExternalStore(drawings.subscribe, drawings.get)
+  const selDraw = dw.items.find((x) => x.id === dw.selected) ?? null
 
   // ------------------------------------------------------------- creazione
   useEffect(() => {
@@ -762,6 +766,24 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       const t = tsAt(x)
       return t == null ? null : [t, priceAt(y)]
     }
+    /** Fibonacci si appoggia da solo al massimo o al minimo della candela vicina (Ctrl premuto: libero). */
+    const snapAt = (x: number, y: number, free: boolean): [number, number] | null => {
+      const pt = pointAt(x, y)
+      const d = store.get()
+      if (!pt || free || !d.candles.length) return pt
+      const c = d.candles[Math.round((pt[0] - d.candles[0].ts) / d.barMs)]
+      if (!c || c.ts !== pt[0]) return pt
+      let best: [number, number] = pt
+      let dist = 12
+      for (const p of [c.h, c.l]) {
+        const cy = api.current!.candles.priceToCoordinate(p)
+        if (cy != null && Math.abs(cy - y) < dist) {
+          dist = Math.abs(cy - y)
+          best = [pt[0], p]
+        }
+      }
+      return best
+    }
     const lock = (on: boolean) => api.current?.chart.applyOptions({ handleScroll: !on, handleScale: !on })
     const hitDrawing = (x: number, y: number): { id: string; part: DrawDrag['part'] } | null => {
       const a = api.current
@@ -780,6 +802,17 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
         if (!P1 || !P2) continue
         if (Math.hypot(P1[0] - x, P1[1] - y) < 8) return { id: dr.id, part: 'p1' }
         if (Math.hypot(P2[0] - x, P2[1] - y) < 8) return { id: dr.id, part: 'p2' }
+        if (dr.kind === 'fib') {
+          // si prende dalle linee dei livelli o da quella fra i due punti: dentro si può ancora scorrere il grafico
+          const f = fibStyle(dr)
+          const [x0, x1] = fibSpan(P1[0], P2[0], width, f.ext)
+          const on = x <= width && x >= x0 - 3 && x <= x1 + 3 && f.levels.some((l) => {
+            const ly = l.on ? a.candles.priceToCoordinate(fibPrice(dr.p1![1], dr.p2![1], l.v, f.reverse)) : null
+            return ly != null && Math.abs(ly - y) < 5
+          })
+          if (on || segDist(x, y, P1[0], P1[1], P2[0], P2[1]) < 5) return { id: dr.id, part: 'move' }
+          continue
+        }
         if (dr.kind === 'rect') {
           if (Math.hypot(P1[0] - x, P2[1] - y) < 8) return { id: dr.id, part: 'q1' }
           if (Math.hypot(P2[0] - x, P1[1] - y) < 8) return { id: dr.id, part: 'q2' }
@@ -801,18 +834,21 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (!p) return
       onDrawDoneRef.current()
       const rect = p.kind === 'rect'
-      if (p.p1[0] === p.p2[0] || (rect && p.p1[1] === p.p2[1])) {
-        toast({ kind: 'error', title: rect ? 'Rettangolo non creato' : 'Trendline non creata',
-          body: rect ? 'Trascina da un angolo a quello opposto, su almeno due candele e due prezzi diversi.' : 'I due punti devono stare su candele diverse.' }, 3500)
+      const fib = p.kind === 'fib'
+      if (p.p1[0] === p.p2[0] || ((rect || fib) && p.p1[1] === p.p2[1])) {
+        toast({ kind: 'error', title: rect ? 'Rettangolo non creato' : fib ? 'Fibonacci non creato' : 'Trendline non creata',
+          body: fib ? 'I due punti devono stare su candele e prezzi diversi: di solito il minimo e il massimo del movimento.' : rect ? 'Trascina da un angolo a quello opposto, su almeno due candele e due prezzi diversi.' : 'I due punti devono stare su candele diverse.' }, 3500)
         return
       }
       try {
-        const saved = await saveDrawing(rect
+        const saved = await saveDrawing(fib
+          ? { kind: 'fib', p1: p.p1, p2: p.p2, color: '#787b86', alert: false, ...lastFib() }
+          : rect
           ? { kind: 'rect', p1: p.p1, p2: p.p2, color: lastColor(), opacity: lastOpacity(), alert: false }
           : { kind: 'trend', p1: p.p1, p2: p.p2, color: lastColor(), alert: true })
         drawings.select(saved.id)
       } catch (err: any) {
-        toast({ kind: 'error', title: rect ? 'Rettangolo non salvato' : 'Trendline non salvata', body: err.message })
+        toast({ kind: 'error', title: rect ? 'Rettangolo non salvato' : fib ? 'Fibonacci non salvato' : 'Trendline non salvata', body: err.message })
       }
     }
     const position = () => {
@@ -896,7 +932,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       }
       const tool = drawToolRef.current
       if (tool) {
-        const pt = pointAt(x, y)
+        const pt = tool === 'fib' ? snapAt(x, y, e.ctrlKey || e.metaKey) : pointAt(x, y)
         e.preventDefault()
         e.stopPropagation()
         if (!pt) return
@@ -912,7 +948,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           finishTrend()
           return
         }
-        pending.current = { kind: tool === 'rect' ? 'rect' : 'trend', p1: pt, p2: pt, x0: x, y0: y, click: false }
+        pending.current = { kind: tool, p1: pt, p2: pt, x0: x, y0: y, click: false }
         lock(true)
         dirty.current = true
         return
@@ -963,7 +999,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
     const move = (e: MouseEvent) => {
       const { x, y } = rel(e)
       if (pending.current) {
-        const pt = pointAt(x, y)
+        const pt = pending.current.kind === 'fib' ? snapAt(x, y, e.ctrlKey || e.metaKey) : pointAt(x, y)
         if (pt) pending.current.p2 = pt
         dirty.current = true
         return
@@ -972,9 +1008,9 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (dd) {
         if (!dd.moved && Math.hypot(x - dd.x0, y - dd.y0) < 4) return
         dd.moved = true
-        const pt = pointAt(x, y)
-        if (!pt) return
         const o = dd.orig
+        const pt = o.kind === 'fib' && dd.part !== 'move' ? snapAt(x, y, e.ctrlKey || e.metaKey) : pointAt(x, y)
+        if (!pt) return
         let next: Drawing
         if (o.kind === 'hline') next = { ...o, price: pt[1] }
         else if (dd.part === 'move') {
@@ -1073,7 +1109,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
           await saveDrawing(cur)
         } catch (err: any) {
           drawings.local(dd.orig)
-          toast({ kind: 'error', title: cur.kind === 'rect' ? 'Rettangolo non spostato' : 'Linea non spostata', body: err.message })
+          toast({ kind: 'error', title: cur.kind === 'rect' ? 'Rettangolo non spostato' : cur.kind === 'fib' ? 'Fibonacci non spostato' : 'Linea non spostata', body: err.message })
         }
         return
       }
@@ -1283,7 +1319,50 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
         </Popover>
       )}
       {anFollow && <div className="chart-hint">Muovi il mouse e clicca per lasciare il profilo · Esc per annullare</div>}
-      <DrawBar item={dw.items.find((x) => x.id === dw.selected) ?? null} tick={tick} />
+      {selDraw?.kind === 'fib' ? <FibBar key={selDraw.id} item={selDraw} tick={tick} /> : <DrawBar item={selDraw} tick={tick} />}
+    </div>
+  )
+}
+
+/** Barra del Fibonacci selezionato: livelli, inverti, opacità, elimina. */
+function FibBar({ item, tick }: { item: Drawing; tick?: number }) {
+  const [ed, setEd] = useState<DOMRect | null>(null)
+  const close = useCallback(() => setEd(null), [])
+  const f = fibStyle(item)
+  const current = () => drawings.get().items.find((x) => x.id === item.id) ?? item
+  const live = (p: Partial<FibStyle>) => {
+    drawings.local({ ...current(), ...p })
+    // il colore si salva quando smetti di muoverti nel selettore
+    clearTimeout(colorTimer)
+    if (p.levels) colorTimer = setTimeout(() => save({}), 400)
+  }
+  const save = (p: Partial<FibStyle>) => {
+    const next = { ...current(), ...p }
+    drawings.local(next)
+    rememberFib(fibStyle(next))
+    saveDrawing(next).catch((e) => toast({ kind: 'error', title: 'Fibonacci non aggiornato', body: e.message }))
+  }
+  const op = Math.round(f.opacity * 100)
+  return (
+    <div className="draw-bar" role="toolbar" aria-label="Fibonacci selezionato" onMouseDown={(e) => e.stopPropagation()}>
+      <span className="draw-name num">Fibonacci {fmtPx(item.p1![1], tick)} → {fmtPx(item.p2![1], tick)}</span>
+      <button className={`btn ghost sm ${ed ? 'on' : ''}`} title="Livelli, colori, estensione delle linee" onClick={(e) => setEd(ed ? null : e.currentTarget.getBoundingClientRect())}>
+        <SlidersHorizontal size={13} /> <span>Livelli</span>
+      </button>
+      <button className={`btn ghost sm ${f.reverse ? 'on' : ''}`} title="Scambia lo 0 e l’1" onClick={() => save({ reverse: !f.reverse })}>
+        <ArrowUpDown size={13} /> <span>Inverti</span>
+      </button>
+      <label className="draw-opacity" title="Opacità del riempimento">
+        <span className="faint">Opacità</span>
+        <input type="range" min={0} max={60} step={2} value={op} aria-label="Opacità del riempimento"
+          onChange={(e) => live({ opacity: Number(e.target.value) / 100 })} onPointerUp={() => save({})} onKeyUp={() => save({})} />
+        <span className="num draw-op-val">{op}%</span>
+      </label>
+      <button className="btn ghost sm" title="Elimina il Fibonacci (tasto Canc)" aria-label="Elimina il Fibonacci"
+        onClick={() => deleteDrawing(item.id).catch((e) => toast({ kind: 'error', title: 'Fibonacci non eliminato', body: e.message }))}>
+        <Trash2 size={13} />
+      </button>
+      {ed && <Popover anchor={ed} onClose={close} width={250}><FibEditor value={f} onLive={live} onSave={save} /></Popover>}
     </div>
   )
 }
@@ -1403,6 +1482,16 @@ function drawDrawings(g: CanvasRenderingContext2D, m: Mapper, st: ReturnType<typ
     g.lineWidth = sel ? 2 : 1.5
     g.setLineDash(fired ? [5, 4] : [])
     let tagY: number | null = null
+    if (d.kind === 'fib') {
+      drawFib(g, m, { p1: d.p1!, p2: d.p2!, ...fibStyle(d) }, d.color, sel, tick)
+      const A = P(d.p1!)
+      const B = P(d.p2!)
+      if (sel && A && B) {
+        dot(A[0], A[1], d.color)
+        dot(B[0], B[1], d.color)
+      }
+      continue
+    }
     if (d.kind === 'rect') {
       const A = P(d.p1!)
       const B = P(d.p2!)
@@ -1474,7 +1563,8 @@ function drawDrawings(g: CanvasRenderingContext2D, m: Mapper, st: ReturnType<typ
       g.setLineDash([4, 3])
       g.strokeStyle = c
       g.lineWidth = 1.5
-      if (pend.kind === 'rect') {
+      if (pend.kind === 'fib') drawFib(g, m, { p1: pend.p1, p2: pend.p2, ...lastFib() }, '#787b86', true, tick)
+      else if (pend.kind === 'rect') {
         g.fillStyle = hexA(c, lastOpacity())
         g.fillRect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.abs(B[0] - A[0]), Math.abs(B[1] - A[1]))
         g.strokeRect(Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.abs(B[0] - A[0]), Math.abs(B[1] - A[1]))

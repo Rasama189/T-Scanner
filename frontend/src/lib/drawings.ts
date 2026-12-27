@@ -1,11 +1,12 @@
-// Disegni sul grafico (linea orizzontale, trendline, rettangolo) salvati dal programma per ogni coppia.
+// Disegni sul grafico (linea orizzontale, trendline, rettangolo, Fibonacci) salvati dal programma per ogni coppia.
 // Valgono su tutti i timeframe perché sono in tempo (ms) e prezzo. Ogni linea può avere un avviso
 // che scatta una volta sola quando il prezzo la tocca (controllo nel programma, anche a grafico chiuso).
+import { cleanFib, type FibStyle } from './fib'
 import { link } from './ws'
 
-export type DrawKind = 'hline' | 'trend' | 'rect'
+export type DrawKind = 'hline' | 'trend' | 'rect' | 'fib'
 
-export interface Drawing {
+export interface Drawing extends Partial<Omit<FibStyle, 'opacity'>> {
   id: string
   kind: DrawKind
   color: string
@@ -14,9 +15,9 @@ export interface Drawing {
   fired_px: number | null
   created?: number
   price?: number // hline
-  p1?: [number, number] // trend e rect: [ts, prezzo] (rect: due angoli opposti)
+  p1?: [number, number] // trend, rect e fib: [ts, prezzo] (rect: due angoli opposti; fib: livello 1 e livello 0)
   p2?: [number, number]
-  opacity?: number // rect: riempimento da 0 a 1
+  opacity?: number // rect e fib: riempimento da 0 a 1
 }
 
 export const DRAW_COLORS = ['#f0b43c', '#8db9da', '#a855f7', '#5cc98a', '#f05d46', '#ede4d1']
@@ -25,6 +26,19 @@ export const DRAW_COLORS = ['#f0b43c', '#8db9da', '#a855f7', '#5cc98a', '#f05d46
 export function lastOpacity() {
   const v = Number(localStorage.getItem('rectOpacity'))
   return isFinite(v) && v > 0 && v <= 1 ? v : 0.2
+}
+
+/** Impostazioni dell'ultimo Fibonacci: il prossimo nasce uguale. */
+export function lastFib(): FibStyle {
+  try {
+    return cleanFib(JSON.parse(localStorage.getItem('fibStyle') || 'null'))
+  } catch {
+    return cleanFib(null)
+  }
+}
+export const fibStyle = (d: Drawing): FibStyle => cleanFib(d)
+export function rememberFib(s: FibStyle) {
+  localStorage.setItem('fibStyle', JSON.stringify({ ...s, reverse: false }))
 }
 
 /** Colore #rrggbb con trasparenza. */

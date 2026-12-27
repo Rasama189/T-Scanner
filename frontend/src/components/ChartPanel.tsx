@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, RectangleHorizontal, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
+import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, AlignJustify, RectangleHorizontal, Ruler, Search, SkipForward, Spline, X } from 'lucide-react'
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { BAR_MS, chart as store, loadChart, loadReplay, setEmaLen } from '../lib/chartData'
@@ -118,24 +118,28 @@ export function ChartPanel() {
         </button>
         <button className={`btn ghost sm ${drawTool === 'hline' ? 'on' : ''}`} onClick={() => pickTool('hline')} disabled={!selected}
           title="Linea orizzontale: clic sul prezzo. Con l'avviso attivo ti avviso quando il prezzo la tocca">
-          <Minus size={13} /> <span className="tb-label">Linea</span>
+          <Minus size={13} /> <span className="tb-label tb-tool">Linea</span>
         </button>
         <button className={`btn ghost sm ${drawTool === 'trend' ? 'on' : ''}`} onClick={() => pickTool('trend')} disabled={!selected}
           title="Trendline: clic sul primo punto e sul secondo (o trascina). Si estende verso destra">
-          <Spline size={13} /> <span className="tb-label">Trendline</span>
+          <Spline size={13} /> <span className="tb-label tb-tool">Trendline</span>
         </button>
         <button className={`btn ghost sm ${drawTool === 'rect' ? 'on' : ''}`} onClick={() => pickTool('rect')} disabled={!selected}
           title="Rettangolo: clic su un angolo e su quello opposto (o trascina). Colore e opacità dalla barra che compare quando lo selezioni">
-          <RectangleHorizontal size={13} /> <span className="tb-label">Rettangolo</span>
+          <RectangleHorizontal size={13} /> <span className="tb-label tb-tool">Rettangolo</span>
+        </button>
+        <button className={`btn ghost sm ${drawTool === 'fib' ? 'on' : ''}`} onClick={() => pickTool('fib')} disabled={!selected}
+          title="Ritracciamento di Fibonacci: clic dove inizia il movimento e dove finisce (o trascina). Livelli e colori dalla barra che compare quando lo selezioni">
+          <AlignJustify size={13} /> <span className="tb-label tb-tool">Fibonacci</span>
         </button>
         <button className={`btn ghost sm ${anchorTool || anMenu ? 'on' : ''}`} disabled={!selected}
           onClick={(e) => { setDrawTool(null); if (anchorTool) setAnchorTool(false); else setAnMenu(e.currentTarget.getBoundingClientRect()) }}
           title="Profili di volume su intervalli scelti da te: aggiungine quanti vuoi, uno per giornata">
-          <Ruler size={13} /> <span className="tb-label">Profilo ancorato</span>
+          <Ruler size={13} /> <span className="tb-label tb-tool">Profilo ancorato</span>
         </button>
         {!replay.active && (
           <button className="btn ghost sm" onClick={(e) => setRp(e.currentTarget.getBoundingClientRect())} disabled={!selected} title="Replay delle candele storiche">
-            <History size={13} /> <span className="tb-label">Replay</span>
+            <History size={13} /> <span className="tb-label tb-tool">Replay</span>
           </button>
         )}
       </div>
@@ -154,7 +158,7 @@ export function ChartPanel() {
         {ind.sessionStats && <SessionBox />}
         {ind.oi && <OiBox />}
         <Coverage />
-        {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : drawTool === 'rect' ? 'Clicca un angolo e poi quello opposto (o trascina)' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
+        {drawTool && <div className="chart-hint">{drawTool === 'hline' ? 'Clicca sul prezzo dove mettere la linea' : drawTool === 'fib' ? 'Clicca l’inizio e la fine del movimento (o trascina) · Ctrl: senza aggancio a massimi e minimi' : drawTool === 'rect' ? 'Clicca un angolo e poi quello opposto (o trascina)' : 'Clicca il primo punto e poi il secondo (o trascina)'} · Esc per annullare</div>}
         {anchorTool && <div className="chart-hint">Trascina sul grafico per scegliere l’intervallo del nuovo profilo · Esc per annullare</div>}
         {replay.active && <ReplayBar />}
       </div>

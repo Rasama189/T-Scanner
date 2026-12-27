@@ -1,7 +1,8 @@
-"""Disegni sul grafico (linee orizzontali, trendline, rettangoli) e avvisi quando il prezzo tocca una linea.
+"""Disegni sul grafico (linee orizzontali, trendline, rettangoli, Fibonacci) e avvisi quando il prezzo tocca una linea.
 
 Le linee sono salvate per coppia in tempo (ms) e prezzo, quindi valgono su ogni timeframe.
 I rettangoli (zone di prezzo e tempo) hanno colore e opacità e nessun avviso.
+I ritracciamenti di Fibonacci hanno i loro livelli (valore, colore, acceso o spento) e nessun avviso.
 Un avviso scatta una volta sola: quando il prezzo tocca o attraversa la linea l'avviso si spegne
 e la dashboard mostra notifica e suono. Si riattiva dal grafico.
 """
@@ -19,8 +20,11 @@ from backend.supervise import keep
 
 log = logging.getLogger("drawings")
 
-KINDS = ("hline", "trend", "rect")
+KINDS = ("hline", "trend", "rect", "fib")
 RECT_OPACITY = 0.2  # riempimento predefinito dei rettangoli
+FIB_OPACITY = 0.12  # riempimento predefinito fra i livelli di Fibonacci
+FIB_EXT = ("none", "left", "right", "both")
+FIB_MAX_LEVELS = 24
 KEY = "drawings"
 _HEX = re.compile(r"^#[0-9a-f]{6}$")
 
@@ -34,7 +38,7 @@ def line_price(d: dict, ts: int) -> float | None:
     if d["kind"] == "hline":
         return d["price"]
     if d["kind"] != "trend":
-        return None  # i rettangoli non hanno avvisi
+        return None  # rettangoli e Fibonacci non hanno avvisi
     (t1, p1), (t2, p2) = d["p1"], d["p2"]
     if t1 == t2:
         return None
@@ -50,6 +54,27 @@ def touched(prev: float, cur: float, line_prev: float, line_cur: float) -> bool:
     a = prev - line_prev
     b = cur - line_cur
     return a == 0 or b == 0 or (a > 0) != (b > 0)
+
+
+def clean_levels(raw) -> list[dict]:
+    """Livelli di Fibonacci: valore (0 = secondo punto, 1 = primo), colore, acceso o spento."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("Servono i livelli di Fibonacci")
+    if len(raw) > FIB_MAX_LEVELS:
+        raise ValueError(f"Al massimo {FIB_MAX_LEVELS} livelli di Fibonacci")
+    out = []
+    for x in raw:
+        try:
+            v = float(x["v"])
+            color = str(x["color"]).lower()
+        except (TypeError, KeyError, ValueError):
+            raise ValueError("Livello di Fibonacci non valido")
+        if not -20 <= v <= 20:  # esclude anche i valori non numerici (nan)
+            raise ValueError("I livelli di Fibonacci vanno da -20 a 20")
+        if not _HEX.match(color):
+            raise ValueError("Colore non valido")
+        out.append({"v": round(v, 4), "color": color, "on": bool(x.get("on", True))})
+    return out
 
 
 def clean(d: dict) -> dict:
@@ -72,20 +97,28 @@ def clean(d: dict) -> dict:
         p1 = [int(d["p1"][0]), float(d["p1"][1])]
         p2 = [int(d["p2"][0]), float(d["p2"][1])]
         if p1[0] == p2[0]:
-            raise ValueError("I due punti della trendline devono stare su candele diverse" if kind == "trend"
-                             else "Il rettangolo deve coprire almeno due candele")
+            raise ValueError({"trend": "I due punti della trendline devono stare su candele diverse",
+                              "rect": "Il rettangolo deve coprire almeno due candele"}.get(
+                                  kind, "I due punti di Fibonacci devono stare su candele diverse"))
         if not (p1[1] > 0 and p2[1] > 0):
             raise ValueError("Prezzo non valido")
         if kind == "rect" and p1[1] == p2[1]:
             raise ValueError("Il rettangolo deve avere due prezzi diversi")
+        if kind == "fib" and p1[1] == p2[1]:
+            raise ValueError("Fibonacci deve avere due prezzi diversi")
         out["p1"], out["p2"] = p1, p2
-    if kind == "rect":
+    if kind == "fib":
+        out["levels"] = clean_levels(d.get("levels"))
+        out["ext"] = d.get("ext") if d.get("ext") in FIB_EXT else "none"
+        out["reverse"] = bool(d.get("reverse", False))
+        out["prices"] = bool(d.get("prices", True))
+    if kind in ("rect", "fib"):
         try:
-            op = float(d.get("opacity", RECT_OPACITY))
+            op = float(d.get("opacity", RECT_OPACITY if kind == "rect" else FIB_OPACITY))
         except (TypeError, ValueError):
             raise ValueError("Opacità non valida")
         out["opacity"] = round(min(1.0, max(0.0, op)), 3)
-        out["alert"] = False  # niente avvisi sui rettangoli
+        out["alert"] = False  # niente avvisi su rettangoli e Fibonacci
         out["fired_ts"] = out["fired_px"] = None
     if out["alert"]:
         out["fired_ts"] = out["fired_px"] = None  # riattivato

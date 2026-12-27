@@ -42,6 +42,29 @@ def test_rect_has_opacity_and_no_alert():
         clean({"kind": "rect", "p1": [1000, 10], "p2": [5000, 12], "opacity": "tanta"})
 
 
+FIB = {"kind": "fib", "p1": [1000, 100], "p2": [5000, 200],
+       "levels": [{"v": 0, "color": "#787B86", "on": True}, {"v": 0.61803, "color": "#089981"}, {"v": 1, "color": "#787b86", "on": False}]}
+
+
+def test_fib_keeps_levels_and_has_no_alert():
+    d = clean({**FIB, "alert": True, "fired_ts": 1, "ext": "right", "reverse": 1, "opacity": 0.3})
+    assert d["levels"] == [{"v": 0.0, "color": "#787b86", "on": True}, {"v": 0.618, "color": "#089981", "on": True},
+                           {"v": 1.0, "color": "#787b86", "on": False}]
+    assert (d["ext"], d["reverse"], d["prices"], d["opacity"]) == ("right", True, True, 0.3)
+    assert d["alert"] is False and d["fired_ts"] is None and line_price(d, 3000) is None
+    assert clean(FIB)["opacity"] == 0.12 and clean({**FIB, "ext": "sopra"})["ext"] == "none"
+    assert clean(d) == d  # risalvarlo non cambia niente
+
+
+@pytest.mark.parametrize("bad", [{"levels": []}, {"levels": "0.5"}, {"levels": [{"v": "x", "color": "#ffffff"}]},
+                                 {"levels": [{"v": float("nan"), "color": "#ffffff"}]}, {"levels": [{"v": 99, "color": "#ffffff"}]},
+                                 {"levels": [{"v": 0.5, "color": "rosso"}]}, {"levels": [{"v": 0.5, "color": "#ffffff"}] * 25},
+                                 {"p2": [1000, 200]}, {"p2": [5000, 100]}])
+def test_fib_rejects_bad_input(bad):
+    with pytest.raises(ValueError):
+        clean({**FIB, **bad})
+
+
 def test_clean_validates_and_rearms():
     d = clean({"kind": "hline", "price": "50.5", "color": "#A855F7", "alert": True, "fired_ts": 1, "fired_px": 2})
     assert d["price"] == 50.5 and d["color"] == "#a855f7" and d["fired_ts"] is None and d["id"]
