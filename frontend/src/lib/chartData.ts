@@ -334,7 +334,7 @@ const TF_MAX = 9000
 /** Candele chiuse di durata T (ms) da `from` a `to` (escluso; null = adesso). Dà quelle che ha già e chiede le altre:
  * quando arrivano il grafico si ridisegna. */
 export function tfBars(d: ChartData, T: number, from: number, to: number | null): HlBar[] {
-  const bar = Object.keys(BAR_MS).find((b) => BAR_MS[b] === T)
+  const bar = T === 60_000 ? '1m' : Object.keys(BAR_MS).find((b) => BAR_MS[b] === T)
   if (!bar || d.loading || d !== data) return []
   let all = tfStores.get(d)
   if (!all) tfStores.set(d, (all = new Map()))

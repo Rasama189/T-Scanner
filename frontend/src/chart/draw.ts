@@ -1,6 +1,6 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
-import { firstFull, fromChart, hlClosed, hlHigher, hlOuter, hlSession, hlSignals, hlTrades, type HlBar, type HlLines } from '../lib/hlAvg'
+import { firstFull, fromChart, hlClosed, hlHigher, hlLive, hlOuter, hlSession, hlSignals, hlTouches, hlTrades, lineClosed, lineHigher, lineSession, type HlEvent, type HlLine, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import { tfBars, type ChartData } from '../lib/chartData'
 import {
@@ -1344,7 +1344,7 @@ export function drawEmaCloud(g: CanvasRenderingContext2D, d: ChartData, m: Mappe
 
 /** Medie di massimi e minimi per ogni candela del grafico, sul timeframe `tf` (minuti, 0 = grafico, HL_SESSION) con n periodi.
  * `slot` = una delle linee del canale, ognuna con la sua copia già calcolata. `back` = candele in più a sinistra. */
-const hlCache = new Map<string, { key: string; r: HlLines }>()
+const hlCache = new Map<string, { key: string; r: HlLines; bars: HlBar[] }>()
 function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number, back: number): HlLines | null {
   const cs = d.candles
   const B = d.barMs
@@ -1363,10 +1363,46 @@ function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number,
   const key = [d.inst, B, cs.length, cs[0].ts, last.ts, last.h, last.l, n, tf, bars.length, bars[0]?.[0], bars[bars.length - 1]?.[0]].join('|')
   let c = hlCache.get(slot)
   if (!c || c.key !== key) {
-    c = { key, r: session ? hlSession(cs) : chartBars ? hlHigher(cs, T, n, bars) : hlClosed(cs, B, T, n, bars) }
+    c = { key, bars, r: session ? hlSession(cs) : chartBars ? hlHigher(cs, T, n, bars) : hlClosed(cs, B, T, n, bars) }
     hlCache.set(slot, c)
   }
   return c.r
+}
+
+/** Candele più corte su cui si segue dal vivo quella del grafico, in minuti: grafico → durata. */
+const HL_SUB: Record<number, number> = { 3: 1, 5: 1, 15: 3, 30: 5, 60: 5, 240: 15, 1440: 60, 10080: 240 }
+type HlRun = { state: number[]; entries: HlEvent[]; exits: HlEvent[] }
+let hlLiveCache: { key: string; r: HlRun } | null = null
+/** Segnali appena il prezzo rompe, senza aspettare la chiusura. null se mancano le candele corte: vale la chiusura. */
+function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2: boolean, hasLo2: boolean): HlRun | null {
+  const p = P()
+  const cs = d.candles
+  const B = d.barMs
+  const S = (HL_SUB[B / 60_000] ?? 0) * 60_000
+  if (!S) return null
+  const subs = tfBars(d, S, Math.max(m.from - back * B, cs[0].ts), null)
+  if (!subs.length || subs[0].length < 6) return null
+  const last = cs[cs.length - 1]
+  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch,
+    ...['main', hasHi2 && 'hi2', hasLo2 && 'lo2'].map((k) => (k ? hlCache.get(k)?.key : ''))].join('#')
+  if (hlLiveCache?.key === key) return hlLiveCache.r
+  const mk = (slot: string, tf: number, len: number, dir: 1 | -1): HlLine => {
+    if (tf === HL_SESSION) return lineSession(cs, dir)
+    const T = tf > 0 ? tf * 60_000 : B
+    const n = Math.max(1, Math.round(len))
+    const bars = hlCache.get(slot)?.bars ?? []
+    return fromChart(B, T) ? lineHigher(cs, T, n, bars, dir) : lineClosed(bars, T, n, dir)
+  }
+  const main = (dir: 1 | -1) => mk('main', p.hlTf, p.hlLen, dir)
+  const hi2 = () => mk('hi2', p.hlHi2Tf, p.hlHi2Len, 1)
+  const lo2 = () => mk('lo2', p.hlLo2Tf, p.hlLo2Len, -1)
+  const all: [HlLine, 1 | -1][] = [[main(1), 1], [main(-1), -1]]
+  if (hasHi2) all.push([hi2(), 1])
+  if (hasLo2) all.push([lo2(), -1])
+  const r = hlLive(cs, B, subs, S, { all, up: first || !hasHi2 ? main(1) : hi2(), dn: first || !hasLo2 ? main(-1) : lo2() },
+    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch })
+  hlLiveCache = { key, r }
+  return r
 }
 
 /** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
@@ -1407,10 +1443,18 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   // la seconda linea fa da bordo dell'area e, se scelta, da uscita; se è spenta vale la prima
   const up = hi2?.hi ?? main?.hi ?? []
   const dn = lo2?.lo ?? main?.lo ?? []
-  const { state: st, exits, entries } = hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1))
-  const longs = entries.filter((e) => e.dir > 0).map((e) => e.i)
-  const shorts = entries.filter((e) => e.dir < 0).map((e) => e.i)
-  if (p.hlArea && (longs.length || shorts.length)) {
+  // uscita al tocco: se la linea è di un timeframe più corto del grafico il tocco si cerca sulle sue candele
+  const first = p.hlExitOn === 1
+  const touchOf = (dir: 1 | -1) => {
+    const [slot, tf, len] = first || !(dir > 0 ? hi2 : lo2) ? ['main', p.hlTf, p.hlLen] : dir > 0 ? ['hi2', p.hlHi2Tf, p.hlHi2Len] : ['lo2', p.hlLo2Tf, p.hlLo2Len]
+    const sub = +tf > 0 && +tf * 60_000 < B ? { B, n: Math.max(1, Math.round(+len)), bars: hlCache.get(String(slot))?.bars ?? [] } : undefined
+    return hlTouches(cs, (dir > 0 ? (first ? main?.hi : up) : first ? main?.lo : dn) ?? [], dir, sub)
+  }
+  const live = p.hlEntryLive && main && (p.hlSig || p.hlSigS) ? hlLiveRun(d, m, 150, first, !!hi2, !!lo2) : null
+  const touch = !live && p.hlExitTouch && main ? { up: touchOf(1), dn: touchOf(-1) } : undefined
+  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch)
+  const { state: st, exits, entries } = run
+  if (p.hlArea && entries.length) {
     g.save()
     g.beginPath()
     g.rect(0, 0, m.width, m.height)
@@ -1467,16 +1511,16 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   top.textBaseline = 'middle'
   // le etichette stanno sopra le candele (`top`), che altrimenti coprirebbero i numeri
   // etichette: LONG sotto il minimo della candela, SHORT sopra il massimo, con la punta verso la candela; accanto il
-  // prezzo a cui si entra o si esce, cioè l'apertura della candela dopo il segnale (la chiusura, finché non c'è)
+  // prezzo a cui si entra o si esce: l'apertura della candela dopo il segnale (la chiusura, finché non c'è) o la linea toccata
   const tick = d.instrument?.tickSz
   const taken: [number, number, number][] = [] // sinistra, destra e centro in altezza delle etichette già messe
-  const labels = (dir: number, at: number[], text: string, w: number, color: string) => {
-    for (const i of at) {
+  const labels = (dir: number, at0: { i: number; px?: number }[], text: string, w: number, color: string) => {
+    for (const { i, px: at } of at0) {
       if (cs[i].ts < m.from - B || cs[i].ts > m.to + B) continue
       const x = m.x(cs[i].ts)
       const yc = m.y(dir > 0 ? cs[i].l : cs[i].h)
       if (x == null || yc == null) continue
-      let price = p.hlPrices ? px(cs[i + 1]?.o ?? cs[i].c, tick) : ''
+      let price = p.hlPrices ? px(at ?? cs[i + 1]?.o ?? cs[i].c, tick) : ''
       const pw = price ? top.measureText(price).width + 9 : 0
       const left = x - w / 2
       let y = yc + 17 * dir
@@ -1518,10 +1562,10 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
       top.fillText(text, x, y + 0.5)
     }
   }
-  labels(1, longs, 'LONG', 34, pcol('hlHighColor'))
-  labels(-1, shorts, 'SHORT', 40, pcol('hlLowColor'))
+  labels(1, entries.filter((e) => e.dir > 0), 'LONG', 34, pcol('hlHighColor'))
+  labels(-1, entries.filter((e) => e.dir < 0), 'SHORT', 40, pcol('hlLowColor'))
   // EXIT dalla parte opposta all'ingresso
-  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir).map((e) => e.i), 'EXIT', 32, pcol('hlExitColor'))
+  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir), 'EXIT', 32, pcol('hlExitColor'))
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

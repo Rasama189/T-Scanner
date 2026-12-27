@@ -2,7 +2,7 @@
 // della sessione o su un altro timeframe. Ogni valore usa solo dati già noti alla fine di quella candela.
 // Senza import, così si può provare da solo.
 export interface HlCandle { ts: number; h: number; l: number }
-export type HlBar = [number, number, number] // apertura, massimo, minimo di una candela chiusa
+export type HlBar = [number, number, number, number?, number?, number?] // inizio, massimo, minimo, chiusura, volume, apertura di una candela chiusa
 export interface HlLines { lo: number[]; hi: number[] }
 
 const DAY = 86_400_000
@@ -142,15 +142,20 @@ export function hlOuter(lines: number[][], dir: 1 | -1): number[] {
 
 /** Un'operazione alla volta: da un segnale fino alla sua uscita gli altri segnali si scartano. Un long si chiude quando una
  * candela chiude di nuovo sotto `up` (la media dei massimi scelta per l'uscita), uno short quando chiude sopra `dn` (dei
- * minimi); sulla candela d'uscita può già partire il segnale contrario. `state` = cosa resta aperto dopo ogni candela. */
-export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[]) {
+ * minimi); sulla candela d'uscita può già partire il segnale contrario. `state` = cosa resta aperto dopo ogni candela.
+ * Con `touch` (prezzo del tocco per candela, da hlTouches) basta toccare la linea, anche a candela ancora aperta. */
+export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[], touch?: { up: number[]; dn: number[] }) {
   const state = new Array<number>(cs.length).fill(0)
-  const exits: { i: number; dir: number }[] = []
+  const exits: { i: number; dir: number; px?: number }[] = []
   const entries: { i: number; dir: number }[] = []
   const at = new Map<number, number>([...longs.map((i): [number, number] => [i, 1]), ...shorts.map((i): [number, number] => [i, -1])])
   let dir = 0
   for (let i = 0; i < cs.length; i++) {
-    if (cs[i].confirm && (dir > 0 ? cs[i].c < up[i] : dir < 0 && cs[i].c > dn[i])) {
+    const px = touch && dir ? (dir > 0 ? touch.up : touch.dn)[i] : NaN
+    if (!isNaN(px)) {
+      exits.push({ i, dir, px })
+      dir = 0
+    } else if (!touch && cs[i].confirm && (dir > 0 ? cs[i].c < up[i] : dir < 0 && cs[i].c > dn[i])) {
       exits.push({ i, dir })
       dir = 0
     }
@@ -162,4 +167,183 @@ export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: n
     state[i] = dir
   }
   return { state, exits, entries }
+}
+
+/** Prezzo a cui ogni candela tocca la linea dall'alto (dir 1, media dei massimi: uscita di un long) o dal basso (dir -1,
+ * media dei minimi: uscita di uno short); NaN se non la tocca. È il valore della linea, o l'apertura se è già oltre.
+ * Se la linea è di un timeframe T più corto del grafico (`bars`, medie di n candele) il tocco si cerca su quelle candele,
+ * ognuna con la linea di quel momento: il valore a fine candela del grafico può non essere mai stato toccato. */
+export function hlTouches(cs: (HlCandle & { o: number })[], line: number[], dir: 1 | -1, sub?: { B: number; n: number; bars: HlBar[] }): number[] {
+  const out = new Array<number>(cs.length).fill(NaN)
+  if (!sub) {
+    for (let i = 0; i < cs.length; i++) {
+      const v = line[i]
+      if (dir > 0 ? cs[i].l <= v : cs[i].h >= v) out[i] = (cs[i].o - v) * dir <= 0 ? cs[i].o : v
+    }
+    return out
+  }
+  const { B, n, bars } = sub
+  let sum = 0
+  let i = 0
+  for (let j = 0; j < bars.length; j++) {
+    const [ts, h, l] = bars[j]
+    sum += dir > 0 ? h : l
+    if (j >= n) sum -= bars[j - n][dir > 0 ? 1 : 2]
+    if (j < n - 1) continue
+    while (i < cs.length && cs[i].ts + B <= ts) i++
+    if (i >= cs.length) break
+    if (cs[i].ts > ts || !isNaN(out[i])) continue
+    const v = sum / n
+    if (dir > 0 ? l <= v : h >= v) out[i] = dir > 0 ? Math.min(v, h) : Math.max(v, l)
+  }
+  return out
+}
+
+/** Una linea letta mentre la candela i del grafico si forma: `ext` = massimo (o minimo) della candela fin lì, `t` = istante. */
+export type HlLine = (i: number, ext: number, t: number) => number
+
+/** Linea delle ultime n candele di T, multiplo del timeframe del grafico (come hlHigher). dir 1 = massimi, -1 = minimi. */
+export function lineHigher(cs: HlCandle[], T: number, n: number, older: HlBar[], dir: 1 | -1): HlLine {
+  const pick = dir > 0 ? Math.max : Math.min
+  const sum = new Array<number>(cs.length).fill(NaN) // somma delle n-1 candele di T già chiuse
+  const ext = new Array<number>(cs.length).fill(-Infinity * dir) // estremo della candela di T in corso, prima di questa del grafico
+  const f0 = firstFull(cs, T)
+  const closed = older.filter((b) => b[0] < f0).map((b) => (dir > 0 ? b[1] : b[2]))
+  let tot = closed.slice(Math.max(0, closed.length - (n - 1))).reduce((a, b) => a + b, 0)
+  let b0 = NaN
+  let cur = -Infinity * dir
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i]
+    if (c.ts < f0) continue
+    const b = c.ts - (c.ts % T)
+    if (b !== b0) {
+      if (!isNaN(b0)) {
+        closed.push(cur)
+        tot += cur
+        if (closed.length > n - 1) tot -= closed[closed.length - n]
+      }
+      b0 = b
+      cur = -Infinity * dir
+    }
+    if (closed.length >= n - 1) sum[i] = tot
+    ext[i] = cur
+    cur = pick(cur, dir > 0 ? c.h : c.l)
+  }
+  return (i, e) => (sum[i] + pick(ext[i], e)) / n
+}
+
+/** Linea dall'inizio della sessione (come hlSession). */
+export function lineSession(cs: HlCandle[], dir: 1 | -1): HlLine {
+  const sum: number[] = []
+  const cnt: number[] = []
+  let sess = -1
+  let s = 0
+  let n = 0
+  for (let i = 0; i < cs.length; i++) {
+    const d = cs[i].ts - (cs[i].ts % DAY)
+    if (d !== sess) {
+      sess = d
+      s = 0
+      n = i === 0 && cs[0].ts !== d ? NaN : 0
+    }
+    sum[i] = s
+    cnt[i] = ++n
+    s += dir > 0 ? cs[i].h : cs[i].l
+  }
+  return (i, e) => (sum[i] + e) / cnt[i]
+}
+
+/** Linea delle ultime n candele chiuse di T, più corto del grafico (come hlClosed). Si legge con istanti crescenti. */
+export function lineClosed(bars: HlBar[], T: number, n: number, dir: 1 | -1): HlLine {
+  let j = 0
+  let sum = 0
+  return (_i, _e, t) => {
+    for (; j < bars.length && bars[j][0] + T <= t; j++) {
+      sum += dir > 0 ? bars[j][1] : bars[j][2]
+      if (j >= n) sum -= dir > 0 ? bars[j - n][1] : bars[j - n][2]
+    }
+    return j < n || t - (bars[j - 1][0] + T) >= T ? NaN : sum / n
+  }
+}
+
+export interface HlEvent { i: number; dir: number; px: number }
+
+/** Segnali senza aspettare la chiusura della candela del grafico, seguita su candele più corte `subs` (durata S) già chiuse,
+ * quindi solo con quello che si sapeva in quel momento e senza segnali che poi spariscono. Entrata: il prezzo passa oltre
+ * tutte le linee e il volume della candela, fin lì, supera `mult` volte la media delle `volN` candele prima; vale per la
+ * candela di rottura e le `after` successive, finché il prezzo resta oltre. Si entra all'apertura della candela corta dopo.
+ * Uscita: `touch` = basta toccare la linea; altrimenti serve la chiusura della candela del grafico. */
+export function hlLive(cs: (HlCandle & HlSigCandle)[], B: number, subs: HlBar[], S: number, lines: { all: [HlLine, 1 | -1][]; up: HlLine; dn: HlLine },
+  o: { long: boolean; short: boolean; after: number; volN: number; mult: number; touch: boolean }) {
+  const state = new Array<number>(cs.length).fill(0)
+  const entries: HlEvent[] = []
+  const exits: HlEvent[] = []
+  const vs = [0]
+  for (const c of cs) vs.push(vs[vs.length - 1] + c.vol)
+  let i = 0
+  let at = -1
+  let dir = 0
+  let from = -1 // prima candela corta in cui il trade è aperto
+  let hi = -Infinity
+  let lo = Infinity
+  let vol = 0
+  let full = false // la candela del grafico è seguita dal suo inizio
+  let side = NaN // dove stava il prezzo: 1 sopra tutte, -1 sotto tutte, 0 in mezzo
+  let brk = -1 // candela dell'ultima rottura ancora valida
+  let done = 0 // fin dove `state` è scritto
+  for (let k = 0; k < subs.length; k++) {
+    const [ts, h, l, c, v] = subs[k] as [number, number, number, number, number, number]
+    while (i < cs.length && cs[i].ts + B <= ts) i++
+    if (i >= cs.length) break
+    if (cs[i].ts > ts) continue
+    if (i !== at) {
+      for (; done < i; done++) state[done] = dir
+      at = i
+      hi = -Infinity
+      lo = Infinity
+      vol = 0
+      full = ts === cs[i].ts
+    }
+    hi = Math.max(hi, h)
+    lo = Math.min(lo, l)
+    vol += v
+    const t = ts + S
+    const up = lines.up(i, hi, t)
+    const dn = lines.dn(i, lo, t)
+    let top = -Infinity
+    let bot = Infinity
+    for (const [f, d] of lines.all) {
+      const x = f(i, d > 0 ? hi : lo, t)
+      top = Math.max(top, x)
+      bot = Math.min(bot, x)
+    }
+    if (dir && k >= from) {
+      const x = dir > 0 ? up : dn
+      const end = t >= cs[i].ts + B
+      if (o.touch ? (dir > 0 ? l <= x : h >= x) : end && (c - x) * dir < 0) {
+        exits.push({ i, dir, px: o.touch ? (dir > 0 ? Math.min(x, h) : Math.max(x, l)) : subs[k + 1]?.[5] ?? c })
+        dir = 0
+      }
+    }
+    if (isNaN(top) || isNaN(bot)) {
+      side = NaN
+      brk = -1
+      continue
+    }
+    const now = c > top ? 1 : c < bot ? -1 : 0
+    if (now !== side) brk = now && !isNaN(side) ? i : -1
+    side = now
+    if (!now || brk < 0) continue
+    if (i - brk > o.after) brk = -1
+    else if (full && i >= o.volN && vol > ((vs[i] - vs[i - o.volN]) / o.volN) * o.mult) {
+      brk = -1 // un segnale per rottura
+      if (!dir && (now > 0 ? o.long : o.short)) {
+        dir = now
+        from = k + 1
+        entries.push({ i, dir, px: subs[k + 1]?.[5] ?? c })
+      }
+    }
+  }
+  if (at >= 0) for (; done < cs.length; done++) state[done] = dir
+  return { state, entries, exits }
 }

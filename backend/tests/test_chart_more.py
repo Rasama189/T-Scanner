@@ -72,7 +72,9 @@ def test_bars_only_closed_highs_and_lows(env):
     r = asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "15m", before, 20))
     assert [b[0] for b in r["bars"]] == [T0 + i * BAR for i in range(380, 400)]
     c = candle(399)
-    assert r["bars"][-1] == [c["ts"], c["h"], c["l"]] and r["done"] is False
+    assert r["bars"][-1] == [c["ts"], c["h"], c["l"], c["c"], c["vol"], c["o"]] and r["done"] is False
     assert asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "15m", T0 + 5 * BAR, 20))["done"] is True
+    asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "1m", before, 5))
+    assert env.asked[-1][1] == "1m"
     with pytest.raises(ValueError):
         asyncio.run(main.cmd_bars("BTC-USDT-SWAP", "7m", before, 20))
