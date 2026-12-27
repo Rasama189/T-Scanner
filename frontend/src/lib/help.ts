@@ -128,6 +128,7 @@ export const HELP: Record<string, Help> = {
       'SHORT: lo stesso al contrario, sotto tutte le linee; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
       'Accanto a LONG, SHORT ed EXIT c’è il prezzo di entrata o di uscita: per l’entrata il primo prezzo dopo il segnale, per l’uscita al tocco il valore della linea. Non comprende commissioni e slippage. Con “Mostra le etichette” in “Modifica” si nascondono tutte: linee e rettangoli dei trade restano.',
       'Un’operazione alla volta: dopo un LONG o uno SHORT non compaiono altri segnali fino a EXIT.',
+      'Rientro: se dopo EXIT il prezzo è ancora oltre tutte le linee, una delle candele dopo con volume sopra la media dà un nuovo LONG o SHORT nello stesso verso, senza un’altra rottura. Se intanto il prezzo torna fra le linee serve di nuovo una rottura. Si spegne da “Modifica”.',
       'EXIT: dopo un LONG il prezzo ha toccato la prima linea verde; dopo uno SHORT la prima linea rossa. Non serve aspettare la chiusura. Con “Modifica” si può tornare all’uscita in chiusura o usare la seconda linea.',
       'Seconde medie con più periodi: mostrano il canale più lento, utile per capire se la rottura va a favore del movimento più ampio.',
       'Linee che si allontanano: candele più ampie, volatilità in aumento. Linee che si avvicinano: mercato più calmo.',

@@ -422,7 +422,7 @@ function ParamEditor({ id, params, onChange, onBack, ind, onToggle }: { id: stri
         <span className="strong">{spec.title}</span>
       </div>
       {spec.fields.filter((f) => !f.when || f.when(params)).flatMap((f) => [head(f), f.bool ? (
-        <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.label}</label>
+        <label key={f.key} className="check"><input type="checkbox" checked={!!params[f.key]} onChange={(e) => onChange({ ...params, [f.key]: e.target.checked ? 1 : 0 })} />{f.hint ? <span>{f.label}<span className="faint ind-param-hint">{f.hint}</span></span> : f.label}</label>
       ) : f.options && f.select ? (
         <label key={f.key} className="ind-param-row">
           <span><span>{f.label}</span>{f.hint && <span className="faint">{f.hint}</span>}</span>

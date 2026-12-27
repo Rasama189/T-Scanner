@@ -44,6 +44,7 @@ interface BaseParams {
   hlLabels: number
   hlPrices: number
   hlExitTouch: number
+  hlAgain: number
   hlEntryLive: number
   hlArea: number
   hlAreaAlpha: number
@@ -110,7 +111,7 @@ export const DEFAULT_PARAMS: IndParams = {
   ...STYLE_DEFAULTS,
   emaLen: 9, bandK1: 1, bandK2: 2, bandK3: 3, vaPct: 70, tpoMin: 30, ibMin: 60, divK: 3, effortN: 20, effortVol: 1.8,
   effortRange: 0.6, wallsK: 5, wallsSec: 30, wallsTop: 3, zonesMin: 30, zonesMult: 3, iceMult: 2.5, iceSec: 15,
-  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlHi2: 1, hlHi2Tf: 0, hlHi2Len: 50, hlLo2: 1, hlLo2Tf: 0, hlLo2Len: 50, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1, hlExit: 1, hlExitOn: 1, hlLabels: 1, hlPrices: 1, hlExitTouch: 1, hlEntryLive: 1, hlArea: 1, hlAreaAlpha: 12, hlFee: 0.07,
+  ecFast1: 5, ecFast2: 12, ecSlow1: 34, ecSlow2: 50, hlLen: 20, hlTf: 0, hlHi2: 1, hlHi2Tf: 0, hlHi2Len: 50, hlLo2: 1, hlLo2Tf: 0, hlLo2Len: 50, hlSig: 1, hlSigS: 1, hlSigAfter: 5, hlVolLen: 20, hlVolMult: 1, hlExit: 1, hlExitOn: 1, hlLabels: 1, hlPrices: 1, hlExitTouch: 1, hlAgain: 1, hlEntryLive: 1, hlArea: 1, hlAreaAlpha: 12, hlFee: 0.07,
   atMult: 0.2, atPeriod: 28, atNoVol: 0, atSignals: 1, lvnPct: 20, lvnColor: '#c77dff', hvnPct: 30, hvnColor: '#38c6e8',
   pvLeft: 5, pvRight: 5, pvLines: 1, pvPrice: 1, pvHighColor: '#f05d46', pvLowColor: '#5cc98a',
   bigMult: 1, bigMinUsd: 0, bigBuys: 1, bigSells: 1, bigLabels: 1,
@@ -187,6 +188,7 @@ export const PARAM_SPECS: Record<string, { title: string; fields: ParamField[]; 
       { key: 'hlVolMult', label: 'Volume minimo', hint: 'Volte il volume medio', min: 1, max: 20, step: 0.1, suffix: '×', when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlExitTouch', label: 'EXIT quando il prezzo', min: 0, max: 1, step: 1, int: true, options: [{ v: 1, label: 'Tocca la linea' }, { v: 0, label: 'Chiude oltre' }], when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlExitOn', label: 'Linea di uscita', min: 1, max: 2, step: 1, int: true, options: [{ v: 1, label: 'Prima linea' }, { v: 2, label: 'Seconda linea' }], when: (p) => !!(p.hlSig || p.hlSigS) },
+      { key: 'hlAgain', label: 'Rientra dopo EXIT', hint: 'Se il prezzo è ancora oltre tutte le linee, la prossima candela con volume dà un nuovo segnale', min: 0, max: 1, step: 1, bool: true, when: (p) => !!(p.hlExitTouch && (p.hlSig || p.hlSigS)) },
       { key: 'hlLabels', label: 'Mostra le etichette sul grafico', min: 0, max: 1, step: 1, bool: true, section: { title: 'Etichette' }, when: (p) => !!(p.hlSig || p.hlSigS) },
       { key: 'hlExit', label: 'Mostra anche EXIT', min: 0, max: 1, step: 1, bool: true, when: (p) => !!(p.hlLabels && (p.hlSig || p.hlSigS)) },
       { key: 'hlExitColor', label: 'Colore di EXIT', min: 0, max: 0, step: 0, color: true, when: (p) => !!(p.hlLabels && p.hlExit && (p.hlSig || p.hlSigS)) },

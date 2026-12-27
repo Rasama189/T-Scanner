@@ -1551,6 +1551,7 @@
   padding: 4px 0;
 }
 .ind-param-opts .seg button { flex: 1; }
+.ind-param-hint { display: block; font-size: 11.5px; line-height: 1.35; margin-top: 1px; }
 .ind-param-row {
   display: grid;
   grid-template-columns: 1fr 110px;

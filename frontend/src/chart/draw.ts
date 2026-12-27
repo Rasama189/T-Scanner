@@ -1383,7 +1383,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   const subs = tfBars(d, S, Math.max(m.from - back * B, cs[0].ts), null)
   if (!subs.length || subs[0].length < 6) return null
   const last = cs[cs.length - 1]
-  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch,
+  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch, p.hlAgain,
     ...['main', hasHi2 && 'hi2', hasLo2 && 'lo2'].map((k) => (k ? hlCache.get(k)?.key : ''))].join('#')
   if (hlLiveCache?.key === key) return hlLiveCache.r
   const mk = (slot: string, tf: number, len: number, dir: 1 | -1): HlLine => {
@@ -1400,7 +1400,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   if (hasHi2) all.push([hi2(), 1])
   if (hasLo2) all.push([lo2(), -1])
   const r = hlLive(cs, B, subs, S, { all, up: first || !hasHi2 ? main(1) : hi2(), dn: first || !hasLo2 ? main(-1) : lo2() },
-    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch })
+    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch, again: !!p.hlAgain })
   hlLiveCache = { key, r }
   return r
 }
@@ -1452,7 +1452,9 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   }
   const live = p.hlEntryLive && main && (p.hlSig || p.hlSigS) ? hlLiveRun(d, m, 150, first, !!hi2, !!lo2) : null
   const touch = !live && p.hlExitTouch && main ? { up: touchOf(1), dn: touchOf(-1) } : undefined
-  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch)
+  const again = touch && p.hlAgain && all.length
+    ? { top: hlOuter(all, 1), bot: hlOuter(all, -1), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, long: !!p.hlSig, short: !!p.hlSigS } : undefined
+  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch, again)
   const { exits, entries } = run
   // prezzo a cui si entra o si esce: quello del segnale, o l'apertura della candela dopo (la chiusura, finché non c'è)
   const fill = (e: { i: number; px?: number }) => e.px ?? cs[e.i + 1]?.o ?? cs[e.i].c
