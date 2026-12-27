@@ -126,7 +126,7 @@ export const HELP: Record<string, Help> = {
       'Chiusure sopra la verde: il prezzo sta sopra la media dei massimi recenti, spinta al rialzo. Chiusure sotto la rossa: spinta al ribasso.',
       'LONG: il prezzo ha superato tutte le linee accese (senza aspettare la chiusura, oppure in chiusura se lo scegli in “Modifica”) e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
       'SHORT: lo stesso al contrario, sotto tutte le linee; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
-      'Accanto a LONG, SHORT ed EXIT c’è il prezzo di entrata o di uscita: per l’entrata il primo prezzo dopo il segnale, per l’uscita al tocco il valore della linea. Non comprende commissioni e slippage.',
+      'Accanto a LONG, SHORT ed EXIT c’è il prezzo di entrata o di uscita: per l’entrata il primo prezzo dopo il segnale, per l’uscita al tocco il valore della linea. Non comprende commissioni e slippage. Con “Mostra le etichette” in “Modifica” si nascondono tutte: linee e rettangoli dei trade restano.',
       'Un’operazione alla volta: dopo un LONG o uno SHORT non compaiono altri segnali fino a EXIT.',
       'EXIT: dopo un LONG il prezzo ha toccato la prima linea verde; dopo uno SHORT la prima linea rossa. Non serve aspettare la chiusura. Con “Modifica” si può tornare all’uscita in chiusura o usare la seconda linea.',
       'Seconde medie con più periodi: mostrano il canale più lento, utile per capire se la rottura va a favore del movimento più ampio.',

@@ -1499,6 +1499,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   line(main.lo, pcol('hlLowColor'), p.hlTf === HL_SESSION)
   line(main.hi, pcol('hlHighColor'), p.hlTf === HL_SESSION)
   g.setLineDash([])
+  if (!p.hlLabels) return // restano linee e rettangoli dei trade
   top.font = '700 9.5px Archivo'
   top.textAlign = 'center'
   top.textBaseline = 'middle'
