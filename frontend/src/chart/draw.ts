@@ -1,6 +1,6 @@
 import { drawHeatmap as paintHeatmap, type Rgba } from './heatmap'
 import { HL_SESSION, P, dashOf, pcol } from '../lib/indParams'
-import { firstFull, fromChart, hlClosed, hlHigher, hlLive, hlOuter, hlSession, hlSignals, hlTouches, hlTrades, lineClosed, lineHigher, lineSession, type HlEvent, type HlLine, type HlBar, type HlLines } from '../lib/hlAvg'
+import { firstFull, fromChart, hlAtr, hlClosed, hlHigher, hlLive, hlOuter, hlSession, hlShift, hlSignals, hlTouches, hlTrades, lineClosed, lineHigher, lineSession, type HlEvent, type HlLine, type HlBar, type HlLines } from '../lib/hlAvg'
 // Livelli di order flow disegnati su canvas, allineati al grafico.
 import { tfBars, type ChartData } from '../lib/chartData'
 import {
@@ -1383,7 +1383,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   const subs = tfBars(d, S, Math.max(m.from - back * B, cs[0].ts), null)
   if (!subs.length || subs[0].length < 6) return null
   const last = cs[cs.length - 1]
-  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch, p.hlAgain,
+  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch, p.hlAgain, p.hlMargin, p.hlGrace, p.hlSlow,
     ...['main', hasHi2 && 'hi2', hasLo2 && 'lo2'].map((k) => (k ? hlCache.get(k)?.key : ''))].join('#')
   if (hlLiveCache?.key === key) return hlLiveCache.r
   const mk = (slot: string, tf: number, len: number, dir: 1 | -1): HlLine => {
@@ -1397,10 +1397,10 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   const hi2 = () => mk('hi2', p.hlHi2Tf, p.hlHi2Len, 1)
   const lo2 = () => mk('lo2', p.hlLo2Tf, p.hlLo2Len, -1)
   const all: [HlLine, 1 | -1][] = [[main(1), 1], [main(-1), -1]]
-  if (hasHi2) all.push([hi2(), 1])
-  if (hasLo2) all.push([lo2(), -1])
+  if (hasHi2 && p.hlSlow) all.push([hi2(), 1])
+  if (hasLo2 && p.hlSlow) all.push([lo2(), -1])
   const r = hlLive(cs, B, subs, S, { all, up: first || !hasHi2 ? main(1) : hi2(), dn: first || !hasLo2 ? main(-1) : lo2() },
-    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch, again: !!p.hlAgain })
+    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch, again: !!p.hlAgain, margin: p.hlMargin, grace: Math.round(p.hlGrace) })
   hlLiveCache = { key, r }
   return r
 }
@@ -1436,8 +1436,8 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   const main = hlLines('main', d, m, p.hlTf, p.hlLen, back)
   const hi2 = p.hlHi2 ? hlLines('hi2', d, m, p.hlHi2Tf, p.hlHi2Len, back) : null
   const lo2 = p.hlLo2 ? hlLines('lo2', d, m, p.hlLo2Tf, p.hlLo2Len, back) : null
-  // un segnale vale solo oltre tutte le linee accese: LONG sopra la più alta, SHORT sotto la più bassa
-  const all = main ? [main.hi, main.lo, ...(hi2 ? [hi2.hi] : []), ...(lo2 ? [lo2.lo] : [])] : []
+  // un segnale vale solo oltre le prime linee (e le seconde, se scelto): LONG sopra la più alta, SHORT sotto la più bassa
+  const all = main ? [main.hi, main.lo, ...(hi2 && p.hlSlow ? [hi2.hi] : []), ...(lo2 && p.hlSlow ? [lo2.lo] : [])] : []
   const sig = (on: number, dir: 1 | -1) => (on && all.length
     ? hlSignals(cs, hlOuter(all, dir), dir, Math.round(p.hlSigAfter), Math.max(1, Math.round(p.hlVolLen)), p.hlVolMult) : [])
   // la seconda linea, se scelta, fa da uscita; se è spenta vale la prima
@@ -1445,16 +1445,20 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   const dn = lo2?.lo ?? main?.lo ?? []
   // uscita al tocco: se la linea è di un timeframe più corto del grafico il tocco si cerca sulle sue candele
   const first = p.hlExitOn === 1
+  // l'uscita sta qualche decimo di ATR oltre la linea scelta
+  const atr = p.hlMargin ? hlAtr(cs) : []
+  const exUp = hlShift((first ? main?.hi : up) ?? [], atr, 1, p.hlMargin)
+  const exDn = hlShift((first ? main?.lo : dn) ?? [], atr, -1, p.hlMargin)
   const touchOf = (dir: 1 | -1) => {
     const [slot, tf, len] = first || !(dir > 0 ? hi2 : lo2) ? ['main', p.hlTf, p.hlLen] : dir > 0 ? ['hi2', p.hlHi2Tf, p.hlHi2Len] : ['lo2', p.hlLo2Tf, p.hlLo2Len]
     const sub = +tf > 0 && +tf * 60_000 < B ? { B, n: Math.max(1, Math.round(+len)), bars: hlCache.get(String(slot))?.bars ?? [] } : undefined
-    return hlTouches(cs, (dir > 0 ? (first ? main?.hi : up) : first ? main?.lo : dn) ?? [], dir, sub)
+    return hlTouches(cs, dir > 0 ? exUp : exDn, dir, sub, p.hlMargin ? cs.map((_, i) => dir * p.hlMargin * (atr[i - 1] ?? NaN)) : undefined)
   }
   const live = p.hlEntryLive && main && (p.hlSig || p.hlSigS) ? hlLiveRun(d, m, 150, first, !!hi2, !!lo2) : null
   const touch = !live && p.hlExitTouch && main ? { up: touchOf(1), dn: touchOf(-1) } : undefined
   const again = touch && p.hlAgain && all.length
     ? { top: hlOuter(all, 1), bot: hlOuter(all, -1), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, long: !!p.hlSig, short: !!p.hlSigS } : undefined
-  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, p.hlExitOn === 1 ? main?.hi ?? [] : up, p.hlExitOn === 1 ? main?.lo ?? [] : dn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch, again)
+  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, exUp, exDn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch, again, Math.round(p.hlGrace))
   const { exits, entries } = run
   // prezzo a cui si entra o si esce: quello del segnale, o l'apertura della candela dopo (la chiusura, finché non c'è)
   const fill = (e: { i: number; px?: number }) => e.px ?? cs[e.i + 1]?.o ?? cs[e.i].c

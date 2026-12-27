@@ -3,7 +3,7 @@ import { ChevronDown, FastForward, History, Layers, Minus, Pause, Play, Rectangl
 import type { DrawKind } from '../lib/drawings'
 import { Chart, type Indicators } from '../chart/Chart'
 import { BAR_MS, chart as store, loadChart, loadReplay, setEmaLen } from '../lib/chartData'
-import { DEFAULT_PARAMS, HL_SESSION, HL_TFS, P, PARAM_SPECS, clampParam, cleanParams, setParams, type IndParams } from '../lib/indParams'
+import { DEFAULT_PARAMS, HL_SESSION, HL_TFS, P, PARAM_SPECS, clampParam, cleanParams, setParams, withHlRules, type IndParams } from '../lib/indParams'
 import { oiReading, sessionOf, sessionStats } from '../lib/orderflow'
 import { NO_FAVS, select, toast, useStore } from '../lib/store'
 import { link } from '../lib/ws'
@@ -35,7 +35,7 @@ export function ChartPanel() {
   const [bar, setBar] = useState('3m')
   const [ind, setInd] = useState<Indicators>(() => {
     const saved = JSON.parse(localStorage.getItem('indicators') || '{}')
-    return { ...DEFAULT_IND, ...saved, params: cleanParams(saved.params) }
+    return { ...DEFAULT_IND, ...saved, params: cleanParams(withHlRules(saved.params)) }
   })
   // i calcoli degli indicatori leggono i parametri correnti; l'EMA del grafico si ricalcola se cambia la lunghezza
   setParams(ind.params)
