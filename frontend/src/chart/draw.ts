@@ -1383,7 +1383,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   const subs = tfBars(d, S, Math.max(m.from - back * B, cs[0].ts), null)
   if (!subs.length || subs[0].length < 6) return null
   const last = cs[cs.length - 1]
-  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch, p.hlAgain, p.hlMargin, p.hlGrace, p.hlSlow,
+  const key = [subs.length, subs[0][0], subs[subs.length - 1][0], cs.length, cs[0].ts, last.ts, first, p.hlSig, p.hlSigS, p.hlSigAfter, p.hlVolLen, p.hlVolMult, p.hlExitTouch, p.hlAgain, p.hlMargin, p.hlGrace, p.hlSlow, p.hlSl, p.hlSlAtr,
     ...['main', hasHi2 && 'hi2', hasLo2 && 'lo2'].map((k) => (k ? hlCache.get(k)?.key : ''))].join('#')
   if (hlLiveCache?.key === key) return hlLiveCache.r
   const mk = (slot: string, tf: number, len: number, dir: 1 | -1): HlLine => {
@@ -1400,7 +1400,7 @@ function hlLiveRun(d: ChartData, m: Mapper, back: number, first: boolean, hasHi2
   if (hasHi2 && p.hlSlow) all.push([hi2(), 1])
   if (hasLo2 && p.hlSlow) all.push([lo2(), -1])
   const r = hlLive(cs, B, subs, S, { all, up: first || !hasHi2 ? main(1) : hi2(), dn: first || !hasLo2 ? main(-1) : lo2() },
-    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch, again: !!p.hlAgain, margin: p.hlMargin, grace: Math.round(p.hlGrace) })
+    { long: !!p.hlSig, short: !!p.hlSigS, after: Math.round(p.hlSigAfter), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, touch: !!p.hlExitTouch, again: !!p.hlAgain, margin: p.hlMargin, grace: Math.round(p.hlGrace), sl: p.hlSl ? p.hlSlAtr : 0 })
   hlLiveCache = { key, r }
   return r
 }
@@ -1458,7 +1458,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   const touch = !live && p.hlExitTouch && main ? { up: touchOf(1), dn: touchOf(-1) } : undefined
   const again = touch && p.hlAgain && all.length
     ? { top: hlOuter(all, 1), bot: hlOuter(all, -1), volN: Math.max(1, Math.round(p.hlVolLen)), mult: p.hlVolMult, long: !!p.hlSig, short: !!p.hlSigS } : undefined
-  const run: { state: number[]; entries: { i: number; dir: number; px?: number }[]; exits: { i: number; dir: number; px?: number }[] } = live ?? hlTrades(cs, exUp, exDn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch, again, Math.round(p.hlGrace))
+  const run: { state: number[]; entries: { i: number; dir: number; px?: number; sl?: number }[]; exits: { i: number; dir: number; px?: number; sl?: number }[] } = live ?? hlTrades(cs, exUp, exDn, sig(p.hlSig, 1), sig(p.hlSigS, -1), touch, again, Math.round(p.hlGrace), p.hlSl ? p.hlSlAtr : 0)
   const { exits, entries } = run
   // prezzo a cui si entra o si esce: quello del segnale, o l'apertura della candela dopo (la chiusura, finché non c'è)
   const fill = (e: { i: number; px?: number }) => e.px ?? cs[e.i + 1]?.o ?? cs[e.i].c
@@ -1493,6 +1493,29 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
     })
     g.restore()
   }
+  if (p.hlSl) {
+    // livello dello stop loss di ogni trade, tratteggiato dall'entrata alla chiusura
+    g.save()
+    g.beginPath()
+    g.rect(0, 0, m.width, m.height)
+    g.clip()
+    g.lineWidth = 1.2
+    g.setLineDash([4, 3])
+    g.strokeStyle = pcol('hlSlColor') + '0.9)'
+    entries.forEach((e, k) => {
+      const end = exits[k]?.i ?? cs.length - 1
+      if (e.sl === undefined || isNaN(e.sl) || cs[end].ts < m.from - B * 2 || cs[e.i].ts > m.to + B) return
+      const x0 = m.x(cs[e.i].ts)
+      const x1 = m.x(cs[end].ts)
+      const y = m.y(e.sl)
+      if (x0 == null || x1 == null || y == null) return
+      g.beginPath()
+      g.moveTo(x0 - m.spacing / 2, y)
+      g.lineTo(x1 + m.spacing / 2, y)
+      g.stroke()
+    })
+    g.restore()
+  }
   // le seconde medie stanno sotto le prime
   g.lineWidth = p.hl2Width
   g.setLineDash(dashOf(p.hl2Style))
@@ -1514,7 +1537,7 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   // prezzo a cui si entra o si esce: l'apertura della candela dopo il segnale (la chiusura, finché non c'è) o la linea toccata
   const tick = d.instrument?.tickSz
   const taken: [number, number, number][] = [] // sinistra, destra e centro in altezza delle etichette già messe
-  const labels = (dir: number, at0: { i: number; px?: number }[], text: string, w: number, color: string) => {
+  const labels = (dir: number, at0: { i: number; px?: number; sl?: number }[], text: string, w: number, color: string) => {
     for (const e of at0) {
       const i = e.i
       if (cs[i].ts < m.from - B || cs[i].ts > m.to + B) continue
@@ -1522,7 +1545,10 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
       const yc = m.y(dir > 0 ? cs[i].l : cs[i].h)
       if (x == null || yc == null) continue
       let price = p.hlPrices ? px(fill(e), tick) : ''
-      const pw = price ? top.measureText(price).width + 9 : 0
+      // accanto all'entrata anche il prezzo del suo stop loss
+      const slPx = price && text !== 'EXIT' && text !== 'SL' && e.sl !== undefined && !isNaN(e.sl) ? `SL ${px(e.sl, tick)}` : ''
+      const pw0 = price ? top.measureText(price).width + 9 : 0
+      const pw = pw0 + (slPx ? top.measureText(slPx).width + 6 : 0)
       const left = x - w / 2
       let y = yc + 17 * dir
       const busy = (r: number) => taken.some(([a, b, c]) => left < b + 2 && r > a - 2 && Math.abs(y - c) < 16)
@@ -1548,7 +1574,11 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
         top.fill()
         top.stroke()
         top.fillStyle = color + '1)'
-        top.fillText(price, left + w + pw / 2 - 0.5, y + 0.5)
+        top.fillText(price, left + w + pw0 / 2 - 0.5, y + 0.5)
+        if (slPx) {
+          top.fillStyle = pcol('hlSlColor') + '1)'
+          top.fillText(slPx, left + w + pw0 + (pw - pw0) / 2 - 2.5, y + 0.5)
+        }
       }
       top.fillStyle = color + '0.95)'
       top.beginPath()
@@ -1566,7 +1596,11 @@ export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingConte
   labels(1, entries.filter((e) => e.dir > 0), 'LONG', 34, pcol('hlHighColor'))
   labels(-1, entries.filter((e) => e.dir < 0), 'SHORT', 40, pcol('hlLowColor'))
   // EXIT dalla parte opposta all'ingresso
-  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir), 'EXIT', 32, pcol('hlExitColor'))
+  if (p.hlExit) for (const dir of [1, -1]) {
+    labels(-dir, exits.filter((e) => e.dir === dir && e.sl === undefined), 'EXIT', 32, pcol('hlExitColor'))
+    // chiuso dallo stop: dalla parte dello stop, sotto per un long e sopra per uno short
+    labels(dir, exits.filter((e) => e.dir === dir && e.sl !== undefined), 'SL', 22, pcol('hlSlColor'))
+  }
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

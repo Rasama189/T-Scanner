@@ -159,13 +159,16 @@ export const hlShift = (line: number[], atr: number[], dir: 1 | -1, k: number) =
  * minimi); sulla candela d'uscita può già partire il segnale contrario. `state` = cosa resta aperto dopo ogni candela.
  * Con `touch` (prezzo del tocco per candela, da hlTouches) basta toccare la linea, anche a candela ancora aperta.
  * `grace` = nelle prime candele del trade il tocco non basta, serve la chiusura oltre la linea.
+ * `sl` = stop loss a `sl` ATR dal prezzo di entrata (0 = nessuno): vale dalla prima candela e chiude il trade se arriva prima.
  * `again` = rientro: se dopo un'uscita al tocco il prezzo chiude ancora oltre tutte le linee (`top` la più alta, `bot` la più
  * bassa) e ci resta, la prima candela successiva con volume sopra la media dà un nuovo segnale senza un'altra rottura. */
-export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: number[], shorts: number[], touch?: { up: number[]; dn: number[] },
-  again?: { top: number[]; bot: number[]; volN: number; mult: number; long: boolean; short: boolean }, grace = 0) {
+export function hlTrades(cs: (HlCandle & HlSigCandle & { o: number })[], up: number[], dn: number[], longs: number[], shorts: number[], touch?: { up: number[]; dn: number[] },
+  again?: { top: number[]; bot: number[]; volN: number; mult: number; long: boolean; short: boolean }, grace = 0, sl = 0) {
   const state = new Array<number>(cs.length).fill(0)
-  const exits: { i: number; dir: number; px?: number }[] = []
-  const entries: { i: number; dir: number }[] = []
+  const exits: { i: number; dir: number; px?: number; sl?: number }[] = []
+  const entries: { i: number; dir: number; sl?: number }[] = []
+  const atr = sl ? hlAtr(cs) : []
+  let stop = NaN
   const at = new Map<number, number>([...longs.map((i): [number, number] => [i, 1]), ...shorts.map((i): [number, number] => [i, -1])])
   let dir = 0
   let first = 0 // prima candela del trade
@@ -174,7 +177,13 @@ export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: n
   for (let i = 0; i < cs.length; i++) {
     const tch = touch && i - first >= grace
     const px = tch && dir ? (dir > 0 ? touch.up : touch.dn)[i] : NaN
-    if (!isNaN(px)) {
+    if (dir && i >= first && (dir > 0 ? cs[i].l <= stop : cs[i].h >= stop) && !((px - stop) * dir >= 0)) {
+      // se la candela arriva sia allo stop sia alla linea, viene prima il livello più vicino al prezzo
+      exits.push({ i, dir, px: dir > 0 ? Math.min(cs[i].o, stop) : Math.max(cs[i].o, stop), sl: stop })
+      back = again && (dir > 0 ? again.long : again.short) ? dir : 0
+      out = i
+      dir = 0
+    } else if (!isNaN(px)) {
       exits.push({ i, dir, px })
       back = again && (dir > 0 ? again.long : again.short) ? dir : 0
       out = i
@@ -194,7 +203,8 @@ export function hlTrades(cs: HlSigCandle[], up: number[], dn: number[], longs: n
       dir = s
       first = i + 1
       back = 0
-      entries.push({ i, dir })
+      stop = sl ? (cs[i + 1]?.o ?? cs[i].c) - dir * sl * atr[i] : NaN
+      entries.push(sl ? { i, dir, sl: stop } : { i, dir })
     }
     state[i] = dir
   }
@@ -299,7 +309,8 @@ export function lineClosed(bars: HlBar[], T: number, n: number, dir: 1 | -1): Hl
   }
 }
 
-export interface HlEvent { i: number; dir: number; px: number }
+/** `sl`: per un'entrata il livello del suo stop loss; per un'uscita c'è solo se a chiudere è stato lo stop. */
+export interface HlEvent { i: number; dir: number; px: number; sl?: number }
 
 /** Segnali senza aspettare la chiusura della candela del grafico, seguita su candele più corte `subs` (durata S) già chiuse,
  * quindi solo con quello che si sapeva in quel momento e senza segnali che poi spariscono. Entrata: il prezzo passa oltre
@@ -308,16 +319,18 @@ export interface HlEvent { i: number; dir: number; px: number }
  * Uscita: `touch` = basta toccare la linea; altrimenti serve la chiusura della candela del grafico.
  * `margin` = l'uscita scatta solo `margin` ATR oltre la linea; `grace` = nelle prime candele del trade, compresa quella di
  * entrata, il tocco non basta e serve la chiusura.
+ * `sl` = stop loss a `sl` ATR dall'entrata (ATR della candela prima, già chiusa): chiude il trade se arriva prima dell'uscita.
  * `again` = rientro: se dopo l'uscita il prezzo è ancora oltre tutte le linee, una candela del grafico successiva con il volume
  * dà un nuovo segnale senza un'altra rottura. Se il prezzo rientra fra le linee serve di nuovo una rottura. */
 export function hlLive(cs: (HlCandle & HlSigCandle)[], B: number, subs: HlBar[], S: number, lines: { all: [HlLine, 1 | -1][]; up: HlLine; dn: HlLine },
-  o: { long: boolean; short: boolean; after: number; volN: number; mult: number; touch: boolean; again?: boolean; margin?: number; grace?: number }) {
+  o: { long: boolean; short: boolean; after: number; volN: number; mult: number; touch: boolean; again?: boolean; margin?: number; grace?: number; sl?: number }) {
   const state = new Array<number>(cs.length).fill(0)
   const entries: HlEvent[] = []
   const exits: HlEvent[] = []
   const vs = [0]
   for (const c of cs) vs.push(vs[vs.length - 1] + c.vol)
-  const atr = o.margin ? hlAtr(cs) : []
+  const atr = o.margin || o.sl ? hlAtr(cs) : []
+  let stop = NaN
   let i = 0
   let at = -1
   let dir = 0
@@ -362,7 +375,15 @@ export function hlLive(cs: (HlCandle & HlSigCandle)[], B: number, subs: HlBar[],
       const x = (dir > 0 ? up : dn) - (o.margin ? dir * o.margin * (atr[i - 1] ?? NaN) : 0)
       const end = t >= cs[i].ts + B
       const tch = o.touch && i - ei >= (o.grace ?? 0)
-      if (tch ? (dir > 0 ? l <= x : h >= x) : end && (c - x) * dir < 0) {
+      const hit = tch ? (dir > 0 ? l <= x : h >= x) : end && (c - x) * dir < 0
+      if ((dir > 0 ? l <= stop : h >= stop) && !(hit && tch && (x - stop) * dir >= 0)) {
+        // se la candela arriva sia allo stop sia alla linea, viene prima il livello più vicino al prezzo
+        const op = subs[k][5] ?? stop
+        exits.push({ i, dir, px: dir > 0 ? Math.min(op, stop) : Math.max(op, stop), sl: stop })
+        back = o.again ? dir : 0
+        out = i
+        dir = 0
+      } else if (hit) {
         exits.push({ i, dir, px: tch ? (dir > 0 ? Math.min(x, h) : Math.max(x, l)) : subs[k + 1]?.[5] ?? c })
         back = o.again ? dir : 0
         out = i
@@ -389,7 +410,9 @@ export function hlLive(cs: (HlCandle & HlSigCandle)[], B: number, subs: HlBar[],
         ei = i
         back = 0
         from = k + 1
-        entries.push({ i, dir, px: subs[k + 1]?.[5] ?? c })
+        const px = subs[k + 1]?.[5] ?? c
+        stop = o.sl ? px - dir * o.sl * (atr[i - 1] ?? NaN) : NaN
+        entries.push(o.sl ? { i, dir, px, sl: stop } : { i, dir, px })
       }
     }
   }
