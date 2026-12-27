@@ -701,7 +701,7 @@ export function Chart({ ind, anchorTool, onAnchorDone, anchoredRanges, onAnchore
       if (L.vwapBands) layer('bande VWAP', () => drawVwapBands(gu, d, m))
       if (L.prevDay) layer('livelli di ieri', () => drawPrevDay(gu, d, m))
       if (L.emaCloud) layer('EMA cloud', () => drawEmaCloud(gu, d, m))
-      if (L.hlAvg) layer('canale medio', () => drawHlAvg(gu, d, m))
+      if (L.hlAvg) layer('canale medio', () => drawHlAvg(gu, go, d, m))
       if (L.alphaTrend) layer('AlphaTrend', () => drawAlphaTrend(gu, d, m))
       if (L.pivots) layer('pivot', () => drawPivots(go, d, m))
       if (L.liquidations) layer('liquidazioni', () => drawLiquidations(go, d, m))

@@ -1371,7 +1371,7 @@ function hlLines(slot: string, d: ChartData, m: Mapper, tf: number, len: number,
 
 /** Canale medio: la media dei minimi (rossa) e quella dei massimi (verde) sul timeframe scelto, una seconda media per
  * ciascuna con impostazioni sue, i segnali quando il prezzo rompe tutte le linee accese l'uscita sulla linea scelta e l'area colorata fra i due. */
-export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
+export function drawHlAvg(g: CanvasRenderingContext2D, top: CanvasRenderingContext2D, d: ChartData, m: Mapper) {
   const p = P()
   const cs = d.candles
   if (!cs.length) return
@@ -1462,34 +1462,66 @@ export function drawHlAvg(g: CanvasRenderingContext2D, d: ChartData, m: Mapper) 
   line(main.lo, pcol('hlLowColor'), p.hlTf === HL_SESSION)
   line(main.hi, pcol('hlHighColor'), p.hlTf === HL_SESSION)
   g.setLineDash([])
-  g.font = '700 9.5px Archivo'
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  // etichette: LONG sotto il minimo della candela, SHORT sopra il massimo, con la punta verso la candela
-  const labels = (dir: number, at: number[], text: string, w: number, color: string, far?: Set<number>) => {
+  top.font = '700 9.5px Archivo'
+  top.textAlign = 'center'
+  top.textBaseline = 'middle'
+  // le etichette stanno sopra le candele (`top`), che altrimenti coprirebbero i numeri
+  // etichette: LONG sotto il minimo della candela, SHORT sopra il massimo, con la punta verso la candela; accanto il
+  // prezzo a cui si entra o si esce, cioè l'apertura della candela dopo il segnale (la chiusura, finché non c'è)
+  const tick = d.instrument?.tickSz
+  const taken: [number, number, number][] = [] // sinistra, destra e centro in altezza delle etichette già messe
+  const labels = (dir: number, at: number[], text: string, w: number, color: string) => {
     for (const i of at) {
       if (cs[i].ts < m.from - B || cs[i].ts > m.to + B) continue
       const x = m.x(cs[i].ts)
       const yc = m.y(dir > 0 ? cs[i].l : cs[i].h)
       if (x == null || yc == null) continue
-      const y = yc + (far?.has(i) ? 36 : 17) * dir
-      g.fillStyle = color + '0.95)'
-      g.beginPath()
-      g.roundRect(x - w / 2, y - 7, w, 14, 3)
-      g.fill()
-      g.beginPath()
-      g.moveTo(x - 4, y - 7 * dir)
-      g.lineTo(x, y - 11 * dir)
-      g.lineTo(x + 4, y - 7 * dir)
-      g.fill()
-      g.fillStyle = '#0b0a09'
-      g.fillText(text, x, y + 0.5)
+      let price = p.hlPrices ? px(cs[i + 1]?.o ?? cs[i].c, tick) : ''
+      const pw = price ? top.measureText(price).width + 9 : 0
+      const left = x - w / 2
+      let y = yc + 17 * dir
+      const busy = (r: number) => taken.some(([a, b, c]) => left < b + 2 && r > a - 2 && Math.abs(y - c) < 16)
+      // sopra un'altra etichetta non si leggerebbe: ci si sposta più in là, e se non basta si toglie il prezzo
+      for (let k = 0; k < 5 && busy(left + w + pw); k++) y += 17 * dir
+      if (price && busy(left + w + pw)) price = ''
+      const right = left + w + (price ? pw : 0)
+      taken.push([left, right, y])
+      if (Math.abs(y - yc) > 18) {
+        top.strokeStyle = color + '0.5)'
+        top.lineWidth = 1
+        top.beginPath()
+        top.moveTo(x, yc + 4 * dir)
+        top.lineTo(x, y - 10 * dir)
+        top.stroke()
+      }
+      if (price) {
+        top.fillStyle = 'rgba(17,16,14,0.9)'
+        top.strokeStyle = color + '0.7)'
+        top.lineWidth = 1
+        top.beginPath()
+        top.roundRect(left + 0.5, y - 6.5, right - left - 1, 13, 3)
+        top.fill()
+        top.stroke()
+        top.fillStyle = color + '1)'
+        top.fillText(price, left + w + pw / 2 - 0.5, y + 0.5)
+      }
+      top.fillStyle = color + '0.95)'
+      top.beginPath()
+      top.roundRect(left, y - 7, w, 14, 3)
+      top.fill()
+      top.beginPath()
+      top.moveTo(x - 4, y - 7 * dir)
+      top.lineTo(x, y - 11 * dir)
+      top.lineTo(x + 4, y - 7 * dir)
+      top.fill()
+      top.fillStyle = '#0b0a09'
+      top.fillText(text, x, y + 0.5)
     }
   }
   labels(1, longs, 'LONG', 34, pcol('hlHighColor'))
   labels(-1, shorts, 'SHORT', 40, pcol('hlLowColor'))
-  // EXIT dalla parte opposta all'ingresso; più in là se sulla stessa candela c'è già il segnale contrario
-  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir).map((e) => e.i), 'EXIT', 32, pcol('hlExitColor'), new Set(dir > 0 ? shorts : longs))
+  // EXIT dalla parte opposta all'ingresso
+  if (p.hlExit) for (const dir of [1, -1]) labels(-dir, exits.filter((e) => e.dir === dir).map((e) => e.i), 'EXIT', 32, pcol('hlExitColor'))
 }
 
 /** AlphaTrend: linea (azzurra) e la stessa linea di 2 candele prima (rossa), riempimento verde se sale e rosso se scende,

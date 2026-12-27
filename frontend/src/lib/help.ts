@@ -126,6 +126,7 @@ export const HELP: Record<string, Help> = {
       'Chiusure sopra la verde: il prezzo sta sopra la media dei massimi recenti, spinta al rialzo. Chiusure sotto la rossa: spinta al ribasso.',
       'LONG: una candela ha chiuso sopra tutte le linee accese e, su quella o entro le 5 successive, il volume ha superato la media delle 20 candele prima. L’etichetta sta sotto la candela che ha portato il volume.',
       'SHORT: lo stesso al contrario, con una chiusura sotto tutte le linee; l’etichetta sta sopra la candela. I tre numeri, uguali per i due segnali, si cambiano con “Modifica”.',
+      'Accanto a LONG, SHORT ed EXIT c’è il prezzo di entrata o di uscita: l’apertura della candela dopo il segnale, il primo prezzo a cui si può davvero operare. Non comprende commissioni e slippage.',
       'Un’operazione alla volta: dopo un LONG o uno SHORT non compaiono altri segnali fino a EXIT.',
       'EXIT: dopo un LONG una candela ha chiuso di nuovo sotto la prima linea verde; dopo uno SHORT ha chiuso sopra la prima linea rossa. Con “Modifica” si può usare la seconda linea, che esce più tardi.',
       'Seconde medie con più periodi: mostrano il canale più lento, utile per capire se la rottura va a favore del movimento più ampio.',
