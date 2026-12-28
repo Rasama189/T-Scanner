@@ -31,10 +31,16 @@ def load(root: Path, start_ms: int, end_ms: int, keys: list[str] | None = None) 
 
 
 def resample(df: pl.DataFrame, bar_ms: int) -> pl.DataFrame:
-    """Candele da bar_ms. `n` = minuti presenti, `full` = nessun minuto mancante."""
-    return (df.sort("key", "ts").with_columns(bar=pl.col("ts") // bar_ms * bar_ms).group_by("key", "bar", maintain_order=True)
-            .agg(pl.col("o").first(), pl.col("h").max(), pl.col("l").min(), pl.col("c").last(), pl.col("vol").sum(),
-                 pl.col("vol_ccy").sum(), n=pl.len())
+    """Candele da bar_ms. `n` = minuti presenti, `full` = nessun minuto mancante.
+
+    Nei minuti senza scambi OKX ripete l'ultimo prezzo: non contano per apertura, massimo e minimo, come nelle candele
+    lunghe di OKX. Se in tutta la candela non c'è stato nessuno scambio resta l'ultimo prezzo."""
+    traded = pl.col("vol") > 0
+    pick = lambda c, f: pl.coalesce(f(pl.col(c).filter(traded)), f(pl.col(c))).alias(c)
+    return (df.sort("key", "ts").with_columns(bar=pl.col("ts") // bar_ms * bar_ms)
+            .group_by("key", "bar", maintain_order=True)
+            .agg(pick("o", pl.Expr.first), pick("h", pl.Expr.max), pick("l", pl.Expr.min), pl.col("c").last(),
+                 pl.col("vol").sum(), pl.col("vol_ccy").sum(), n=pl.len())
             .rename({"bar": "ts"}).with_columns(full=pl.col("n") == bar_ms // MIN))
 
 

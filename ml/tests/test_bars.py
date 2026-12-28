@@ -66,3 +66,17 @@ def test_carica_solo_il_periodo_chiesto(tmp_path):
     d = bars.load(tmp_path, T, T + DAY)
     assert d["ts"].min() == T and d["ts"].max() == T + DAY - M and d.height == 1440
     assert bars.load(tmp_path, T, T + DAY, keys=["ZZZ"]).is_empty()
+
+
+def test_i_minuti_senza_scambi_non_decidono_apertura_e_ombre():
+    """OKX nei minuti vuoti ripete l'ultimo prezzo, ma le sue candele lunghe partono dal primo scambio vero."""
+    m = minuti(T, 60).with_columns(vol=pl.when(pl.col("ts") == T).then(0.0).otherwise(pl.col("vol")),
+                                   l=pl.when(pl.col("ts") == T).then(1.0).otherwise(pl.col("l")))
+    r = bars.resample(m, H).row(0, named=True)
+    assert (r["o"], r["l"], r["c"], r["n"], r["full"]) == (101, 100, 159.5, 60, True)
+
+
+def test_un_ora_tutta_senza_scambi_resta_con_l_ultimo_prezzo():
+    m = minuti(T, 60).with_columns(pl.lit(50.0).alias(c) for c in ("o", "h", "l", "c")).with_columns(vol=pl.lit(0.0))
+    r = bars.resample(m, H).row(0, named=True)
+    assert (r["o"], r["h"], r["l"], r["c"], r["vol"]) == (50, 50, 50, 50, 0)
