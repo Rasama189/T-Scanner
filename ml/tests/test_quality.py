@@ -42,3 +42,9 @@ def test_giorni_da_rifare_e_assenti(tmp_path):
     reg.set("candele", date(2022, 1, 4), "errore", err="rete")
     r = quality.days(reg, "candele", date(2022, 1, 1), date(2022, 1, 5))
     assert r == {"ok": 1, "assente": ["2022-01-02"], "errore": ["2022-01-04"], "mai_provati": ["2022-01-03", "2022-01-05"]}
+
+
+def test_valuta_diversa_non_e_un_errore_ma_si_vede():
+    r = quality.compare(serie(200, onda), serie(200, lambda i: onda(i) * 0.128))  # titolo in dollari di Hong Kong
+    assert r["corr"] == pytest.approx(1) and r["scarto_pct"] == pytest.approx(0, abs=1e-9)
+    assert r["rapporto"] == pytest.approx(0.128)

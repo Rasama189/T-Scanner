@@ -15,14 +15,19 @@ MIN_HOURS = 100  # sotto 100 rendimenti orari in comune non si giudica
 
 
 def compare(y: pl.DataFrame, okx: pl.DataFrame) -> dict:
-    """Yahoo contro OKX: prezzi d'apertura negli stessi istanti e rendimenti fra ore consecutive (notti escluse)."""
+    """Yahoo contro OKX: prezzi d'apertura negli stessi istanti e rendimenti fra ore consecutive (notti escluse).
+
+    `rapporto` è il prezzo OKX diviso quello Yahoo: 1 se coincidono, il cambio per i titoli in valuta locale. Lo scarto
+    si misura attorno a quel rapporto, perché al modello servono i movimenti e non il livello."""
     d = (y.select("ts", y="o").join(okx.select("ts", x="o"), on="ts").sort("ts")
          .with_columns(dt=pl.col("ts").diff(), ry=pl.col("y").pct_change(), rx=pl.col("x").pct_change()))
     r = d.filter(pl.col("dt") == HOUR)
     if r.height < MIN_HOURS:
-        return {"n": r.height, "corr": None, "scarto_pct": None}
-    return {"n": r.height, "corr": r.select(pl.corr("ry", "rx")).item(),
-            "scarto_pct": 100 * d.select((pl.col("x") / pl.col("y") - 1).abs().median()).item()}
+        return {"n": r.height, "corr": None, "scarto_pct": None, "rapporto": None}
+    ratio = d["x"] / d["y"]
+    mid = ratio.median()
+    return {"n": r.height, "corr": r.select(pl.corr("ry", "rx")).item(), "rapporto": mid,
+            "scarto_pct": 100 * (ratio / mid - 1).abs().median()}
 
 
 def days(reg: Registry, kind: str, start: date, end: date) -> dict:
@@ -54,11 +59,13 @@ def non_crypto(root: Path, cat: pl.DataFrame) -> pl.DataFrame:
     for base, kind in x.select("base", "cat").iter_rows():
         p = {b: yahoo.path(base, b, root) for b in yahoo.BAR_MS}
         h, d = (pl.read_parquet(p[b]) if p[b].exists() else None for b in ("1h", "1d"))
-        c = compare(h, okx.filter(pl.col("key") == f"{base}-USDT-SWAP")) if h is not None else {"n": 0, "corr": None, "scarto_pct": None}
+        c = compare(h, okx.filter(pl.col("key") == f"{base}-USDT-SWAP")) if h is not None else {
+            "n": 0, "corr": None, "scarto_pct": None, "rapporto": None}
         rows.append((base, kind, h["ts"][0] if h is not None else None, h.height if h is not None else 0,
-                     d.height if d is not None else 0, c["n"], c["corr"], c["scarto_pct"]))
+                     d.height if d is not None else 0, c["n"], c["corr"], c["scarto_pct"], c["rapporto"]))
     return pl.DataFrame(rows, schema={"base": pl.String, "cat": pl.String, "da": pl.Int64, "ore": pl.Int64, "giorni": pl.Int64,
-                                      "comuni": pl.Int64, "corr": pl.Float64, "scarto_pct": pl.Float64}, orient="row")
+                                      "comuni": pl.Int64, "corr": pl.Float64, "scarto_pct": pl.Float64,
+                                      "rapporto": pl.Float64}, orient="row")
 
 
 def issues(root: Path, keys: list[str]) -> pl.DataFrame:
@@ -110,9 +117,10 @@ def report(root: Path = settings.DATA) -> str:
           f"- {nc.height} asset, {nc.filter(pl.col('ore') > 0).height} con storico orario Yahoo.",
           f"- Senza storico: {', '.join(nc.filter(pl.col('ore') == 0)['base'].to_list()) or 'nessuno'}.",
           f"- In accordo con OKX negli ultimi 60 giorni (correlazione oraria ≥ 0,9 e scarto ≤ 0,5%): {good.height}.", "",
-          "| Asset | Da | Ore | Giorni | Ore in comune | Correlazione | Scarto % |", "|---|---|---|---|---|---|---|"]
+          "| Asset | Da | Ore | Giorni | Ore in comune | Correlazione | Scarto % | Prezzo OKX / Yahoo |",
+          "|---|---|---|---|---|---|---|---|"]
     f = lambda v, n: "–" if v is None else f"{v:.{n}f}".replace(".", ",")
-    L += [f"| {r['base']} | {D(r['da'])} | {r['ore']} | {r['giorni']} | {r['comuni']} | {f(r['corr'], 2)} | {f(r['scarto_pct'], 2)} |"
+    L += [f"| {r['base']} | {D(r['da'])} | {r['ore']} | {r['giorni']} | {r['comuni']} | {f(r['corr'], 2)} | {f(r['scarto_pct'], 2)} | {f(r['rapporto'], 4)} |"
           for r in nc.iter_rows(named=True)]
     L += ["", "## Spread degli X-Perp", ""]
     if sp:
