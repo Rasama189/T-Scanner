@@ -1,0 +1,6 @@
+# ambiente separato dallo scanner: .venv-ml
+polars>=1.0
+numpy>=2.0
+httpx>=0.27
+PyYAML>=6.0
+pytest>=8.0

@@ -1,0 +1,15 @@
+# Modulo ML: impostazioni. Il modulo opera solo in paper e usa solo dati pubblici.
+enabled: false            # diventa true alla tappa 4, quando i conti paper partono
+api_port: 8001
+dati:
+  inizio: 2021-09-01      # i file OKX trovati partono dal 2021-09-03
+  connessioni: 4          # scaricamenti insieme: poche, la linea serve anche allo scanner
+  max_gb: 25              # tetto di data/ml/: oltre, lo scaricamento si ferma
+universo:
+  crypto_top: 40
+  giorni_volume: 30
+  eta_minima_giorni: 90
+costi:
+  taker_pct_lato: 0.05
+  slittamento_pct_lato: 0.02
+  stress: 1.5

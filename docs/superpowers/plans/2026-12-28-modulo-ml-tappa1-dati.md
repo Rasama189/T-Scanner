@@ -16,6 +16,7 @@
 - Nessun file esistente dello scanner cambia in questa tappa, tranne `.gitignore` (`.venv-ml/`).
 - Orari in UTC, millisecondi. Solo candele chiuse (`confirm = 1`). Buchi segnalati, mai riempiti.
 - Tetto di 25 GB per `data/ml/`: oltre, si ferma e avvisa. Zip elaborati in memoria, mai lasciati su disco.
+- Il codice sta in `ml/dati/`, non `ml/data/`: `.gitignore` esclude ogni cartella `data/`.
 - Testi e commenti in italiano. Commit in italiano su `feature/ml`.
 
 ## Fatti verificati sui file OKX
@@ -39,7 +40,7 @@
 
 ### Task 1: Ambiente, impostazioni e nomi degli strumenti
 
-**Files:** Create `ml/__init__.py`, `ml/requirements.txt`, `ml/config.yaml`, `ml/settings.py`, `ml/data/__init__.py`, `ml/data/names.py`, `ml/tests/__init__.py`, `ml/tests/test_isolamento.py`, `ml/tests/test_names.py`; Modify `.gitignore`
+**Files:** Create `ml/__init__.py`, `ml/requirements.txt`, `ml/config.yaml`, `ml/settings.py`, `ml/dati/__init__.py`, `ml/dati/names.py`, `ml/tests/__init__.py`, `ml/tests/test_isolamento.py`, `ml/tests/test_names.py`; Modify `.gitignore`
 
 **Interfaces — Produces:**
 - `settings.load(path=None) -> dict`; `settings.DATA: Path` = `data/ml`
@@ -53,7 +54,7 @@
 
 ### Task 2: Scaricamento a blocchi da OKX
 
-**Files:** Create `ml/data/registry.py`, `ml/data/bulk.py`, `ml/tests/test_bulk.py`
+**Files:** Create `ml/dati/registry.py`, `ml/dati/bulk.py`, `ml/tests/test_bulk.py`
 
 **Interfaces — Produces:**
 - `registry.Registry(path)`: `.set(kind, day, status, rows=0, insts=0, size=0, err="")`, `.status(kind, day) -> str | None`, `.rows(kind) -> list[dict]`. Stati: `ok`, `assente`, `errore`
@@ -70,7 +71,7 @@
 
 ### Task 3: Candele lunghe, buchi e anomalie
 
-**Files:** Create `ml/data/bars.py`, `ml/tests/test_bars.py`
+**Files:** Create `ml/dati/bars.py`, `ml/tests/test_bars.py`
 
 **Interfaces — Produces:**
 - `bars.load(root, start_ms, end_ms, keys=None) -> pl.DataFrame` (1m dalle giornate archiviate)
@@ -83,7 +84,7 @@
 
 ### Task 4: Categorie, valore dei contratti e universo mensile
 
-**Files:** Create `ml/data/catalog.py`, `ml/data/universe.py`, `ml/tests/test_universe.py`
+**Files:** Create `ml/dati/catalog.py`, `ml/dati/universe.py`, `ml/tests/test_universe.py`
 
 **Interfaces — Produces:**
 - `catalog.refresh(client) -> pl.DataFrame` salvato in `data/ml/catalogo.parquet`: `inst, base, kind ("swap"|"xperp"), cat ("crypto"|"azioni"|"materie"), ct_val, lot, list_ms`
@@ -96,7 +97,7 @@
 
 ### Task 5: Yahoo per gli asset non crypto
 
-**Files:** Create `ml/data/yahoo.py`, `ml/tests/test_yahoo.py`
+**Files:** Create `ml/dati/yahoo.py`, `ml/tests/test_yahoo.py`
 
 **Interfaces — Produces:**
 - `yahoo.parse(js: dict) -> pl.DataFrame` `ts, o, h, l, c, vol`, senza righe nulle e senza l'ultima candela se ancora aperta
@@ -108,7 +109,7 @@
 
 ### Task 6: Spread degli X-Perp
 
-**Files:** Create `ml/data/spreads.py`, `ml/tests/test_spreads.py`
+**Files:** Create `ml/dati/spreads.py`, `ml/tests/test_spreads.py`
 
 **Interfaces — Produces:** `spreads.sample(client, db) -> int` (una fotografia di tutti gli X-Perp: `ts, inst, bid, ask, last, usd24h` in `data/ml/spread.db`), `spreads.medians(db) -> dict[str, dict]` (`spread_pct`, `n`, `usd24h`)
 
@@ -117,7 +118,7 @@
 
 ### Task 7: Comandi, scaricamento completo e rapporto
 
-**Files:** Create `ml/__main__.py`, `ml/data/quality.py`, `ml/tests/test_quality.py`, `ml/docs/TAPPA1_DATI.md`, `ml/docs/ESPERIMENTI.md`
+**Files:** Create `ml/__main__.py`, `ml/dati/quality.py`, `ml/tests/test_quality.py`, `ml/docs/TAPPA1_DATI.md`, `ml/docs/ESPERIMENTI.md`
 
 **Interfaces — Produces:** `python -m ml scarica|yahoo|catalogo|spread|rapporto`; `quality.compare(yahoo_1h, okx_1m) -> dict` con `n`, `corr` dei rendimenti orari e `scarto_pct` mediano dei prezzi; `quality.report() -> str` in Markdown
 
