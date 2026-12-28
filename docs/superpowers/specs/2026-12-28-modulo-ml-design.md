@@ -1,6 +1,6 @@
 # Modulo ML "giudice unico": progetto
 
-2026-12-28 · stato: **bozza, in attesa dell'ok di Leo**. Nessuna riga di codice scritta.
+2026-12-28 · stato: **approvato da Leo il 28 dicembre 2026**. I criteri della sezione 7 sono bloccati.
 
 Parte da `SPEC_modulo_ML_scanner.md` (documento di Leo) e la sostituisce dove dice altro. Le scelte segnate **[Leo]** sono sue; **[mia]** sono proposte da correggere liberamente.
 
