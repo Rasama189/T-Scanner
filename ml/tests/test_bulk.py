@@ -52,10 +52,23 @@ def test_file_vecchio_senza_volume_in_valuta():
 
 
 def test_righe_escluse_e_duplicati():
-    csv = TESTA + riga() + riga() + riga(ts=T0 + 60_000, confirm=0) + riga("BTC-USD-SWAP") + riga("BTC-USDC-SWAP") + riga(
+    csv = TESTA + riga() + riga() + riga("BTC-USD-SWAP") + riga("BTC-USDC-SWAP") + riga(
         "TEST002-USDT-SWAP") + riga("LUNA-USDT-SWAP-OLD")
     d = bulk.parse_candles(csv.encode())
     assert d.select("key", "ts").rows() == [("BTC-USDT-SWAP", T0), ("LUNA-USDT-SWAP-OLD", T0)]
+
+
+def test_candele_segnate_non_concluse_si_tengono():
+    """Dal 2/9/2023 al 18/7/2024 OKX segna confirm=0 su candele complete, uguali allo storico ufficiale."""
+    d = bulk.parse_candles((TESTA + riga(confirm=0) + riga(ts=T0 + 60_000, confirm=1)).encode())
+    assert d["ts"].to_list() == [T0, T0 + 60_000]
+
+
+@pytest.mark.parametrize("prima", [0, 1])
+def test_se_ci_sono_tutte_e_due_vince_la_conclusa(prima):
+    conclusa, aperta = riga(), riga(confirm=0).replace("38720.9", "38700.0")
+    d = bulk.parse_candles((TESTA + (aperta + conclusa if prima == 0 else conclusa + aperta)).encode())
+    assert d["c"].to_list() == [38720.9]
 
 
 def test_funding():

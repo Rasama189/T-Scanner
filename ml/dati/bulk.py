@@ -45,10 +45,12 @@ def _keep(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def parse_candles(raw: bytes) -> pl.DataFrame:
+    """Il segno "confirm" non dice se la candela è completa: dal 2/9/2023 al 18/7/2024 OKX lo mette a 0 su candele
+    uguali allo storico ufficiale. Serve solo a scegliere fra due versioni dello stesso minuto: vince la conclusa."""
     num = {c: pl.Float64 for c in ("open", "high", "low", "close", "vol", "vol_ccy")}
     df = pl.read_csv(raw, null_values=_NULL, schema_overrides={**num, "vol_quote": pl.Float64, "open_time": pl.Int64,
                                                                "confirm": pl.Int64, "instrument_name": pl.String})
-    df = df.filter(pl.col("confirm") == 1).select(
+    df = df.sort("confirm", maintain_order=True).select(
         key="instrument_name", ts="open_time", o="open", h="high", l="low", c="close", vol="vol", vol_ccy="vol_ccy")
     return _keep(df).unique(["key", "ts"], keep="last").sort("key", "ts")
 
