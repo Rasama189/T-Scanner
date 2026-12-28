@@ -3,7 +3,7 @@ enabled: false            # diventa true alla tappa 4, quando i conti paper part
 api_port: 8001
 dati:
   inizio: 2021-09-01      # i file OKX trovati partono dal 2021-09-03
-  connessioni: 4          # scaricamenti insieme: poche, la linea serve anche allo scanner
+  connessioni: 2          # con 4 la latenza della linea saliva oltre 200 ms: serve anche allo scanner e a Leo
   max_gb: 25              # tetto di data/ml/: oltre, lo scaricamento si ferma
 universo:
   crypto_top: 40

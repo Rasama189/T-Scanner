@@ -1,14 +1,18 @@
-"""Comandi del modulo ML: python -m ml scarica"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | yahoo | spread | rapporto"""
 from __future__ import annotations
 
 import argparse
 import logging
+import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 
+import httpx
+import polars as pl
+
 from ml import settings
-from ml.dati import bulk
+from ml.dati import bulk, catalog, quality, spreads, yahoo
 from ml.dati.registry import Registry
 
 PASSES, PAUSE = 60, 300  # giri di recupero e attesa fra uno e l'altro: copre anche ore senza rete
@@ -39,18 +43,55 @@ def scarica(start: date, end: date) -> int:
     return 1 if left else 0
 
 
+def scarica_yahoo() -> int:
+    cat = pl.read_parquet(settings.DATA / "catalogo.parquet")
+    bases = sorted(set(cat.filter((pl.col("kind") == "xperp") & (pl.col("cat") != "crypto"))["base"].to_list()))
+    res = yahoo.run(bases)
+    miss = {b: r["1h"]["motivo"] for b, r in res.items() if not r["1h"]["n"]}
+    print(f"yahoo: {len(bases) - len(miss)} su {len(bases)} con storico orario. Senza: {miss}")
+    return 1 if any(w.startswith("errore") for w in miss.values()) else 0
+
+
+def fotografa_spread(every: int, times: int) -> int:
+    client, got = bulk.make_client(), 0
+    for i in range(times):
+        if i:
+            time.sleep(every)
+        try:
+            got = spreads.sample(client, settings.DATA / "spread.db")
+        except httpx.HTTPError as e:
+            logging.getLogger("ml.spread").warning("fotografia saltata: %s", e)
+    print(f"spread: {got} strumenti nell'ultima fotografia")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="ml")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("scarica", help="storico OKX: candele 1m e funding")
     p.add_argument("--da", type=date.fromisoformat, default=None)
     p.add_argument("--a", type=date.fromisoformat, default=None)
+    sub.add_parser("catalogo", help="strumenti OKX di oggi")
+    sub.add_parser("yahoo", help="storico di azioni, indici e materie prime")
+    p = sub.add_parser("spread", help="fotografa lo spread degli X-Perp")
+    p.add_argument("--ogni", type=int, default=300)
+    p.add_argument("--volte", type=int, default=1)
+    sub.add_parser("rapporto", help="controllo qualità, scritto in ml/docs/TAPPA1_DATI.md")
     a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows non è UTF-8
     _log()
     if a.cmd == "scarica":
         yesterday = datetime.now(timezone.utc).date() - timedelta(1)
         return scarica(a.da or settings.load()["dati"]["inizio"], a.a or yesterday)
-    return 1
+    if a.cmd == "catalogo":
+        print(catalog.refresh(bulk.make_client()).group_by("kind", "cat").len().sort("kind", "cat"))
+        return 0
+    if a.cmd == "yahoo":
+        return scarica_yahoo()
+    if a.cmd == "spread":
+        return fotografa_spread(a.ogni, a.volte)
+    (settings.ROOT / "ml" / "docs" / "TAPPA1_DATI.md").write_text(quality.report(), encoding="utf-8", newline="\n")
+    return 0
 
 
 if __name__ == "__main__":
