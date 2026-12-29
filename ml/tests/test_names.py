@@ -1,6 +1,6 @@
 import pytest
 
-from ml.dati.names import Name, parse, yahoo_symbol
+from ml.dati.names import Name, parse, series, yahoo_symbol
 
 
 def test_perpetual_usdt():
@@ -14,10 +14,18 @@ def test_moneta_rimossa_resta_separata_da_quella_nuova(raw, base):
     assert n.key != parse(f"{base}-USDT-SWAP").key
 
 
-@pytest.mark.parametrize("raw", ["BTC-USD-SWAP", "BTC-USDC-SWAP", "TEST002-USDT-SWAP", "1INCH-USD-SWAP#OLD#1744099803570",
+@pytest.mark.parametrize("raw", ["BTC-USD-SWAP", "BTC-USDC-SWAP", "TEST002-USDT-SWAP", "TESTD-USDT-SWAP", "1INCH-USD-SWAP#OLD#1744099803570",
                                  "BTC-USD_UM_XPERP-310404", "", "BTC-USDT"])
 def test_fuori_dallo_storico(raw):
     assert parse(raw) is None
+
+
+@pytest.mark.parametrize("raw,serie", [
+    ("MATIC-USDT-SWAP#OLD#1725436913368", "MATIC-USDT-SWAP"),            # tolta nel 2024: dal 21/8/2023 è MATIC-USDT-SWAP
+    ("SRM-USDT-SWAP#OLD#1668412990787", "SRM-USDT-SWAP#OLD#1668412990787"),  # tolta prima del cambio di nome
+    ("LUNA-USDT-SWAP-OLD", "LUNA-USDT-SWAP-OLD"), ("BTC-USDT-SWAP", "BTC-USDT-SWAP")])
+def test_serie_spezzata_dal_cambio_di_nome(raw, serie):
+    assert series(raw) == serie
 
 
 def test_simboli_yahoo():

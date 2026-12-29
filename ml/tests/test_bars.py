@@ -80,3 +80,19 @@ def test_un_ora_tutta_senza_scambi_resta_con_l_ultimo_prezzo():
     m = minuti(T, 60).with_columns(pl.lit(50.0).alias(c) for c in ("o", "h", "l", "c")).with_columns(vol=pl.lit(0.0))
     r = bars.resample(m, H).row(0, named=True)
     assert (r["o"], r["h"], r["l"], r["c"], r["vol"]) == (50, 50, 50, 50, 0)
+
+
+def test_carica_la_moneta_rinominata_come_una_sola(tmp_path):
+    cambio = 1_692_547_200_000  # 2023-08-20 16:00 UTC
+    for g, k, t in ((date(2023, 8, 20), "EOS-USDT-SWAP#OLD#1747929879402", cambio - 2 * M), (date(2023, 8, 21), "EOS-USDT-SWAP", cambio)):
+        p = bulk.day_path("candele", g, tmp_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        pl.concat([minuti(t, 2, key=k), minuti(t, 2, key="ALTRA-USDT-SWAP")]).write_parquet(p)
+    d = bars.load(tmp_path, cambio - H, cambio + H, ["EOS-USDT-SWAP"])
+    assert d["key"].unique().to_list() == ["EOS-USDT-SWAP"] and d["ts"].to_list() == [cambio + i * M for i in (-2, -1, 0, 1)]
+    assert sorted(bars.load(tmp_path, cambio - H, cambio + H)["key"].unique()) == ["ALTRA-USDT-SWAP", "EOS-USDT-SWAP"]
+
+
+def test_un_interruzione_di_giorni_non_e_un_minuto_mancante():
+    r = bars.problems(pl.concat([minuti(T, 5), minuti(T + 3 * DAY, 5)])).row(0, named=True)
+    assert (r["gaps"], r["missing"], r["stops"]) == (0, 0, 1)

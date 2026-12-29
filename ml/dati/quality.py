@@ -7,10 +7,23 @@ from pathlib import Path
 import polars as pl
 
 from ml import settings
-from ml.dati import bars, spreads, universe, yahoo
+from ml.dati import bars, contracts, spreads, universe, yahoo
 from ml.dati.registry import Registry
 
 HOUR = 3_600_000
+LIMITS = """
+## Da tenere a mente
+
+- **Indici e materie prime su Yahoo sono future.** Contengono qualche prezzo sbagliato (30/10/2026: US500 apre un'ora a
+  7.754 dopo una chiusura a 7.559, mentre SPY è fermo) e un gradino a ogni cambio di scadenza. Nella tappa 2 quelle ore
+  vanno riconosciute ed escluse, non imparate.
+- **Dal 2/9/2023 al 18/7/2024 OKX segna le candele come non concluse**, ma sono complete: confrontate con lo storico
+  ufficiale su BTC e DOGE in tre giornate, tutti i minuti sono identici.
+- **Prima del 21/8/2023 il valore dei contratti viene da un archivio pubblico** delle risposte OKX
+  (crypto-crawler/crypto-market-raw-data). Sulle 134 monete confrontabili coincide sempre con quello misurato nei file.
+- **Lo spread è misurato in una sola sera** (28/12/2026, dalle 19:51 alle 00:48, ora italiana): le liste qui sopra sono provvisorie.
+"""
+BLOCK = 30  # giornate per volta
 MIN_HOURS = 100  # sotto 100 rendimenti orari in comune non si giudica
 
 
@@ -69,12 +82,9 @@ def non_crypto(root: Path, cat: pl.DataFrame) -> pl.DataFrame:
 
 
 def issues(root: Path, keys: list[str]) -> pl.DataFrame:
-    """Buchi e anomalie delle monete dell'universo, a blocchi di 30 giornate per non riempire la memoria."""
+    """Buchi e anomalie delle monete dell'universo, a blocchi di giornate per non riempire la memoria."""
     files = sorted((root / "okx" / "candele").glob("*.parquet"))
-    parts = [bars.problems(pl.scan_parquet(files[i:i + 30]).filter(pl.col("key").is_in(keys)).collect())
-             for i in range(0, len(files), 30)]
-    return pl.concat(parts).group_by("key").agg(pl.col("rows", "gaps", "missing", "bad", "jumps").sum(),
-                                                pl.col("first").min(), pl.col("last").max()).sort("key")
+    return bars.join_blocks([bars.problems(bars.scan(files[i:i + BLOCK], keys).collect()) for i in range(0, len(files), BLOCK)])
 
 
 def report(root: Path = settings.DATA) -> str:
@@ -83,11 +93,10 @@ def report(root: Path = settings.DATA) -> str:
     cat = pl.read_parquet(root / "catalogo.parquet")
     start, end = cfg["dati"]["inizio"], datetime.now(timezone.utc).date() - timedelta(1)
     s = universe.summary(root)
-    live = dict(cat.filter(pl.col("kind") == "swap").select("inst", "ct_val").iter_rows())
-    ctv = universe.contract_values(s, live)
+    snaps = contracts.load(root)
     u = cfg["universo"]
     noncry = set(cat.filter(pl.col("cat") != "crypto")["base"].to_list())
-    uni = universe.monthly(universe.daily_usd(s, ctv), u["crypto_top"], u["giorni_volume"], u["eta_minima_giorni"], noncry)
+    uni = universe.monthly(universe.daily_usd(s, snaps), u["crypto_top"], u["giorni_volume"], u["eta_minima_giorni"], noncry)
     uni.write_parquet(root / "universo.parquet")
     keys = uni["key"].unique().sort().to_list()
     iss = issues(root, keys)
@@ -100,23 +109,32 @@ def report(root: Path = settings.DATA) -> str:
         g = days(reg, kind, start, end)
         L += [f"- **{kind.capitalize()}**: {g['ok']} giornate buone. Assenti su OKX: {_spans(g['assente'])}. "
               f"In errore: {_spans(g['errore'])}. Mai provate: {_spans(g['mai_provati'])}."]
-    dead = s.filter(pl.col("day") >= s["day"].max() - timedelta(2))["key"].unique()
-    gone = [k for k in keys if k not in set(dead.to_list())]
-    tot = iss.select(pl.col("rows", "gaps", "missing", "bad", "jumps").sum()).row(0, named=True)
+    alive = set(s.filter(pl.col("day") >= s["day"].max() - timedelta(2))["key"].to_list())
+    gone = [k for k in keys if k not in alive]
+    unk = universe.unknown(s, snaps)
+    tot = iss.select(pl.col("rows", "gaps", "missing", "stops", "bad", "jumps").sum()).row(0, named=True)
     L += ["", "## Universo crypto", "",
           f"- {uni['month'].n_unique()} mesi, da {uni['month'].min()} a {uni['month'].max()}, {len(keys)} monete diverse, "
-          f"di cui {len(gone)} oggi non più scambiate con quel nome.",
+          f"di cui {len(gone)} oggi fuori listino: {', '.join(k.split('-')[0] for k in gone)}.",
           f"- Candele 1m delle monete scelte: {tot['rows']:,}. Buchi {tot['gaps']:,}, minuti mancanti {tot['missing']:,}, "
           f"candele impossibili {tot['bad']}, salti oltre il 30% in un minuto {tot['jumps']}.",
-          f"- Strumenti con valore del contratto ignoto, esclusi: {len(universe.unknown(s, ctv))}.", "",
-          "| Moneta | Minuti mancanti | Impossibili | Salti |", "|---|---|---|---|"]
-    L += [f"| {r['key']} | {r['missing']:,} | {r['bad']} | {r['jumps']} |" for r in iss.sort(
-        ["bad", "jumps", "missing"], descending=True).head(15).iter_rows(named=True) if r["missing"] or r["bad"] or r["jumps"]]
+          f"- Tolte dal listino e poi tornate: {', '.join(k.split('-')[0] for k in iss.filter(pl.col('stops') > 0)['key']) or 'nessuna'}. "
+          "Dopo il ritorno ripartono da zero.",
+          f"- Strumenti esclusi perché non si conosce il valore del contratto: {len(unk)} ({', '.join(k.split('-')[0] for k in unk) or '–'}).", "",
+          "| Moneta | Minuti mancanti | Fuori listino (volte) | Impossibili | Salti |", "|---|---|---|---|---|"]
+    L += [f"| {r['key']} | {r['missing']:,} | {r['stops']} | {r['bad']} | {r['jumps']} |" for r in iss.sort(
+        ["bad", "jumps", "stops", "missing"], descending=True).head(15).iter_rows(named=True)
+        if r["missing"] or r["stops"] or r["bad"] or r["jumps"]]
     good = nc.filter((pl.col("corr") >= 0.9) & (pl.col("scarto_pct") <= 0.5))
+    judged = nc.filter(pl.col("corr").is_not_null())
+    apart = judged.filter(~pl.col("base").is_in(good["base"].to_list()))["base"].to_list()
+    first = s.filter(pl.col("key").is_in([f"{b}-USDT-SWAP" for b in nc["base"]])).group_by("key").agg(pl.col("day").min())["day"]
     L += ["", "## Azioni, ETF, indici e materie prime", "",
+          f"- Su OKX esistono da poco: il primo dal {first.min()}, metà dopo il {first.median():%Y-%m-%d}. Il passato più lungo viene da Yahoo.",
           f"- {nc.height} asset, {nc.filter(pl.col('ore') > 0).height} con storico orario Yahoo.",
           f"- Senza storico: {', '.join(nc.filter(pl.col('ore') == 0)['base'].to_list()) or 'nessuno'}.",
-          f"- In accordo con OKX negli ultimi 60 giorni (correlazione oraria ≥ 0,9 e scarto ≤ 0,5%): {good.height}.", "",
+          f"- In accordo con OKX negli ultimi 60 giorni (correlazione oraria ≥ 0,9 e scarto ≤ 0,5%): {good.height}. "
+          f"Da trattare con cautela: {', '.join(apart) or 'nessuno'}.", "",
           "| Asset | Da | Ore | Giorni | Ore in comune | Correlazione | Scarto % | Prezzo OKX / Yahoo |",
           "|---|---|---|---|---|---|---|---|"]
     f = lambda v, n: "–" if v is None else f"{v:.{n}f}".replace(".", ",")
@@ -131,4 +149,4 @@ def report(root: Path = settings.DATA) -> str:
               f"All'esplorazione: {len(expl)}.", f"- Principale: {', '.join(k.split('-')[0] for k in main)}."]
     else:
         L += ["- Nessuna misura ancora."]
-    return "\n".join(L) + "\n"
+    return "\n".join(L) + "\n" + LIMITS

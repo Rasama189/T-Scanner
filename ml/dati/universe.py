@@ -10,6 +10,10 @@ from pathlib import Path
 
 import polars as pl
 
+from ml.dati.names import parse, series
+
+NEAR = "45d"  # una fotografia più lontana di così non dice nulla
+
 
 def summary(root: Path) -> pl.DataFrame:
     """Per strumento e giornata: scambi in contratti, in valuta (se c'è) e contratti × prezzo. Tenuto in un file a parte."""
@@ -33,42 +37,48 @@ def summary(root: Path) -> pl.DataFrame:
         tmp = cache.with_suffix(".tmp")
         out.write_parquet(tmp)
         tmp.replace(cache)
-    return out
+    names = [n for n in out["key"].unique().to_list() if parse(n)]  # via gli strumenti di prova già archiviati
+    return out.filter(pl.col("key").is_in(names)).with_columns(pl.col("key").replace({n: series(n) for n in names})).sort("key", "day")
 
 
-def contract_values(s: pl.DataFrame, live: dict[str, float]) -> dict[str, float]:
-    """Valuta base per contratto, misurata dai file. Se i file non lo dicono vale il dato di oggi, ma mai per una
-    moneta rimossa: il suo valore non si conosce e non si inventa."""
-    known = (s.filter(pl.col("ccy_ok") & (pl.col("vol") > 0)).group_by("key")
-             .agg(v=(pl.col("ccy") / pl.col("vol")).median()))
-    out = dict(known.select("key", "v").iter_rows())
-    for k in s["key"].unique().to_list():
-        if k not in out and k in live and "OLD" not in k.split("-USDT-SWAP")[-1]:
-            out[k] = live[k]
-    return out
+def with_value(s: pl.DataFrame, snaps: pl.DataFrame) -> pl.DataFrame:
+    """Aggiunge `ct`, la moneta per contratto di quella giornata: misurata dal file OKX se c'è, altrimenti dall'ultima
+    fotografia dei contratti (o dalla prima successiva, per chi era appena arrivato). Altrimenti resta vuota."""
+    inst = {k: f"{parse(k).base}-USDT-SWAP" for k in s["key"].unique().to_list()}
+    f = snaps.sort("day")
+    d = s.with_columns(inst=pl.col("key").replace_strict(inst, return_dtype=pl.String)).sort("day")
+    for how, name in (("backward", "before"), ("forward", "after")):
+        d = d.join_asof(f.rename({"ct_val": name}), on="day", by="inst", strategy=how, tolerance=NEAR, check_sortedness=False)
+    measured = pl.when(pl.col("ccy_ok") & (pl.col("vol") > 0)).then(pl.col("ccy") / pl.col("vol"))
+    return d.with_columns(ct=pl.coalesce(measured, "before", "after")).drop("inst", "before", "after").sort("key", "day")
 
 
-def unknown(s: pl.DataFrame, ctv: dict[str, float]) -> list[str]:
-    return sorted(set(s["key"].unique().to_list()) - set(ctv))
+def unknown(s: pl.DataFrame, snaps: pl.DataFrame) -> list[str]:
+    """Strumenti scambiati in giornate di cui non si conosce il valore del contratto."""
+    return with_value(s, snaps).filter(pl.col("ct").is_null() & (pl.col("vol") > 0))["key"].unique().sort().to_list()
 
 
-def daily_usd(s: pl.DataFrame, ctv: dict[str, float]) -> pl.DataFrame:
-    v = pl.DataFrame({"key": list(ctv), "v": list(ctv.values())}, schema={"key": pl.String, "v": pl.Float64})
-    return s.join(v, on="key").select("key", "day", usd=pl.col("vol_px") * pl.col("v"))
+def daily_usd(s: pl.DataFrame, snaps: pl.DataFrame) -> pl.DataFrame:
+    return (with_value(s, snaps).filter(pl.col("ct").is_not_null())
+            .select("key", "day", usd=pl.col("vol_px") * pl.col("ct")))
 
 
 def monthly(daily: pl.DataFrame, top: int = 40, lookback: int = 30, min_age: int = 90,
             exclude: set[str] | frozenset[str] = frozenset()) -> pl.DataFrame:
-    """Le `top` crypto di ogni mese, scelte solo con ciò che si sapeva al suo inizio."""
+    """Le `top` crypto di ogni mese, scelte solo con ciò che si sapeva al suo inizio: chi era già fuori listino non
+    entra, chi è stata tolta e poi riquotata riparte da zero con l'età."""
     d = daily.filter(~pl.col("key").str.split("-").list.first().is_in(list(exclude)))
     schema = {"month": pl.Date, "key": pl.String, "rank": pl.Int64, "usd": pl.Float64}
     if d.is_empty():
         return pl.DataFrame(schema=schema)
-    first = d.group_by("key").agg(first=pl.col("day").min())
+    d = d.sort("key", "day").with_columns(
+        run=(pl.col("day").diff().over("key") > pl.duration(days=1)).fill_null(False).cum_sum().over("key"))
+    runs = d.group_by("key", "run").agg(first=pl.col("day").min(), last=pl.col("day").max())
     m, end, out = d["day"].min().replace(day=1), d["day"].max(), []
     while m <= end:
-        old = first.filter(pl.col("first") <= m - timedelta(min_age)).select("key")
-        w = (d.filter((pl.col("day") >= m - timedelta(lookback)) & (pl.col("day") < m)).join(old, on="key")
+        ok = runs.filter((pl.col("first") <= m - timedelta(min_age)) & (pl.col("last") >= m - timedelta(1)))
+        w = (d.filter((pl.col("day") >= m - timedelta(lookback)) & (pl.col("day") < m))
+             .join(ok.select("key", "run"), on=["key", "run"])
              .group_by("key").agg(usd=pl.col("usd").sum() / lookback).filter(pl.col("usd") > 0)
              .sort(["usd", "key"], descending=[True, False]).head(top))
         out += [(m, k, i + 1, u) for i, (k, u) in enumerate(w.select("key", "usd").iter_rows())]

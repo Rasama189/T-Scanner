@@ -1,4 +1,4 @@
-"""Comandi del modulo ML: python -m ml scarica | catalogo | yahoo | spread | rapporto"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto"""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,7 @@ import httpx
 import polars as pl
 
 from ml import settings
-from ml.dati import bulk, catalog, quality, spreads, yahoo
+from ml.dati import bulk, catalog, contracts, quality, spreads, yahoo
 from ml.dati.registry import Registry
 
 PASSES, PAUSE = 60, 300  # giri di recupero e attesa fra uno e l'altro: copre anche ore senza rete
@@ -72,6 +72,7 @@ def main() -> int:
     p.add_argument("--da", type=date.fromisoformat, default=None)
     p.add_argument("--a", type=date.fromisoformat, default=None)
     sub.add_parser("catalogo", help="strumenti OKX di oggi")
+    sub.add_parser("contratti", help="valore dei contratti nel 2021-23, anche delle monete rimosse")
     sub.add_parser("yahoo", help="storico di azioni, indici e materie prime")
     p = sub.add_parser("spread", help="fotografa lo spread degli X-Perp")
     p.add_argument("--ogni", type=int, default=300)
@@ -85,6 +86,10 @@ def main() -> int:
         return scarica(a.da or settings.load()["dati"]["inizio"], a.a or yesterday)
     if a.cmd == "catalogo":
         print(catalog.refresh(bulk.make_client()).group_by("kind", "cat").len().sort("kind", "cat"))
+        return 0
+    if a.cmd == "contratti":
+        d = contracts.refresh(bulk.make_client())
+        print(f"contratti: {d['inst'].n_unique()} strumenti, {d['day'].n_unique()} fotografie, {d['day'].min()} → {d['day'].max()}")
         return 0
     if a.cmd == "yahoo":
         return scarica_yahoo()
