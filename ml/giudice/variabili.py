@@ -121,9 +121,13 @@ def tavola(d: pl.DataFrame) -> pl.DataFrame:
     return d
 
 
-def profilo(h1: pl.DataFrame) -> pl.DataFrame:
-    """POC, VAH e VAL delle ultime 5 giornate con scambi, noti da mezzanotte. Stesso calcolo dello scanner, su candele 1h."""
+def profilo(h1: pl.DataFrame, dal: int | None = None) -> pl.DataFrame:
+    """POC, VAH e VAL delle ultime 5 giornate con scambi, noti da mezzanotte. Stesso calcolo dello scanner, su candele 1h.
+    `dal`: calcola solo quelli che servono da quell'istante in poi."""
     d = h1.select("ts", "o", "h", "l", "c", "vol", g=pl.col("ts") // DAY * DAY)
+    if dal is not None and d.height:  # l'ultimo profilo già noto in quell'istante e i successivi
+        g = d["g"].unique().sort()
+        d = d.filter(pl.col("g") >= g[max(0, g.filter(g + DAY <= dal).len() - GIORNI_PROFILO)])
     giorni = [(k, x.drop("g").rows()) for (k,), x in d.partition_by("g", as_dict=True, maintain_order=True).items()]
     out = []
     for i in range(GIORNI_PROFILO - 1, len(giorni)):
@@ -203,7 +207,7 @@ def calcola(q: pl.DataFrame, barre: dict[str, pl.DataFrame], merc: pl.DataFrame,
     x = q.select("t", "lato", "fonte", "rif", "rango").with_columns(_i=pl.int_range(pl.len()), _g=pl.col("t") // DAY * DAY)
     x = _somma_funding(x, funding).sort("t")
     giorno = barre["1d"] if "1d" in barre else barre["1h"].clear()
-    for tab in (h.drop("rend1"), _tavola_giorni(giorno), profilo(barre["1h"]), corr, merc.drop("rend_guida")):
+    for tab in (h.drop("rend1"), _tavola_giorni(giorno), profilo(barre["1h"], q["t"].min()), corr, merc.drop("rend_guida")):
         x = x.join_asof(tab.sort("close_ts"), left_on="t", right_on="close_ts", strategy="backward").drop("close_ts", strict=False)
     parti = [y.join_asof(tavola(barre[rif]).drop("ts", "vol", "o", "h", "l"), left_on="t", right_on="close_ts", strategy="backward").drop("close_ts", strict=False)
              for (rif,), y in x.partition_by("rif", as_dict=True, maintain_order=True).items()]

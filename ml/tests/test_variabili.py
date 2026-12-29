@@ -107,3 +107,13 @@ def test_senza_funding_resta_vuoto(occasioni):
 def test_le_altre_colonne_delle_occasioni_non_disturbano(occasioni):
     """Le occasioni portano con sé il loro ATR (lo stop): le distanze usano comunque quello della candela di riferimento."""
     assert guarda(B, occasioni.with_columns(atr=pl.lit(99.0), c1=pl.lit(1.0), poc=pl.lit(1.0))).equals(guarda(B, occasioni))
+
+
+def test_profilo_solo_per_i_giorni_che_servono():
+    h = barre(quarti(60, seme=2))["1h"]
+    tutto = V.profilo(h)
+    for t in (T0 + 30 * DAY, T0 + 41 * DAY + 5 * H, T0 + 59 * DAY + 23 * H):
+        poco = V.profilo(h, t)
+        ultima = lambda p: p.filter(pl.col("close_ts") <= t).tail(1)
+        assert ultima(poco).equals(ultima(tutto)) and poco.filter(pl.col("close_ts") > t).equals(tutto.filter(pl.col("close_ts") > t))
+    assert V.profilo(h, T0 + 55 * DAY).height < 8

@@ -1,4 +1,4 @@
-"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2 | giudice | rapporto3"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2 | giudice | rapporto3 | versione | analisi | vivo"""
 from __future__ import annotations
 
 import argparse
@@ -86,6 +86,10 @@ def main() -> int:
     p = sub.add_parser("giudice", help="tappa 3: il giudice alla prova sui mesi che non ha visto")
     p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
     p.add_argument("--passo", choices=PASSI, default=None)
+    p = sub.add_parser("analisi", help="tappa 4: il modello di «Analizza il trade» e la sua prova")
+    p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
+    p.add_argument("--passo", choices=("esempi", "prova", "modello"), default=None)
+    sub.add_parser("versione", help="tappa 4: allena i modelli da usare dal vivo")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows non è UTF-8
     _log()
@@ -113,6 +117,25 @@ def main() -> int:
         for passo in [a.passo] if a.passo else PASSI:
             for g in [a.gruppo] if a.gruppo else ("altri", "crypto"):
                 prova.esegui(g, passo, log=lambda m: print(f"{datetime.now():%H:%M:%S} {g} {passo}: {m}", flush=True))
+        return 0
+    if a.cmd == "analisi":
+        from ml.vivo import analisi
+        os.environ["POLARS_MAX_THREADS"] = "2"
+        dillo = lambda m: print(f"{datetime.now():%H:%M:%S} {m}", flush=True)
+        for g in [a.gruppo] if a.gruppo else ("altri", "crypto"):
+            if a.passo in (None, "esempi"):
+                dillo(f"{g}: {analisi.costruisci(settings.DATA, g).height:,} esempi")
+            if a.passo in (None, "prova"):
+                analisi.prova(settings.DATA, g, log=lambda m: dillo(f"{g} {m}"))
+            if a.passo in (None, "modello"):
+                analisi.definitivo(settings.DATA, g)
+                dillo(f"{g}: modello pronto")
+        return 0
+    if a.cmd == "versione":
+        from ml.vivo import modelli
+        for g in modelli.GRUPPI:
+            modelli.costruisci(g)
+            print(f"{datetime.now():%H:%M:%S} {g}: versione pronta", flush=True)
         return 0
     if a.cmd == "rapporto3":
         from ml.giudice import rapporto3
