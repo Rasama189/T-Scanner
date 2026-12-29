@@ -95,10 +95,11 @@ class _Funding:
 
 def calcola(cand: pl.DataFrame, p: Percorso, funding: pl.DataFrame | None, costo_lato: float, fine_dati: int,
             chiusure: dict[str, np.ndarray], orologio: Callable | None = None, attesa: int = ATTESA,
-            continuo: bool = True, stima_giorno: float = 0.0) -> tuple[pl.DataFrame, pl.DataFrame]:
+            continuo: bool = True, stima_giorno: float = 0.0, anticipa: Callable | None = None) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Esito di ogni candidato (`id, t, lato, rif, atr`) e righe di tenuta. Chi non ha un ingresso valido o è ancora aperto
     a fine dati non compare. `continuo`: lo strumento tratta sempre, un'interruzione di oltre un giorno è un'uscita dal
-    listino. `chiusure`: per candela di riferimento, gli istanti in cui il modello può decidere."""
+    listino. `chiusure`: per candela di riferimento, gli istanti in cui il modello può decidere.
+    `anticipa`: come il modello può uscire prima dell'uscita di controllo (vedi `uscita`)."""
     if not len(p.ts):
         return pl.DataFrame(schema=ESITI), pl.DataFrame(schema=TENUTA)
     fermate = np.flatnonzero(np.diff(p.ts) > DAY) + 1 if continuo else np.array([], np.int64)
@@ -117,6 +118,8 @@ def calcola(cand: pl.DataFrame, p: Percorso, funding: pl.DataFrame | None, costo
             if q.fine[-1] >= fine_dati - HOUR:
                 continue  # ancora aperto
             j, u_ts, u_px, motivo = len(record), int(q.fine[-1]), float(q.c[-1]), "fuori listino"
+        if anticipa:
+            j, u_ts, u_px, motivo = anticipa(id_, q, k, lato, px, risk, (j, u_ts, u_px, motivo))
         contro = (q.l if lato > 0 else q.h)[k][:j]
         favore = (q.h if lato > 0 else q.l)[k][:j]
         R = lambda x: lato * (x - px) / risk
