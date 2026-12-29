@@ -120,7 +120,7 @@ La regola scritta prima dice «ammesse», ma aveva un buco: guardava quanti crit
 - **Fra i soli long il voto non distingue:** dalla fascia più bassa alla più alta +0,052 R, +0,059 R, +0,103 R, +0,051 R, +0,057 R. Se sapesse scegliere, i numeri salirebbero.
 - **Sui prezzi veri di OKX nel 2026** lo stesso conto con le sole idee fa 208 trade e rende -0,020 R (95%: da -0,189 R a +0,169 R).
 
-Ha imparato a comprare azioni in salita, non a scegliere quando. La decisione finale è di Leo; intanto dal vivo non cambia niente.
+Ha imparato a comprare azioni in salita, non a scegliere quando. Leo ha deciso di lasciarle spente (29/12/2026).
 
 ## Controlli
 

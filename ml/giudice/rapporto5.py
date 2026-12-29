@@ -69,7 +69,7 @@ def _da_guardare(root: Path) -> list[str]:
             f"- **Un long qualunque**, preso a caso, rendeva {R(lunghi['r_netto'].mean())}; uno short qualunque {R(lato(y, -1)['r_netto'].mean())}. Le azioni sono quelle che OKX ha quotato nel 2026, cioè scelte dopo che erano salite.",
             f"- **Fra i soli long il voto non distingue:** dalla fascia più bassa alla più alta {', '.join(R(x) for x in f)}. Se sapesse scegliere, i numeri salirebbero.",
             f"- **Sui prezzi veri di OKX nel 2026** lo stesso conto con le sole idee fa {_n(po.height, 0)} trade e rende {R(po['r_netto'].mean())} (95%: da {R(basso)} a {R(alto)}).", "",
-            "Ha imparato a comprare azioni in salita, non a scegliere quando. La decisione finale è di Leo; intanto dal vivo non cambia niente.", ""]
+            "Ha imparato a comprare azioni in salita, non a scegliere quando. Leo ha deciso di lasciarle spente (29/12/2026).", ""]
 
 
 def report(root: Path = settings.DATA) -> str:
