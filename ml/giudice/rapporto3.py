@@ -31,6 +31,12 @@ def spiega(c: criteri.Criterio) -> str:
             7: lambda: f"{_n(v['trade'], 0)} trade; asset migliore {'–' if v['quota_asset'] == float('inf') else P(v['quota_asset'])} del profitto; senza i 5 migliori {_n(v['senza_migliori'], 1, True)} R in tutto"}[c.numero]()
 
 
+def _liquidi(presi: pl.DataFrame, tutti: pl.DataFrame) -> str:
+    a, z = criteri.intervallo(presi["r_netto"].to_numpy(), presi["t"].to_numpy(), criteri.FIDUCIA)
+    return (f", netto medio {R(presi['r_netto'].mean())} (da {R(a)} a {R(z)}); tutti i segnali su quegli asset {R(tutti['r_netto'].mean())}. "
+            "Numero da non prendere per buono: sono gli asset più scambiati **oggi**, cioè anche quelli andati bene in passato.")
+
+
 def _gruppo(v: dict, info: list[dict], info_uscita: list[dict]) -> list[str]:
     d, p, u, g = v["prova"], v["presi"], v["uscite"], v["gruppo"]
     b = blocchi.schema(g)
@@ -59,7 +65,7 @@ def _gruppo(v: dict, info: list[dict], info_uscita: list[dict]) -> list[str]:
             if x.height:
                 L.append(f"| *{nome}* | {x.height} | {P((x['r_netto'] > 0).mean())} | {R(x['r_netto'].mean())} |")
         liq = p.filter(pl.col("asset").str.split("-").list.first().is_in(v["liquidi"]))
-        L += ["", f"Sui soli asset che oggi passerebbero il filtro di volume e spread: {liq.height} trade" + (f", netto medio {R(liq['r_netto'].mean())}." if liq.height else ".")]
+        L += ["", f"Sui soli asset che oggi passerebbero il filtro di volume e spread: {liq.height} trade" + (_liquidi(liq, d.filter(pl.col("asset").str.split("-").list.first().is_in(v["liquidi"]))) if liq.height else ".")]
         if v["prob_fasce"] is not None:
             L += ["", "Probabilità dichiarata contro realtà, nei trade presi:", "", "| Dichiarata | Reale | Trade |", "|---|---|---|"]
             L += [f"| {P(a)} | {P(r)} | {k} |" for a, r, k in v["prob_fasce"].iter_rows()]
@@ -77,7 +83,8 @@ def _gruppo(v: dict, info: list[dict], info_uscita: list[dict]) -> list[str]:
 
 
 def _orizzonti(root: Path) -> list[str]:
-    L = ["## Quanto si può prevedere la direzione", "", "Domanda secca, senza trade: fra N minuti il prezzo sarà più su o più giù? «Pareggio» è la quota da indovinare per ripagare i costi operando ogni volta.", ""]
+    L = ["## Quanto si può prevedere la direzione", "", "Domanda secca, senza trade: fra N minuti il prezzo sarà più su o più giù? «Pareggio» è la quota da indovinare per ripagare i costi operando ogni volta: oltre il 100% vuol dire che non basterebbe indovinare sempre. "
+         "Il costo è la media di tutte le monete dell'universo, molte con spread largo; su BTC ed ETH è circa un terzo.", ""]
     for g in ("crypto", "altri"):
         L += [f"**{TITOLI[g]}**", "", "| Orizzonte | Indovinate | Intervallo | Pareggio | 10% più sicure | Pareggio di quelle | Guadagno prima dei costi | Costo |", "|---|---|---|---|---|---|---|---|"]
         for r in orizzonti.misura(root, g).iter_rows(named=True):
@@ -103,7 +110,7 @@ def controlli(root: Path) -> list[str]:
     m = {g: k[g]["mescolati"] for g in ("crypto", "altri")}
     return ["## Controlli sui dati veri", "",
             f"- **Esiti mescolati.** Tutta la catena rifatta su esiti rimescolati: correlazione {_n(m['crypto']['correlazione'], 3, True)} sulle crypto e {_n(m['altri']['correlazione'], 3, True)} sugli altri; "
-            f"occasioni accettate {P(m['crypto']['accettate'], 1)} e {P(m['altri']['accettate'], 1)}. Se avesse trovato qualcosa, ci sarebbe un errore.",
+            f"occasioni accettate {P(m['crypto']['accettate'], 1)} e {P(m['altri']['accettate'], 1)}. La correlazione deve stare intorno a zero: se no, ci sarebbe un errore. Le poche accettate sono rumore.",
             f"- **Futuro cambiato.** Esiti assurdi da un blocco in poi: le previsioni precedenti restano identiche (crypto {si(k['crypto']['futuro'][0])}, altri {si(k['altri']['futuro'][0])}).",
             f"- **Momenti a trade aperto.** {k['momenti'][0]} rifatti con le sole candele già chiuse: differenza massima {k['momenti'][1]:.0e}.",
             f"- **Uscite del modello.** {k['uscite'][0]} su {k['uscite'][1]} identiche, rifatte minuto per minuto con le regole che userà dal vivo.",
