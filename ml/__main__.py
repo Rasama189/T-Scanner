@@ -1,4 +1,4 @@
-"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2"""
 from __future__ import annotations
 
 import argparse
@@ -78,6 +78,8 @@ def main() -> int:
     p.add_argument("--ogni", type=int, default=300)
     p.add_argument("--volte", type=int, default=1)
     sub.add_parser("rapporto", help="controllo qualità, scritto in ml/docs/TAPPA1_DATI.md")
+    sub.add_parser("occasioni", help="tappa 2: candidati, variabili ed esiti da tutto lo storico")
+    sub.add_parser("rapporto2", help="controlli sulle occasioni, scritti in ml/docs/TAPPA2_OCCASIONI.md")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows non è UTF-8
     _log()
@@ -95,6 +97,14 @@ def main() -> int:
         return scarica_yahoo()
     if a.cmd == "spread":
         return fotografa_spread(a.ogni, a.volte)
+    if a.cmd == "occasioni":
+        from ml.giudice import insieme
+        insieme.costruisci(log=lambda m: print(f"{datetime.now():%H:%M:%S} {m}", flush=True))
+        return 0
+    if a.cmd == "rapporto2":
+        from ml.giudice import rapporto
+        (settings.ROOT / "ml" / "docs" / "TAPPA2_OCCASIONI.md").write_text(rapporto.report(), encoding="utf-8", newline="\n")
+        return 0
     (settings.ROOT / "ml" / "docs" / "TAPPA1_DATI.md").write_text(quality.report(), encoding="utf-8", newline="\n")
     return 0
 
