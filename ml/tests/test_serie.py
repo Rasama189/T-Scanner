@@ -77,3 +77,22 @@ def test_gli_altri_asset_seguono_la_borsa_o_vanno_24_ore(tmp_path):
     assert n["15m"].height == 6
     x = borsa.okx(tmp_path, "OPENAI", T0, T0 + DAY)
     assert x["1h"].height == 24 and x["15m"].height == 96
+
+
+def test_con_nuovi_giorni_l_ultimo_blocco_si_sostituisce(tmp_path):
+    m = minuti(2 * 1440)
+    for d in (date(2023, 11, 15), date(2023, 11, 16), date(2023, 11, 17)):
+        p = tmp_path / "okx" / "candele" / f"{d}.parquet"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        m.filter(pl.col("ts").map_elements(bars.file_day, return_dtype=pl.Date) == d).write_parquet(p)
+    pl.DataFrame({"month": [date(2023, 11, 1)], "key": ["A"], "rank": [1], "usd": [1.0]}).write_parquet(tmp_path / "universo.parquet")
+    for fine in (T0 + DAY, T0 + 2 * DAY):
+        serie.costruisci(tmp_path, T0, fine)
+    assert serie.crypto(tmp_path, "A", T0, T0 + 2 * DAY).height == 192
+    from ml.dati import borsa
+    n = m.with_columns(key=pl.lit("OPENAI-USDT-SWAP"))
+    for p in (tmp_path / "okx" / "candele").glob("*.parquet"):
+        n.filter(pl.col("ts").map_elements(bars.file_day, return_dtype=pl.Date) == date.fromisoformat(p.stem)).write_parquet(p)
+    for fine in (T0 + DAY, T0 + 2 * DAY):
+        borsa.costruisci(tmp_path, {"OPENAI": "azioni"}, T0, fine)
+    assert borsa.okx(tmp_path, "OPENAI", T0, T0 + 2 * DAY)["1h"].height == 48

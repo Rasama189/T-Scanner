@@ -44,20 +44,26 @@ def _scarto(a: pl.DataFrame, b: pl.DataFrame) -> tuple[float, str]:
     return peggio
 
 
-def _rifai(a: tuple[Path, str, list[dict]]) -> list[tuple[float, str, float, str]]:
-    """Variabili di alcune occasioni rifatte con le sole candele chiuse a quell'istante, e con gli ultimi 400 giorni."""
-    root, key, righe = a
-    merc = pl.read_parquet(root / "occasioni" / "crypto" / "mercato.parquet")
-    f = insieme.funding(root).filter(pl.col("key") == key)
-    vite, out = insieme._vite(root, key), []
+def _rifai(a: tuple[Path, str, str, list[dict]]) -> list[tuple[float, str, float, str]]:
+    """Variabili di alcune occasioni rifatte con le sole candele chiuse a quell'istante, e (crypto) con gli ultimi 400 giorni."""
+    root, asset, dati, righe = a
+    crypto, out = "-USDT-SWAP" in asset, []
+    f = insieme.funding(root).filter(pl.col("key") == (asset if crypto else f"{asset}-USDT-SWAP"))
+    if crypto:
+        merc, vite = pl.read_parquet(root / "occasioni" / "crypto" / "mercato.parquet"), insieme._vite(root, asset)
+    else:
+        cat, merc = insieme._classi(root)[asset], insieme._guida(root, dati)
+        vite = [insieme.barre_yahoo(root, asset, cat) if dati == "yahoo" else insieme.barre_okx(root, asset)[0]]
+        f = None if dati == "yahoo" else f
     for r in righe:
         t = r["t"]
         q = pl.DataFrame([{k: r[k] for k in ("t", "lato", "fonte", "rif", "rango")}])
-        b = {k: x.filter(pl.col("close_ts") <= t) for k, x in vite[r["vita"]].items()}
-        corta = b["15m"].filter(pl.col("ts") >= t // DAY * DAY - V.STORIA_GIORNI * DAY)
-        x = [V.calcola(q, z, merc.filter(pl.col("close_ts") <= t), f.filter(pl.col("ts") <= t), "crypto") for z in (b, insieme._barre(corta))]
+        prove = [{k: x.filter(pl.col("close_ts") <= t) for k, x in vite[r.get("vita") or 0].items()}]
+        if crypto:
+            prove.append(insieme._barre(prove[0]["15m"].filter(pl.col("ts") >= t // DAY * DAY - V.STORIA_GIORNI * DAY)))
+        x = [V.calcola(q, z, merc.filter(pl.col("close_ts") <= t), f if f is None else f.filter(pl.col("ts") <= t), r["classe"]) for z in prove]
         salvata = pl.DataFrame([r], infer_schema_length=1)
-        out.append((*_scarto(x[0], salvata), *_scarto(x[1], salvata)))
+        out.append((*_scarto(x[0], salvata), *_scarto(x[-1], salvata)))
     return out
 
 
@@ -104,19 +110,20 @@ def segnali_scanner(root: Path) -> pl.DataFrame:
 def controlli(root: Path, quanti: int = 96) -> dict:
     d = insieme.leggi("crypto", root=root)
     camp = d.sample(quanti, seed=11)
-    per_key = [(root, k[0], x.to_dicts()) for k, x in camp.partition_by("asset", as_dict=True).items()]
+    altri = insieme.leggi("altri", root=root).sample(quanti, seed=13)
+    gruppi = [[(root, *k, x.to_dicts()) for k, x in z.partition_by("asset", "dati", as_dict=True).items()] for z in (camp, altri)]
     trade = d.sample(quanti, seed=12).select("asset", "lato", "atr", "ingresso_ts", "uscita_ts", "motivo", "r_lordo").to_dicts()
-    t = int(camp["t"].max())
+    t = int(camp["t"].max()) // H1 * H1  # il quadro del mercato si aggiorna a ogni ora
     keys = insieme._universo(root)["key"].unique().to_list()
     with ProcessPoolExecutor(6) as ex:
-        v = [x for r in ex.map(_rifai, per_key) for x in r]
+        v, va = ([x for r in ex.map(_rifai, g) for x in r] for g in gruppi)
         p = list(ex.map(_passo_passo, [(root, r) for r in trade], chunksize=4))
         ore = [x for x in ex.map(_mercato_tagliato, [(root, k, t) for k in keys], chunksize=8) if x.height]
         btc = pl.concat([b["1h"] for b in insieme._vite(root, "BTC-USDT-SWAP")]).filter(pl.col("close_ts") <= t)
     m = V.mercato(btc, ore).filter(pl.col("close_ts") == t)
     s = pl.read_parquet(root / "occasioni" / "crypto" / "mercato.parquet").filter(pl.col("close_ts") == t)
     merc = max(abs((m[c][0] or 0) - (s[c][0] or 0)) for c in m.columns[1:])
-    return {"n": len(v), "taglio": max(x[:2] for x in v), "vivo": max(x[2:] for x in v), "passo": sum(p), "n_passo": len(p), "mercato": merc,
+    return {"n": len(v), "taglio": max(x[:2] for x in v), "taglio_altri": max(x[:2] for x in va), "vivo": max(x[2:] for x in v), "passo": sum(p), "n_passo": len(p), "mercato": merc,
             "mescolati": {g: mescolati(insieme.leggi(g, root=root), g) for g in ("crypto", "altri")}}
 
 
@@ -185,6 +192,7 @@ def report(root: Path = settings.DATA) -> str:
     v = k["taglio"], k["vivo"]
     L += ["## Controlli sui dati veri", "",
           f"- **Nessuna informazione dal futuro.** {k['n']} occasioni a caso ricalcolate con le sole candele già chiuse: differenza massima {v[0][0]:.0e}. "
+          f"Sugli altri asset, altre {k['n']}: {k['taglio_altri'][0]:.0e}. "
           f"Lo stesso per il quadro generale del mercato: {k['mercato']:.0e}.",
           f"- **Storico = dal vivo.** Le stesse, con solo gli ultimi 400 giorni di candele come avrà il modulo acceso: differenza massima {v[1][0]:.0e}"
           + (f" ({v[1][1]})." if v[1][1] else "."),
@@ -196,9 +204,14 @@ def report(root: Path = settings.DATA) -> str:
           "| Profilo | Gruppo | Segnali dello scanner | Ritrovati |", "|---|---|---|---|"]
     for f, g, n, t in conf.group_by("fonte", "gruppo").agg(pl.len(), pl.col("trovato").mean()).sort("fonte", "gruppo").iter_rows():
         L.append(f"| {NOMI[f.split(':')[1]]} | {g} | {n} | {_n(t * 100, 0)}% |")
-    L += ["", "## Cosa guarda il giudice", "", f"{len(V.INGRESSO)} variabili all'ingresso, {len(V.TENUTA)} a trade aperto. Il nome dell'asset non c'è: deve imparare comportamenti, non ticker.", ""]
+    L += ["", CONFRONTO, "", "## Cosa guarda il giudice", "", f"{len(V.INGRESSO)} variabili all'ingresso, {len(V.TENUTA)} a trade aperto. Il nome dell'asset non c'è: deve imparare comportamenti, non ticker.", ""]
     L += [f"- `{c}`: {V.DESCRIZIONI[c]}" for c in V.TENUTA]
     return "\n".join(L) + "\n" + LIMITI
+
+
+CONFRONTO = """Nei casi provati la differenza viene dallo strumento, non dalle regole. Prova del 29 dicembre sulle candele degli stessi X-Perp (BTC, ETH, SOL, XRP, DOGE; Trend 1h e Ritorno al VWAP): ritrovati 26 segnali su 26. Su TSLA 9 su 11: per i 2 mancanti la causa non è stata cercata. Gli altri profili non sono stati provati così. Gli X-Perp hanno pochi scambi e il loro VWAP è diverso; per le azioni conta anche l'orario, perché lo scanner guarda le candele di giorno e di notte e il modulo solo quelle a borsa aperta.
+
+**Conseguenza per la tappa 4:** dal vivo il modulo deve cercare le occasioni sulle stesse candele da cui ha imparato (perpetual USDT, orari di borsa) e poi aprire sull'X-Perp. I segnali dello scanner che non ritrova vanno mostrati, ma giudicati con più cautela."""
 
 
 LIMITI = """
@@ -208,6 +221,7 @@ LIMITI = """
 - L'uscita qui è quella di controllo (stop a 2 ATR, 48 ore senza un nuovo miglior prezzo, massimo 10 giorni), non quella propria di ogni profilo.
 - I parametri dei profili sono stati scelti in gran parte su dati 2024-2026: i risultati di quegli anni sono più rosei del dovuto.
 - **Azioni scelte col senno di poi:** sono quelle che OKX ha quotato nel 2026, spesso perché salite molto. Nel passato i long risultano favoriti; per le crypto invece l'elenco è rifatto mese per mese, monete morte comprese.
+- **Lo stop si considera eseguito al suo prezzo**, più lo slittamento. Nel minuto in cui scatta, però, il prezzo va oltre in media di 0,08-0,13 R (misurato su maggio 2022, agosto 2023 e ottobre 2025): nei crolli l'esecuzione vera sarebbe peggiore.
 - Gli spread vengono da una sola sera di misure. Per le monete senza X-Perp si usa un valore prudente.
 - Il funding dei titoli Yahoo non esiste: si usa la mediana osservata su OKX, vicina a zero. Quello vero in media costa poco di più.
 - Yahoo: fuori US500 e US100 (doppioni di SPY e QQQ) e il Brent, che alterna due scadenze. Per metalli e petrolio si scartano i trade che toccano uno stacco di prezzo.

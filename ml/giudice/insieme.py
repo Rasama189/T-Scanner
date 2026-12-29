@@ -327,6 +327,7 @@ def costruisci_altri(root: Path, log) -> None:
 
 def costruisci(root: Path = settings.DATA, log=print) -> None:
     os.environ["POLARS_MAX_THREADS"] = "2"  # per i processi figli: il PC resta usabile
+    (root / "serie" / "funding.parquet").unlink(missing_ok=True)  # si rilegge: potrebbero esserci giornate nuove
     borsa.costruisci(root, _classi(root), INIZIO_ALTRI, FINE_DATI, log)
     serie.costruisci(root, INIZIO_CRYPTO, FINE_DATI, log)
     costruisci_altri(root, log)

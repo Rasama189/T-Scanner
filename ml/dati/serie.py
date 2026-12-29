@@ -42,6 +42,16 @@ def vite(d: pl.DataFrame) -> list[pl.DataFrame]:
     return [x.drop("vita") for x in v.partition_by("vita", maintain_order=True)]
 
 
+def sostituisci(d: pl.DataFrame, p: Path) -> None:
+    """Salva un blocco e toglie quello più corto con lo stesso inizio, rimasto da quando i dati finivano prima."""
+    tmp = p.with_suffix(".tmp")
+    d.write_parquet(tmp)
+    tmp.replace(p)
+    for vecchio in p.parent.glob(f"{p.stem.split('_')[0]}_*.parquet"):
+        if vecchio != p:
+            vecchio.unlink()
+
+
 def costruisci(root: Path, da_ms: int, a_ms: int, log=lambda s: None) -> None:
     """Candele 15m delle monete dell'universo, a blocchi di 30 giorni. Un blocco già presente non si rifà."""
     keys = pl.read_parquet(root / "universo.parquet")["key"].unique().to_list()
@@ -53,9 +63,7 @@ def costruisci(root: Path, da_ms: int, a_ms: int, log=lambda s: None) -> None:
         if p.exists():
             continue
         d = bars.resample(bars.load(root, a, b, keys), M15)
-        tmp = p.with_suffix(".tmp")
-        d.with_columns(close_ts=pl.col("ts") + M15).select("key", *COLONNE).write_parquet(tmp)
-        tmp.replace(p)
+        sostituisci(d.with_columns(close_ts=pl.col("ts") + M15).select("key", *COLONNE), p)
         log(f"15m {p.stem}: {d.height:,} candele")
 
 

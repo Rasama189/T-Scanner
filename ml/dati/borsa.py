@@ -6,7 +6,7 @@ from pathlib import Path
 import polars as pl
 
 from ml.dati import bars, yahoo
-from ml.dati.serie import BLOCCO, COLONNE, DAY, H1, M15, giorno
+from ml.dati.serie import BLOCCO, COLONNE, DAY, H1, M15, giorno, sostituisci
 
 M30 = H1 // 2
 PAUSA_LUNGA = 20 * H1
@@ -82,9 +82,8 @@ def costruisci(root: Path, classi: dict[str, str], da_ms: int, a_ms: int, log=la
                  for (k,), x in m1.partition_by("key", as_dict=True).items() for n, ms in (("15m", M15), ("1h", H1))]
         if not parti:
             continue
-        d, tmp = pl.concat(parti), p.with_suffix(".tmp")
-        d.write_parquet(tmp)
-        tmp.replace(p)
+        d = pl.concat(parti)
+        sostituisci(d, p)
         log(f"altri {p.stem}: {d.height:,} candele")
 
 

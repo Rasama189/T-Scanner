@@ -5,4 +5,4 @@ Ogni prova va annotata qui, anche se fallita: data, ipotesi, modifica, esito. Il
 | N. | Data | Ipotesi | Modifica | Esito |
 |---|---|---|---|---|
 
-Nessun esperimento ancora: la tappa 1 riguarda solo i dati.
+Nessun esperimento ancora. La tappa 1 riguarda i dati; la tappa 2 misura solo i segnali presi tutti, con regole fissate prima, e una regressione su esiti mescolati per cercare errori: nessun modello è stato provato su esiti veri.

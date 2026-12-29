@@ -102,3 +102,8 @@ def test_moneta_appena_quotata(occasioni):
 def test_senza_funding_resta_vuoto(occasioni):
     x = guarda(B, occasioni[:3], funding=None)
     assert x["funding_24h"].null_count() == 3
+
+
+def test_le_altre_colonne_delle_occasioni_non_disturbano(occasioni):
+    """Le occasioni portano con sé il loro ATR (lo stop): le distanze usano comunque quello della candela di riferimento."""
+    assert guarda(B, occasioni.with_columns(atr=pl.lit(99.0), c1=pl.lit(1.0), poc=pl.lit(1.0))).equals(guarda(B, occasioni))

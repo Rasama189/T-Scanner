@@ -200,7 +200,7 @@ def calcola(q: pl.DataFrame, barre: dict[str, pl.DataFrame], merc: pl.DataFrame,
     h = _tavola_ore(barre["1h"], ore)
     corr = (h.select("close_ts", "rend1").join(merc.select("close_ts", "rend_guida"), on="close_ts").sort("close_ts")
             .with_columns(correlazione=pl.rolling_corr("rend1", "rend_guida", window_size=168, min_samples=60)).select("close_ts", "correlazione"))
-    x = q.with_columns(_i=pl.int_range(pl.len()), _g=pl.col("t") // DAY * DAY)
+    x = q.select("t", "lato", "fonte", "rif", "rango").with_columns(_i=pl.int_range(pl.len()), _g=pl.col("t") // DAY * DAY)
     x = _somma_funding(x, funding).sort("t")
     giorno = barre["1d"] if "1d" in barre else barre["1h"].clear()
     for tab in (h.drop("rend1"), _tavola_giorni(giorno), profilo(barre["1h"]), corr, merc.drop("rend_guida")):
