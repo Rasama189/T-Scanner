@@ -178,16 +178,17 @@ export function Film({ t, fuoco, onFuoco }: { t: Trade; fuoco: number | null; on
 }
 
 /** I motivi pro e contro: partono dalla media dei segnali e arrivano al guadagno atteso. */
-export function Bilancia({ t }: { t: Trade }) {
-  const max = Math.max(0.03, ...t.motivi.voci.map((v) => Math.abs(v.r)))
-  const base = t.motivi.base
+export function Bilancia({ motivi, somma, partenza = 'Un segnale qualunque', arrivo = 'Guadagno atteso', nota }: {
+  motivi: Trade['motivi']; somma: number; partenza?: string; arrivo?: string; nota?: string
+}) {
+  const max = Math.max(0.03, ...motivi.voci.map((v) => Math.abs(v.r)))
   return (
     <div className="ml-bil">
       <div className="ml-bil-testa"><span>contro</span><span>a favore</span></div>
       <div className="ml-bil-riga fissa">
-        <span>Un segnale qualunque</span><span className="ml-bil-asta" /><span className="num">{R(base)}</span>
+        <span>{partenza}</span><span className="ml-bil-asta" /><span className="num">{R(motivi.base)}</span>
       </div>
-      {t.motivi.voci.map((v) => (
+      {motivi.voci.map((v) => (
         <div key={v.gruppo} className="ml-bil-riga" title={`Ha contato soprattutto: ${v.soprattutto}`}>
           <span>{v.nome}<small>{v.soprattutto}</small></span>
           <span className="ml-bil-asta"><i className={v.r < 0 ? 'contro' : 'favore'} style={{ width: `${Math.max(0.6, (Math.abs(v.r) / max) * 50)}%` }} /></span>
@@ -195,9 +196,9 @@ export function Bilancia({ t }: { t: Trade }) {
         </div>
       ))}
       <div className="ml-bil-riga fissa somma">
-        <span>Guadagno atteso</span><span className="ml-bil-asta" /><span className="num strong">{R(t.atteso)}</span>
+        <span>{arrivo}</span><span className="ml-bil-asta" /><span className="num strong">{R(somma)}</span>
       </div>
-      <p className="faint">{t.atteso >= 0.05 ? `Sopra la soglia di 0,05 R: il conto principale può aprire.` : `Sotto la soglia di 0,05 R: il conto principale non apre.`}</p>
+      {nota && <p className="faint">{nota}</p>}
     </div>
   )
 }

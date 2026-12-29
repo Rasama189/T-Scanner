@@ -13,6 +13,7 @@ import { link } from '../lib/ws'
 import { activeAccount } from '../lib/account'
 import { confirmRealOrder } from '../components/ConfirmOrder'
 import { ticket, useTicket } from '../lib/ticket'
+import { VoceAnalizza } from '../components/ml/Analisi'
 import {
   drawBigTrades, drawDivergencesAndEffort, drawFootprint, drawHeatmap, drawIcebergs, drawProfiles, drawSessionLines,
   drawZonesAndWalls, FP_MIN_SPACING, drawLiquidations, drawVwapBands, drawPrevDay, drawAlphaTrend, drawEmaCloud, drawHlAvg, drawContext4h, drawPivots, drawVolumeFootprint, VFP_MIN_SPACING,
@@ -1659,6 +1660,8 @@ function ChartMenu({ x, y, price, onClose }: { x: number; y: number; price: numb
   return (
     <Popover anchor={{ x, y }} onClose={onClose}>
       <div className="menu" role="menu">
+        <VoceAnalizza x={x} y={y} onClose={onClose} />
+        <div className="menu-sep" />
         <div className="menu-group label">{fmtPx(price, tick)} · {fmtQty(q)} ({usd.toLocaleString('it-IT')} USDT)</div>
         {above ? (
           <>

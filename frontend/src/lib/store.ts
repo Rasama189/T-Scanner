@@ -18,6 +18,9 @@ export interface State {
   settingsOpen: boolean
   backtestOpen: boolean
   metricsOpen: boolean
+  mlOpen: boolean
+  /** "Analizza il trade": richiesta in corso e punto in cui si apre il popup */
+  mlAnalisi: RichiestaAnalisi | null
   journalVersion: number
   favorites: FavState[]
   stopped: boolean
@@ -25,6 +28,11 @@ export interface State {
   trading: 'paper' | 'okx_real'
   okxStatus: OkxStatus | null
   okxLinkOpen: boolean
+}
+
+export interface RichiestaAnalisi {
+  inst: string; lato: 1 | -1; prezzo: number; sl: number; tp: number | null; rischio: number; spread_pct: number | null
+  aperta: boolean; x: number; y: number
 }
 
 export interface Toast {
@@ -52,6 +60,8 @@ let state: State = {
   settingsOpen: false,
   backtestOpen: false,
   metricsOpen: false,
+  mlOpen: false,
+  mlAnalisi: null,
   journalVersion: 0,
   favorites: [],
   stopped: false,

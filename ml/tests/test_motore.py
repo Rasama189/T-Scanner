@@ -178,6 +178,18 @@ def test_voti_bassi_solo_esplorazione(mondo):
     assert {x["motivo"] for x in m.archivio.righe("SELECT motivo FROM occasioni WHERE t > ?", T0 + 410 * DAY)} == {"poco"}
 
 
+def test_prezzi_vecchi_si_rileggono_prima_di_decidere(mondo):
+    tempo, o, crea = mondo
+    m = crea()
+    scorri(m, tempo, tempo[0] + M15)
+    tempo[0] += 5 * M1  # un giro lungo: i prezzi letti all'inizio non valgono più
+    p = o.xperp()["BTC"]
+    m._registra(dict(t=tempo[0] - M1, asset="BTC", key=KEYS[0], lato=1, fonte="segnale:prova", rif="1h", prezzo=p["last"], atteso=0.5, prob=0.3, spinta=2.0,
+                     variabili={"_atr": 0.01}))
+    r = m.archivio.righe("SELECT o.motivo, t.ingresso FROM occasioni o LEFT JOIN trade t ON t.occasione=o.id WHERE o.fonte='segnale:prova'")[0]
+    assert r["motivo"] in ("preso", "doppio") and m.xp_ts == tempo[0]
+
+
 def test_calibrazione_lontana_sospende(mondo):
     tempo, o, crea = mondo
     m = crea()

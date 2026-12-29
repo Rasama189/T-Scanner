@@ -183,9 +183,9 @@ class Mercato:
         return m
 
     def funding(self, key: str, adesso: int) -> pl.DataFrame | None:
-        """Ultimi pagamenti dello strumento USDT, riletti al massimo ogni ora."""
+        """Ultimi pagamenti dello strumento USDT, riletti a ogni ora nuova (il funding si paga alle ore piene)."""
         v = self._funding.get(key)
-        if v is None or adesso - v[0] > H1:
+        if v is None or adesso // H1 != v[0] // H1:
             try:
                 v = (adesso, self.okx.funding(key))
                 self._funding[key] = v

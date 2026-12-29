@@ -28,6 +28,7 @@ from backend.drawings import drawings  # comandi "drawing_*": linee sul grafico 
 from backend.live import service as okx  # conto OKX reale: comandi okx_* e instradamento degli ordini
 from backend.live import journal as real_journal  # diario e metriche del conto reale, separati dal paper
 from backend.live.okx_account import okx_real
+from backend import ml_ponte  # modulo ML: processo a parte, comandi ml_*
 from backend.scanner.engine import scanner
 from backend.scanner.triple_rsi import TRSI_PROFILES, daily_rows, signals as trsi_signals
 from backend.scanner.profiles import LEVEL_PROFILES, LIB_PROFILES, clean_profiles, lib_signals, soldiers_signals, trend_signals
@@ -72,6 +73,7 @@ async def boot():
     forever("stato", status_loop)
     forever("registrazione trade preferiti", trade_watch_loop)
     forever("manutenzione oraria", housekeeping)
+    ml_ponte.start()
     market.allowed = okx.cached_allowed()  # solo gli strumenti tradabili dal conto reale, se noti
     okx.universe_listeners.append(refresh_universe)
     while True:

@@ -192,6 +192,7 @@ class Motore:
         return conti.Conto(nome, self.archivio.capitale(nome), aperti)
 
     def _decidi(self, o: dict, eta: int) -> None:
+        self.prezzi()
         crypto, x = self.gruppo(o["key"]) == "crypto", self.xp.get(o["asset"])
         aperta = crypto or self.mercato.orari.aperta(o["asset"], self.ora())
         if not aperta and eta <= conti.TARDI:

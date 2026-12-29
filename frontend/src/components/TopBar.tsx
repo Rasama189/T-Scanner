@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChartNoAxesCombined, FlaskConical, History, PanelLeft, PanelRight, Settings2 } from 'lucide-react'
+import { BrainCircuit, ChartNoAxesCombined, FlaskConical, History, PanelLeft, PanelRight, Settings2 } from 'lucide-react'
 import { setState, useStore } from '../lib/store'
 import { num, signed, hhmm } from '../lib/format'
 import { useNow } from './ui'
@@ -81,6 +81,9 @@ export function TopBar({ left, right, onLeft, onRight }: { left: boolean; right:
         <span className="label">P&amp;L oggi</span>
         <span className={`num strong ${acc && acc.day_pnl > 0 ? 'up' : acc && acc.day_pnl < 0 ? 'down' : ''}`}>{acc ? signed(acc.day_pnl, 2) : '–'}</span>
       </div>
+      <button className="btn ghost sm" title="Modulo ML: i trade che fa da solo in paper, e perché" onClick={() => setState({ mlOpen: true })}>
+        <BrainCircuit size={14} /> Modulo ML
+      </button>
       <button className="btn ghost sm" title="Metriche del conto: storico del saldo, win rate, drawdown e collegamento del conto OKX" onClick={() => setState({ metricsOpen: true })}>
         <ChartNoAxesCombined size={14} /> Metriche
       </button>

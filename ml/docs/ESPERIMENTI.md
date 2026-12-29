@@ -8,6 +8,9 @@ Ogni prova va annotata qui, anche se fallita: data, ipotesi, modifica, esito. Il
 | 2 | 2026-12-29 | Lo stesso su azioni, ETF, indici e materie prime | Come sopra; uscita di controllo | **Non superato, 3 criteri su 7.** Quasi sempre non apre: 51 trade in 18 mesi |
 | 3 | 2026-12-29 | L'uscita del modello batte quella di controllo | Target al 75° percentile e chiusura se restare non conviene | **Crypto sì:** +0,085 R a trade (da +0,036 a +0,132). **Altri no** |
 | 4 | 2026-12-29 | La direzione a 5, 15, 60, 240 minuti si può prevedere | Misura unica, variabili orarie | Crypto 52-53%, azioni 51%: lontano dal pareggio a ogni orizzonte |
+| 5 | 2026-12-29 | “Analizza il trade”: con stop e target qualunque si può stimare probabilità e rendimento | Modello a parte, regole fissate nel piano della tappa 4; istanti a caso, prova in avanti sugli stessi blocchi | **Probabilità affidabili** (crypto: scarto massimo 3 punti; altri: 6 punti). Momenti migliori riconosciuti **sulle crypto, un po'** (+0,14 R contro −0,16 R prima dei costi), **sugli altri no**: lì il popup conta solo i costi. Dopo i costi la media resta negativa ovunque |
+
+**Versione 1 (29/12/2026), in uso dal vivo.** Stessi modelli e parametri dell'esperimento 1 e 2, allenati su tutto il periodo visibile. Non è una prova nuova: il verdetto resta NON SUPERATO.
 
 Tentativi sul giudice: 1 per gruppo. Nessun parametro è stato cambiato dopo aver visto i risultati. Mesi sigillati mai aperti.
 

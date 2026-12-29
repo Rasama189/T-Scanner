@@ -65,15 +65,27 @@ Gratuite e senza chiavi: Google News più i feed RSS di CoinDesk, Cointelegraph,
 - **Universo.** Lo scanner segue tutti i perpetual globali. Puoi escludere quelli non negoziabili da OKX Europe in Impostazioni → Universo.
 - **Commissioni.** I valori predefiniti (maker 0,02%, taker 0,05%) sono il livello base OKX: verifica il tuo livello e aggiornali nelle impostazioni.
 
+## Modulo ML (solo paper)
+
+Un processo a parte che giudica i segnali dello scanner e opera **da solo con soldi finti** su due conti: *principale* (apre solo se il guadagno atteso copre i costi) ed *esplorazione* (pesca a caso fra gli scartati, per controllo). Segue le 40 crypto più scambiate del mese e 103 fra azioni, ETF, indici e materie prime. Non ha chiavi e non può inviare ordini.
+
+- **Pulsante "Modulo ML"** in alto: cosa sta facendo, la storia di ogni trade con i motivi, se sta funzionando, cosa pensa dei tuoi trade, cosa ha imparato.
+- **"Analizza il trade"**: metti stop e target nel ticket (o su una posizione aperta), poi tasto destro sul grafico. Mostra quante volte un trade così chiude in utile, quanto pesano i costi e perché. È una media sul passato, non un consiglio.
+- **Accenderlo e spegnerlo**: `enabled: true` o `false` in `ml/config.yaml`, poi riavvia lo scanner. Parte e si spegne con lo scanner; se si ferma per un errore riparte da solo. Registro in `data/ml/ml.log`.
+- **Stato attuale: NON SUPERATO.** Nella prova storica il guadagno non si distingue dalla fortuna ([rapporto](ml/docs/TAPPA3_GIUDICE.md)). Serve a vedere e misurare, non è una base per usare soldi veri.
+
+Al primo uso: `python -m venv .venv-ml`, `.venv-ml\Scripts\pip install -r ml\requirements.txt`, poi i dati (`python -m ml scarica`, `catalogo`, `contratti`, `yahoo`, `spread`, `occasioni`, `giudice`) e i modelli (`versione`, `analisi`).
+
 ## Struttura
 
 ```
 backend/       server FastAPI, client OKX, indicatori, scanner, paper trading, replay, news, SQLite
 frontend/      dashboard React + Vite + TypeScript (compilata in frontend/dist)
+ml/            modulo ML: dati, giudice, conti paper (ambiente .venv-ml)
 data/          database, configurazione e registrazioni (creata al primo avvio)
 ```
 
-Test: `.venv\Scripts\python -m pytest backend\tests`
+Test: `.venv\Scripts\python -m pytest backend\tests` e `.venv-ml\Scripts\python -m pytest ml\tests`
 
 Controllo dei calcoli di order flow (profilo, Value Area, CVD, TPO, sforzo): in `frontend/` esegui `node --experimental-strip-types scripts/check-orderflow.ts`
 

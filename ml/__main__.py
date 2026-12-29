@@ -89,6 +89,9 @@ def main() -> int:
     p = sub.add_parser("analisi", help="tappa 4: il modello di «Analizza il trade» e la sua prova")
     p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
     p.add_argument("--passo", choices=("esempi", "prova", "modello"), default=None)
+    sub.add_parser("storico", help="tappa 4: la prova storica nella forma della scheda")
+    p = sub.add_parser("vivo", help="tappa 4: i due conti paper dal vivo e la scheda")
+    p.add_argument("--padre", type=int, default=0, help="si spegne quando questo processo non c'è più")
     sub.add_parser("versione", help="tappa 4: allena i modelli da usare dal vivo")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows non è UTF-8
@@ -130,12 +133,25 @@ def main() -> int:
             if a.passo in (None, "modello"):
                 analisi.definitivo(settings.DATA, g)
                 dillo(f"{g}: modello pronto")
+        if all((analisi.cartella(settings.DATA, g) / "prova.parquet").exists() for g in ("crypto", "altri")):
+            from ml.vivo import parere
+            (settings.ROOT / "ml" / "docs" / "TAPPA4_ANALISI.md").write_text(parere.rapporto(), encoding="utf-8", newline="\n")
         return 0
     if a.cmd == "versione":
         from ml.vivo import modelli
         for g in modelli.GRUPPI:
             modelli.costruisci(g)
             print(f"{datetime.now():%H:%M:%S} {g}: versione pronta", flush=True)
+        a.cmd = "storico"
+    if a.cmd == "vivo":
+        from ml.vivo import api
+        return api.avvia(a.padre)
+    if a.cmd == "storico":
+        from ml.vivo import storico
+        os.environ["POLARS_MAX_THREADS"] = "4"
+        for c in storico.costruisci()["criteri"]:
+            print(c["nome"], *(f"  {v['nome']} {v['ottenuto']}: {'sì' if v['passa'] else 'no'}" for v in c["voci"]), sep="\n")
+        return 0
         return 0
     if a.cmd == "rapporto3":
         from ml.giudice import rapporto3

@@ -19,8 +19,10 @@ export const verso = (lato: 1 | -1) => (lato > 0 ? 'long' : 'short')
 export const segnale = (fonte: string) => profileName(fonte)
 export const perc = (v: number, d = 0) => `${num(v * 100, d)}%`
 
+/** Con rischi piccoli servono i centesimi, altrimenti si legge solo 0 $. */
+export const centesimi = (rischio: number) => (rischio < 100 ? 2 : 0)
 /** Soldi e R sempre insieme: "+12 $ (+0,12 R)". */
-export const soldi = (r: number, rischio: number) => `${usd(r * rischio)} (${R(r)})`
+export const soldi = (r: number, rischio: number) => `${usd(r * rischio, centesimi(rischio))} (${R(r)})`
 
 export const SCARTO: Record<MotivoScarto, { breve: string; lungo: string }> = {
   preso: { breve: 'Presa', lungo: 'Il guadagno atteso copriva i costi e c’era posto.' },
@@ -30,9 +32,10 @@ export const SCARTO: Record<MotivoScarto, { breve: string; lungo: string }> = {
   valore: { breve: 'Troppo valore in gioco', lungo: 'Con questo trade le posizioni avrebbero superato 3 volte il capitale.' },
   liquidita: { breve: 'Scambiato troppo poco', lungo: 'Volume o spread fuori dai limiti del conto principale.' },
   borsa: { breve: 'Borsa chiusa', lungo: 'Azioni ed ETF si aprono solo a borsa aperta.' },
-  tardi: { breve: 'Vista troppo tardi', lungo: 'Erano passati più di 15 minuti dal segnale.' },
+  tardi: { breve: 'Vista troppo tardi', lungo: 'Erano passati più di 15 minuti dal segnale, per esempio perché il modulo era spento.' },
   sospeso: { breve: 'Modulo sospeso', lungo: 'I dati non erano affidabili: nessun nuovo ingresso.' },
-  storia: { breve: 'Storia troppo corta', lungo: 'Meno di 6 mesi di dati su questo asset.' },
+  attesa: { breve: 'Aspetta l’apertura', lungo: 'Il segnale è arrivato a borsa chiusa: decide appena riapre.' },
+  storia: { breve: 'Storia troppo corta', lungo: 'Meno di 6 mesi di dati, oppure un prezzo che non segue bene il titolo.' },
 }
 
 export function comeUscito(motivo: MotivoUscita, r: number): string {
@@ -53,7 +56,10 @@ export function fraseAdesso(d: DatiML): [string, string] {
   const p = n('principale')
   const prese = d.occasioni.filter((o) => o.conto === 'principale').length
   const tot = d.occasioni.length
-  const prima = `Sto seguendo ${conta(p, 'trade', 'trade')} nel conto principale e ${conta(n('esplorazione'), 'trade', 'trade')} in esplorazione.`
+  const e = n('esplorazione')
+  const prima = p + e === 0 ? 'Non ho trade aperti: aspetto un’occasione che valga la pena.'
+    : p === 0 ? `Nel conto principale non ho trade aperti. In esplorazione ne seguo ${e}.`
+      : `Sto seguendo ${conta(p, 'trade', 'trade')} nel conto principale${e ? ` e ${e} in esplorazione` : ''}.`
   if (d.stato === 'SOSPESO') return [prima, `Per ora non apro niente di nuovo: ${d.perche_sospeso ?? 'i dati non sono affidabili'}. I trade aperti restano seguiti.`]
   const valutate = tot === 0 ? 'Nelle ultime 24 ore non è arrivata nessuna occasione.' : `Nelle ultime 24 ore ho valutato ${conta(tot, 'occasione', 'occasioni')} e per il conto principale ${prese === 0 ? 'non ne ho presa nessuna' : prese === 1 ? 'ne ho presa una' : `ne ho prese ${prese}`}.`
   return [prima, valutate + (p >= d.posti ? ' È pieno: finché un trade non si chiude non ne apre altri.' : '')]
@@ -91,7 +97,8 @@ export function tappe(t: Trade): Tappa[] {
   if (t.uscita) out.push({ t: t.uscita.t, titolo: `Uscita a ${px(t.uscita.prezzo)}`, testo: `${comeUscito(t.uscita.motivo, t.uscita.r)} Risultato ${soldi(t.uscita.r, t.rischio)}, costi compresi.`, forte: true })
   else {
     const u = t.decisioni.at(-1)
-    if (u) out.push({ t: u.t, titolo: 'Ultimo controllo', testo: `Restare vale ancora ${soldi(u.residuo, t.rischio)}: tiene aperto.`, forte: true })
+    if (t.usa_modello === false) out.push({ t: t.t0, titolo: 'In corso', testo: 'Esce allo stop, dopo 48 ore senza progressi o dopo 10 giorni.', forte: true })
+    else if (u) out.push({ t: u.t, titolo: 'Ultimo controllo', testo: `Restare vale ancora ${soldi(u.residuo, t.rischio)}: tiene aperto.`, forte: true })
   }
   return out
 }

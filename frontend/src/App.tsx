@@ -6,6 +6,8 @@ import { AccountPanel } from './components/AccountPanel'
 import { SettingsDrawer } from './components/SettingsDrawer'
 import { Backtest } from './components/Backtest'
 import { Metrics } from './components/Metrics'
+import { ModuloML } from './components/ml/Modulo'
+import { AnalisiHost } from './components/ml/Analisi'
 import { Toasts } from './components/Toasts'
 import { ConfirmOrderHost } from './components/ConfirmOrder'
 import { OkxLinkDialog } from './components/OkxLinkDialog'
@@ -37,6 +39,8 @@ export default function App() {
       <SettingsDrawer />
       <Backtest />
       <Metrics />
+      <ModuloML />
+      <AnalisiHost />
       <Toasts />
       <ConfirmOrderHost />
       <OkxLinkDialog />

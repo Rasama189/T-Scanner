@@ -196,3 +196,28 @@
   .ml-cal-asse { grid-row: 2; grid-column: 1 / -1; }
   .ml-accordo { grid-template-columns: 1fr; gap: 14px; }
 }
+
+/* attesa e popup "Analizza il trade" */
+.ml-attesa { display: grid; gap: 12px; }
+.ml-an { display: flex; flex-direction: column; gap: 8px; max-height: min(680px, calc(100vh - 24px)); overflow: auto; padding: 14px 18px 16px; font-size: 12.5px; line-height: 1.45; }
+.ml-an h2, .ml-an h3, .ml-an p, .ml-an dl, .ml-an dd { margin: 0; }
+.ml-an small { font-size: 11px; color: var(--bone-3); }
+.ml-an header { display: flex; align-items: center; gap: 10px; }
+.ml-an header h2 { font-size: 14px; font-weight: 640; }
+.ml-an header .faint { flex: 1; }
+.ml-an h3 { margin-top: 12px; font-size: 12.5px; font-weight: 640; }
+.ml-an-livelli { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px 14px; padding: 8px 0; border-block: 1px solid var(--seam-2); }
+.ml-an dt { color: var(--bone-3); font-size: 11px; }
+.ml-an-frase { padding: 4px 0 2px; font-size: 16px; font-weight: 580; line-height: 1.32; text-wrap: balance; }
+.ml-an .ml-nota { margin: 0 !important; }
+.ml-an .ml-legenda strong { color: var(--bone); }
+.ml-an-asse { margin: 4px 6px 0; }
+.ml-an .ml-cal-asse .detto, .ml-an .ml-cal-asse .vero { background: var(--soot-2); }
+.ml-an .ml-cal-asse .vero { background: var(--bone); }
+.ml-an-conti > div { display: flex; justify-content: space-between; padding: 4px 0; }
+.ml-an-conti dt { color: inherit; font-size: inherit; }
+.ml-an-conti .somma { border-top: 1px solid var(--seam-2); font-weight: 640; }
+.ml-an .ml-tab th { background: var(--soot-2); }
+.ml-an .ml-tab .n:last-child { padding-right: 0; }
+.ml-an-fine { margin-top: 8px !important; padding-top: 10px; border-top: 1px solid var(--seam); }
+@media (max-width: 480px) { .ml-an-livelli { grid-template-columns: 1fr 1fr; } }

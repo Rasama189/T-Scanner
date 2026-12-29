@@ -1,5 +1,5 @@
 # Modulo ML: impostazioni. Il modulo opera solo in paper e usa solo dati pubblici.
-enabled: false            # diventa true alla tappa 4, quando i conti paper partono
+enabled: true             # false: il modulo resta spento, lo scanner funziona come prima
 api_port: 8001
 dati:
   inizio: 2021-09-01      # i file OKX trovati partono dal 2021-09-03

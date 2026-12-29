@@ -197,12 +197,13 @@ function Storia({ d, id, setId }: { d: DatiML; id: string | null; setId: (s: str
             {t.ricostruito && <span className="tag" title="Il PC era spento: il percorso è stato ricostruito dalle candele da 1 minuto">ricostruito</span>}
           </div>
           <Film t={t} fuoco={fuoco} onFuoco={setFuoco} />
-          <p className="ml-legenda faint"><i className="l-target" /> <G k="target">target</G> deciso dal modello, che lo sposta a ogni candela <i className="l-stop" /> <G k="stop">stop</G> <i className="l-resta" /> quanto si aspetta ancora di guadagnare restando</p>
+          {t.usa_modello === false ? <p className="ml-legenda faint"><i className="l-stop" /> <G k="stop">stop</G> Su azioni e materie prime le uscite del modello non hanno dimostrato di aiutare: qui vale l’<G k="controllo">uscita semplice</G>, senza target.</p>
+            : <p className="ml-legenda faint"><i className="l-target" /> <G k="target">target</G> deciso dal modello, che lo sposta a ogni candela <i className="l-stop" /> <G k="stop">stop</G> <i className="l-resta" /> quanto si aspetta ancora di guadagnare restando</p>}
           <div className="ml-due">
             <section>
               <h3>Perché {t.conto === 'principale' ? 'è entrato' : 'il giudice lo scartava'}</h3>
               <p className="faint">Il giudice parte da quanto rende un segnale qualunque e aggiunge o toglie, in <G k="R">R</G>.</p>
-              <Bilancia t={t} />
+              <Bilancia motivi={t.motivi} somma={t.atteso} nota={t.atteso >= 0.05 ? 'Sopra la soglia di 0,05 R: il conto principale può aprire.' : 'Sotto la soglia di 0,05 R: il conto principale non apre.'} />
             </section>
             <section>
               <h3>Cosa ha fatto</h3>
@@ -279,15 +280,18 @@ function Funziona({ d }: { d: DatiML }) {
 }
 
 // ------------------------------------------------------------------ Tu e il modello
+/** 1 favorevole, 0 circa alla pari, −1 contrario: stesse soglie di "Analizza il trade". */
+const opinione = (atteso: number) => (atteso >= 0.05 ? 1 : atteso > -0.05 ? 0 : -1)
+
 function Tu({ d }: { d: DatiML }) {
   const v = d.tuoi.voci
   const finiti = v.filter((x) => x.r != null)
   const media = (s: typeof v) => (s.length ? s.reduce((a, x) => a + x.r!, 0) / s.length : null)
-  const si = finiti.filter((x) => x.atteso >= 0), no = finiti.filter((x) => x.atteso < 0)
-  const giusto = finiti.filter((x) => x.atteso >= 0 === x.r! > 0).length
+  const si = finiti.filter((x) => opinione(x.atteso) > 0), no = finiti.filter((x) => opinione(x.atteso) < 0)
+  const giusto = si.filter((x) => x.r! > 0).length + no.filter((x) => x.r! <= 0).length, detti = si.length + no.length
   return (
     <>
-      <Titolo a={v.length === 0 || d.tuoi.esempio ? 'Quando apri un trade, il giudice scrive qui cosa ne pensa.' : finiti.length ? `Sui tuoi ${finiti.length} trade chiusi il giudice ci ha preso ${giusto} volte.` : `Ho dato un parere su ${v.length} dei tuoi trade, ancora aperti.`}
+      <Titolo a={v.length === 0 || d.tuoi.esempio ? 'Quando apri un trade, il giudice scrive qui cosa ne pensa.' : detti ? `Il giudice si è sbilanciato su ${detti} dei tuoi trade chiusi e ci ha preso ${giusto} ${giusto === 1 ? 'volta' : 'volte'}.` : `Ho scritto un parere su ${v.length === 1 ? 'un tuo trade' : `${v.length} dei tuoi trade`}. Per i conti serve che si chiudano.`}
         b="Il parere è scritto all’apertura, prima di sapere come va a finire, e non si può cambiare dopo. Non tocca i tuoi trade." />
       {d.tuoi.esempio && <p className="ml-nota">Righe di esempio: sono segnali dello storico al posto dei tuoi trade. Quelle vere cominciano dal primo trade che apri a modulo acceso.</p>}
       {finiti.length > 0 && (
@@ -302,9 +306,9 @@ function Tu({ d }: { d: DatiML }) {
         <table className="ml-tab">
           <thead><tr><th>Apertura</th><th>Asset</th><th>Parere prima</th><th className="n"><G k="atteso">Atteso</G></th><th className="n">In utile</th><th className="n">Com’è finita</th><th>Chi aveva ragione</th></tr></thead>
           <tbody>{v.map((x, i) => (
-            <tr key={i}><td className="num faint">{ddhhmm(x.t)}</td><td><strong>{x.asset}</strong> <Dir side={verso(x.lato)} /></td><td>{x.atteso >= 0.05 ? 'Lo avrebbe aperto' : x.atteso >= 0 ? 'Quasi alla pari' : 'Contrario'}</td>
+            <tr key={i}><td className="num faint">{ddhhmm(x.t)}</td><td><strong>{x.asset}</strong> <Dir side={verso(x.lato)} /></td><td>{['Contrario', 'Quasi alla pari', 'Favorevole'][opinione(x.atteso) + 1]}</td>
               <td className="n num">{R(x.atteso)}</td><td className="n num">{perc(x.prob)}</td><td className={`n num ${segno(x.r ?? 0)}`}>{x.r == null ? 'aperto' : R(x.r)}</td>
-              <td>{x.r == null ? '–' : x.atteso >= 0 ? (x.r > 0 ? 'D’accordo, e bene' : 'D’accordo, e male') : x.r > 0 ? 'Tu' : 'Il modello'}</td></tr>
+              <td>{x.r == null || !opinione(x.atteso) ? '–' : opinione(x.atteso) > 0 ? (x.r > 0 ? 'Tutti e due' : 'Nessuno dei due') : x.r > 0 ? 'Tu' : 'Il modello'}</td></tr>
           ))}</tbody>
         </table>
       )}

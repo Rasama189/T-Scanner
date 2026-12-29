@@ -146,6 +146,7 @@ OKX pubblico, Yahoo  ------------------------------------------>  modulo ML
 - **PC spento:** al riavvio ricostruisce dalle candele 1m cosa è successo ai trade aperti, segnati "ricostruito". Nessun ingresso su occasioni più vecchie di 15 minuti.
 - **Avvio:** `avvio.bat` lancia il modulo se `ml/config.yaml` ha `enabled: true`. Il modulo si riavvia da solo e si spegne con lo scanner.
 - **File esistenti toccati (5):** `backend/main.py`, `avvio.bat`, `frontend/src/App.tsx`, `TopBar.tsx`, `lib/store.ts`. Ponte e scheda sono file nuovi.
+- **Aggiornamento del 29/12/2026 (tappa 4):** il modulo lo lancia e lo sorveglia lo scanner (`backend/ml_ponte.py`), non `avvio.bat`. I prezzi dei trade arrivano dalle candele da 1 minuto via REST, non da una WebSocket: così dal vivo e dopo uno spegnimento il calcolo è lo stesso. Aggiunto “Analizza il trade” nel menu del tasto destro (`Chart.tsx`), chiesto da Leo.
 - Ramo git `feature/ml`; si unisce a `main` solo con l'ok di Leo.
 
 ## 10. Prove automatiche
