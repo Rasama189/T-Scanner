@@ -1,8 +1,9 @@
-"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2 | giudice"""
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -15,6 +16,7 @@ from ml import settings
 from ml.dati import bulk, catalog, contracts, quality, spreads, yahoo
 from ml.dati.registry import Registry
 
+PASSI = ("ingressi", "tenuta", "giudizi", "uscite")
 PASSES, PAUSE = 60, 300  # giri di recupero e attesa fra uno e l'altro: copre anche ore senza rete
 
 
@@ -80,6 +82,9 @@ def main() -> int:
     sub.add_parser("rapporto", help="controllo qualità, scritto in ml/docs/TAPPA1_DATI.md")
     sub.add_parser("occasioni", help="tappa 2: candidati, variabili ed esiti da tutto lo storico")
     sub.add_parser("rapporto2", help="controlli sulle occasioni, scritti in ml/docs/TAPPA2_OCCASIONI.md")
+    p = sub.add_parser("giudice", help="tappa 3: il giudice alla prova sui mesi che non ha visto")
+    p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
+    p.add_argument("--passo", choices=PASSI, default=None)
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # la console di Windows non è UTF-8
     _log()
@@ -100,6 +105,13 @@ def main() -> int:
     if a.cmd == "occasioni":
         from ml.giudice import insieme
         insieme.costruisci(log=lambda m: print(f"{datetime.now():%H:%M:%S} {m}", flush=True))
+        return 0
+    if a.cmd == "giudice":
+        from ml.giudice import prova
+        os.environ["POLARS_MAX_THREADS"] = "2"  # per i processi figli: il PC resta usabile
+        for passo in [a.passo] if a.passo else PASSI:
+            for g in [a.gruppo] if a.gruppo else ("altri", "crypto"):
+                prova.esegui(g, passo, log=lambda m: print(f"{datetime.now():%H:%M:%S} {g} {passo}: {m}", flush=True))
         return 0
     if a.cmd == "rapporto2":
         from ml.giudice import rapporto

@@ -9,6 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 import polars as pl
 
@@ -130,9 +131,10 @@ def _barre(q: pl.DataFrame) -> dict[str, pl.DataFrame]:
     return {"15m": q, "1h": serie.allunga(q, H1), "4h": serie.allunga(q, H4), "1d": serie.allunga(q, DAY)}
 
 
-def _unisci(e: pl.DataFrame, t: pl.DataFrame, c: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Righe di tenuta con ciò che serve alle variabili."""
-    return c.join(e, on="id"), dirada(t.join(c.drop("t", "atr"), on="id").join(e.select("id", "uscita_ts"), on="id"))
+def _unisci(e: pl.DataFrame, t: pl.DataFrame, c: pl.DataFrame, tutte: bool = False) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Righe di tenuta con ciò che serve alle variabili: una su quattro per imparare, `tutte` per simulare l'uscita."""
+    t = t.join(c.drop("t", "atr"), on="id").join(e.select("id", "uscita_ts"), on="id")
+    return c.join(e, on="id"), t if tutte else dirada(t)
 
 
 # ------------------------------------------------------------------ crypto
@@ -171,31 +173,37 @@ def _occasioni_crypto(a: tuple[Path, str, int]) -> pl.DataFrame:
     return d.select(id=pl.int_range(pl.len()) + n * 1_000_000, asset=pl.lit(key), dati=pl.lit("okx"), *(pl.col(x) for x in d.columns))
 
 
-def _esiti_crypto(a: tuple[Path, date]) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Un mese di occasioni, seguite sulle candele da 1 minuto."""
-    root, mese = a
+def percorsi_crypto(root: Path, mese: date, keys: list[str]):
+    """(moneta, candele da 1 minuto, opzioni per `esiti.calcola`) per le occasioni nate in un mese."""
     da, z = _ms(mese.year, mese.month, 1), (mese + timedelta(32)).replace(day=1)
-    fine = _ms(z.year, z.month, 1)
-    c = (pl.scan_parquet(root / "occasioni" / "crypto" / "variabili.parquet").filter(pl.col("t").is_between(da, fine, closed="left"))
-         .select("id", "asset", "t", "lato", "fonte", "rif", "atr", "rango", "vita").collect())
-    m1 = bars.load(root, da, min(fine + 11 * DAY, FINE_DATI), c["asset"].unique().to_list())
     f = funding(root)
     stima = stima_giorno(f.filter(pl.col("key").is_in(_universo(root)["key"].unique().to_list())))
+    m1 = bars.load(root, da, min(_ms(z.year, z.month, 1) + 11 * DAY, FINE_DATI), keys)
+    for (key,), x in m1.partition_by("key", as_dict=True).items():
+        yield key, esiti.Percorso.da(x), dict(funding=f.filter(pl.col("key") == key), costo_lato=costo_lato(root, key.split("-")[0], "crypto"),
+                                              fine_dati=FINE_DATI, stima_giorno=stima)
+
+
+def _esiti_crypto(a: tuple[Path, date, Path, bool]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Un mese di occasioni, seguite sulle candele da 1 minuto."""
+    root, mese, file, tutte = a
+    da, z = _ms(mese.year, mese.month, 1), (mese + timedelta(32)).replace(day=1)
+    fine = _ms(z.year, z.month, 1)
+    c = (pl.scan_parquet(file).filter(pl.col("t").is_between(da, fine, closed="left"))
+         .select("id", "asset", "t", "lato", "fonte", "rif", "atr", "rango", "vita").collect())
     griglia = {n: pl.int_range(da, fine + 12 * DAY, ms, eager=True).to_numpy() for n, ms in (("1h", H1), ("4h", H4), ("1d", DAY))}
     es, te = [], []
-    for (key,), x in m1.partition_by("key", as_dict=True).items():
+    for key, p, com in percorsi_crypto(root, mese, c["asset"].unique().to_list()):
         cc = c.filter(pl.col("asset") == key)
-        e, t = esiti.calcola(cc, esiti.Percorso.da(x), f.filter(pl.col("key") == key), costo_lato(root, key.split("-")[0], "crypto"),
-                             FINE_DATI, griglia, stima_giorno=stima)
-        e, t = _unisci(e, t, cc)
+        e, t = _unisci(*esiti.calcola(cc, p, chiusure=griglia, **com), cc, tutte)
         es.append(e.select(esiti.ESITI.keys()))
         te.append(t)
     return pl.concat(es), pl.concat(te)
 
 
-def _tenuta_crypto(a: tuple[Path, str]) -> pl.DataFrame:
-    root, key = a
-    q = pl.scan_parquet(root / "occasioni" / "crypto" / "_tenuta.parquet").filter(pl.col("asset") == key).collect()
+def _tenuta_crypto(a: tuple[Path, str, Path]) -> pl.DataFrame:
+    root, key, file = a
+    q = pl.scan_parquet(file).filter(pl.col("asset") == key).collect()
     merc, f = pl.read_parquet(root / "occasioni" / "crypto" / "mercato.parquet"), funding(root).filter(pl.col("key") == key)
     out = []
     for v, b in enumerate(_vite(root, key)):
@@ -222,7 +230,7 @@ def costruisci_crypto(root: Path, log) -> None:
         d = pl.concat(d).sort("t", "id")
         _scrivi(d, cart / "variabili.parquet")
         log(f"occasioni crypto: {d.height:,}")
-        mesi = [(root, m) for m in _universo(root)["month"].unique().sort().to_list()]
+        mesi = [(root, m, cart / "variabili.parquet", False) for m in _universo(root)["month"].unique().sort().to_list()]
     with ProcessPoolExecutor(3) as ex:
         r = list(ex.map(_esiti_crypto, mesi))
     e, t = pl.concat([x[0] for x in r]), pl.concat([x[1] for x in r])
@@ -230,7 +238,7 @@ def costruisci_crypto(root: Path, log) -> None:
     _scrivi(t.sort("asset", "t"), cart / "_tenuta.parquet")
     salva(d.join(e, on="id").sort("t", "id"), "crypto", "ingressi", root)
     with ProcessPoolExecutor(PROCESSI) as ex:
-        t = pl.concat([x for x in ex.map(_tenuta_crypto, [(root, k) for k in keys]) if x.height])
+        t = pl.concat([x for x in ex.map(_tenuta_crypto, [(root, k, cart / "_tenuta.parquet") for k in keys]) if x.height])
     salva(t.sort("t", "id"), "crypto", "tenuta", root)
     (cart / "_tenuta.parquet").unlink()
 
@@ -263,16 +271,40 @@ def _guida(root: Path, dati: str) -> pl.DataFrame:
     return pl.read_parquet(p)
 
 
-def _altro(a: tuple[Path, str, str, str, int, float]) -> tuple[pl.DataFrame, pl.DataFrame] | None:
+class Lavoro(NamedTuple):
     """Un asset non crypto, con i prezzi del titolo (yahoo) o dello strumento (okx)."""
-    root, base, cat, dati, n, stima = a
-    key, merc = f"{base}-USDT-SWAP", _guida(root, dati)
-    if dati == "yahoo":
-        b, f = barre_yahoo(root, base, cat), None
-        rotture = borsa.stacchi(b["1h"]) if cat != "azioni" else []
-    else:
-        b, rotture = barre_okx(root, base)
-        f = funding(root).filter(pl.col("key") == key)
+    root: Path
+    base: str
+    cat: str
+    dati: str
+    n: int
+    stima: float
+
+
+def barre_altro(w: Lavoro) -> tuple[dict[str, pl.DataFrame], list[int], pl.DataFrame | None]:
+    """Candele, istanti in cui il prezzo si rompe (scadenze o split) e funding."""
+    if w.dati == "yahoo":
+        b = barre_yahoo(w.root, w.base, w.cat)
+        return b, borsa.stacchi(b["1h"]) if w.cat != "azioni" else [], None
+    return *barre_okx(w.root, w.base), funding(w.root).filter(pl.col("key") == f"{w.base}-USDT-SWAP")
+
+
+def percorsi_altro(w: Lavoro, b: dict[str, pl.DataFrame], f: pl.DataFrame | None):
+    """(quali occasioni, candele da seguire, opzioni per `esiti.calcola`)."""
+    com = dict(costo_lato=costo_lato(w.root, w.base, w.cat), fine_dati=FINE_DATI, stima_giorno=w.stima, funding=f)
+    if w.dati == "okx":
+        return [(pl.lit(True), esiti.Percorso.da(bars.load(w.root, INIZIO_ALTRI, FINE_DATI, [f"{w.base}-USDT-SWAP"])), com)]
+    com |= dict(orologio=regole.senza_fine_settimana, attesa=ATTESA_BORSA, continuo=False)
+    inizio = b["1h"]["ts"][0]
+    out = [(pl.col("t") >= inizio, esiti.Percorso.da(b["1h"]), com)]
+    if w.cat == "azioni":
+        out.append((pl.col("t") < inizio - 11 * DAY, esiti.Percorso.da(b["1d"].filter(pl.col("ts") < inizio)), com))
+    return out
+
+
+def _altro(w: Lavoro, tutte: bool = False) -> tuple[pl.DataFrame, pl.DataFrame] | None:
+    root, base, cat, dati, n, _ = w
+    merc, (b, rotture, f) = _guida(root, dati), barre_altro(w)
     if b["1h"].height < 30:
         return None
     c = candidati.trova(b, cat).with_columns(rango=pl.lit(None, pl.Int64))
@@ -284,41 +316,35 @@ def _altro(a: tuple[Path, str, str, str, int, float]) -> tuple[pl.DataFrame, pl.
     if c.is_empty():
         return None
     v = variabili.calcola(c, b, merc, f, cat)
-    ch, costo = {k: b[k]["close_ts"].to_numpy() for k in ("1h", "1d")}, costo_lato(root, base, cat)
-    com = dict(costo_lato=costo, fine_dati=FINE_DATI, chiusure=ch, stima_giorno=stima)
-    if dati == "yahoo":
-        inizio = b["1h"]["ts"][0]
-        borsa_ = dict(orologio=regole.senza_fine_settimana, attesa=ATTESA_BORSA, continuo=False)
-        pezzi = [(c.filter(pl.col("t") >= inizio), b["1h"])]
-        if cat == "azioni":
-            pezzi.append((c.filter(pl.col("t") < inizio - 11 * DAY), b["1d"].filter(pl.col("ts") < inizio)))
-        parti = [esiti.calcola(x, esiti.Percorso.da(p), None, **com, **borsa_) for x, p in pezzi]
-    else:
-        m1 = bars.load(root, INIZIO_ALTRI, FINE_DATI, [key])
-        parti = [esiti.calcola(c, esiti.Percorso.da(m1), f, **com)]
+    ch = {k: b[k]["close_ts"].to_numpy() for k in ("1h", "1d")}
+    parti = [esiti.calcola(c.filter(quali), p, chiusure=ch, **com) for quali, p, com in percorsi_altro(w, b, f)]
     e, t = pl.concat([x[0] for x in parti]), pl.concat([x[1] for x in parti])
     e = senza_stacchi(c.select("id", "t").join(e, on="id"), rotture, b["1h"]["close_ts"].to_list()).drop("t")
     testa = c.select("id", asset=pl.lit(base), dati=pl.lit(dati), t="t", atr="atr", prezzo="prezzo")
     ing = pl.concat([testa, v], how="horizontal").join(e, on="id")
-    _, q = _unisci(e, t, c.with_columns(asset=pl.lit(base), dati=pl.lit(dati)))
+    _, q = _unisci(e, t, c.with_columns(asset=pl.lit(base), dati=pl.lit(dati)), tutte)
     return ing, _riga_tenuta(q, variabili.calcola(q, b, merc, f, cat)) if q.height else pl.DataFrame()
 
 
-def costruisci_altri(root: Path, log) -> None:
+def lavori_altri(root: Path) -> list[Lavoro]:
     f = funding(root)
     classi = _classi(root)
     per_classe = {k: stima_giorno(f.filter(pl.col("key").is_in([f"{b}-USDT-SWAP" for b, c in classi.items() if c == k]))) for k in set(classi.values())}
     lavori = []
     for n, (base, cat) in enumerate(sorted(classi.items())):
         if base not in FUORI_YAHOO and yahoo.path(base, "1h", root).exists():
-            lavori.append((root, base, cat, "yahoo", 2 * n, per_classe[cat]))
-        lavori.append((root, base, cat, "okx", 2 * n + 1, per_classe[cat]))
+            lavori.append(Lavoro(root, base, cat, "yahoo", 2 * n, per_classe[cat]))
+        lavori.append(Lavoro(root, base, cat, "okx", 2 * n + 1, per_classe[cat]))
+    return lavori
+
+
+def costruisci_altri(root: Path, log) -> None:
     for p in (root / "occasioni" / "altri").glob("mercato_*.parquet"):
         p.unlink()
     for d in ("yahoo", "okx"):
         _guida(root, d)
     with ProcessPoolExecutor(PROCESSI) as ex:
-        r = [x for x in ex.map(_altro, lavori) if x]
+        r = [x for x in ex.map(_altro, lavori_altri(root)) if x]
     i, t = pl.concat([x[0] for x in r]), pl.concat([x[1] for x in r if x[1].height])
     log(f"occasioni degli altri asset: {i.height:,}, righe di tenuta: {t.height:,}")
     salva(i.sort("t", "id"), "altri", "ingressi", root)
