@@ -89,6 +89,9 @@ def main() -> int:
     p = sub.add_parser("analisi", help="tappa 4: il modello di «Analizza il trade» e la sua prova")
     p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
     p.add_argument("--passo", choices=("esempi", "prova", "modello"), default=None)
+    p = sub.add_parser("idee", help="tappa 5: le idee proprie del giudice alla prova")
+    p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
+    p.add_argument("--passo", choices=("idee", "ingressi", "uscite", "controlli", "rapporto"), default=None)
     sub.add_parser("storico", help="tappa 4: la prova storica nella forma della scheda")
     p = sub.add_parser("vivo", help="tappa 4: i due conti paper dal vivo e la scheda")
     p.add_argument("--padre", type=int, default=0, help="si spegne quando questo processo non c'è più")
@@ -136,6 +139,18 @@ def main() -> int:
         if all((analisi.cartella(settings.DATA, g) / "prova.parquet").exists() for g in ("crypto", "altri")):
             from ml.vivo import parere
             (settings.ROOT / "ml" / "docs" / "TAPPA4_ANALISI.md").write_text(parere.rapporto(), encoding="utf-8", newline="\n")
+        return 0
+    if a.cmd == "idee":
+        from ml.giudice import idee
+        if a.passo in (None, "rapporto"):
+            from ml.giudice import rapporto5
+        os.environ["POLARS_MAX_THREADS"] = "2"
+        for passo in [a.passo] if a.passo else (*idee.PASSI, "rapporto"):
+            if passo == "rapporto":
+                (settings.ROOT / "ml" / "docs" / "TAPPA5_IDEE.md").write_text(rapporto5.report(), encoding="utf-8", newline="\n")
+                continue
+            for g in [a.gruppo] if a.gruppo else ("altri", "crypto"):
+                idee.esegui(g, passo, log=lambda m: print(f"{datetime.now():%H:%M:%S} {g} {passo}: {m}", flush=True))
         return 0
     if a.cmd == "versione":
         from ml.vivo import modelli

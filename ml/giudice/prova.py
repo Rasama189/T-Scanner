@@ -45,7 +45,7 @@ def ingressi(d: pl.DataFrame, gruppo: str, colonne: list[str] = V.INGRESSO, log=
                 atteso=pl.Series(r.prevedi(x), dtype=pl.Float64), grezzo=pl.Series(r.grezza(x), dtype=pl.Float64),
                 prob_grezza=pl.Series(g, dtype=pl.Float64), prob=pl.Series(modello.applica_platt(w, g), dtype=pl.Float64),
                 spinta=pl.Series(np.maximum(q.prevedi(matrice(x, colonne)), SPINTA_MINIMA), dtype=pl.Float64)))
-        info.append({"blocco": k, "righe": al.height, "media": r.media, "b": r.b, "importanza": r.modello.importanza(),
+        info.append({"blocco": k, "righe": al.height, "media": r.media, "b": r.b, "platt": list(w), "importanza": r.modello.importanza(),
                      "importanza_prob": p.modello.importanza()})
         log(f"blocco {k + 1}: {al.height:,} esempi, b = {r.b:.2f}, {pr.height:,} occasioni giudicate")
     return pl.concat(out).with_row_index("n").with_columns(pl.col("n").cast(pl.Int64)), info
@@ -92,21 +92,22 @@ def giudica(x: pl.DataFrame, s: Stima, q: modello.Modello) -> pl.DataFrame:
     return g.select("id", "t", "residuo", target=pl.col("r_ora") + pl.col("oltre").clip(lower_bound=0))
 
 
-def giudizi(root: Path, gruppo: str, log=print) -> list[dict]:
-    """Quanto conviene restare, a ogni chiusura di candela. Un file per blocco."""
-    imparo = insieme.leggi(gruppo, "tenuta", root=root).with_columns(oltre=pl.col("mfe_residuo") - pl.col("r_ora"))
-    prev = pl.read_parquet(cartella(root, gruppo) / "previsioni.parquet")
-    piene, info = pl.scan_parquet(sorted((cartella(root, gruppo) / "tenuta").glob("*.parquet"))), []
+def giudizi(root: Path, gruppo: str, log=print, dove: Path | None = None, imparo: pl.DataFrame | None = None) -> list[dict]:
+    """Quanto conviene restare, a ogni chiusura di candela. Un file per blocco. `dove` e `imparo`: per le idee (tappa 5)."""
+    dove = dove or cartella(root, gruppo)
+    imparo = (insieme.leggi(gruppo, "tenuta", root=root) if imparo is None else imparo).with_columns(oltre=pl.col("mfe_residuo") - pl.col("r_ora"))
+    prev = pl.read_parquet(dove / "previsioni.parquet")
+    piene, info = pl.scan_parquet(sorted((dove / "tenuta").glob("*.parquet"))), []
     for k, b in enumerate(blocchi.schema(gruppo)):
         al, ca, _ = blocchi.dividi(imparo, b)
         s = Stima(V.TENUTA).allena(al, ca, "r_residuo")
         q = modello.allena(matrice(al, V.TENUTA), al["oltre"].to_numpy(), V.TENUTA, "quantile")
-        s.salva(cartella(root, gruppo) / "modelli" / f"{k:02d}_residuo.json")
-        q.salva(cartella(root, gruppo) / "modelli" / f"{k:02d}_oltre.json")
+        s.salva(dove / "modelli" / f"{k:02d}_residuo.json")
+        q.salva(dove / "modelli" / f"{k:02d}_oltre.json")
         mio = prev.filter(pl.col("blocco") == k).select("n", "id")
         x = piene.filter((pl.col("t") >= b.calibra[0]) & pl.col("id").is_in(mio["id"].implode())).collect()
         g = mio.join(giudica(x, s, q), on="id").drop("id")
-        _scrivi(g.sort("n", "t"), cartella(root, gruppo) / "giudizi" / f"{k:02d}.parquet")
+        _scrivi(g.sort("n", "t"), dove / "giudizi" / f"{k:02d}.parquet")
         info.append({"blocco": k, "righe": al.height, "media": s.media, "b": s.b, "importanza": s.modello.importanza()})
         log(f"blocco {k + 1}: {al.height:,} momenti, b = {s.b:.2f}, {x.height:,} giudizi, {(g['residuo'] < 0).mean():.0%} dicono di uscire")
     return info

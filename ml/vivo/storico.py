@@ -41,6 +41,15 @@ def curva(presi: pl.DataFrame, esiti: pl.DataFrame, punti: int = 150) -> list[li
     return [[int(t[i]), round(float(c[i]), 2), *(round(float(x[i]), 2) for x in q)] for i in np.unique(np.linspace(0, p.height - 1, punti).astype(int))]
 
 
+def nota_idee(esito: dict | None, accese: tuple[str, ...]) -> str | None:
+    """Com'è andato il tentativo della tappa 5, in una frase per il diario."""
+    if not esito:
+        return None
+    c = esito["crypto"]
+    return (f"Ha provato a proporre trade da solo, senza aspettare i segnali. Sulle crypto il conto di prova passava da {_r(c['segnali']['media'])} a {_r(c['insieme']['media'])} R a trade. "
+            "Su azioni e materie prime comprava titoli che poi sono saliti, senza saper scegliere quando. " + ("Le idee sono accese su: " + ", ".join(accese) + "." if accese else "Le idee non sono accese."))
+
+
 def costruisci(root: Path = settings.DATA) -> dict:
     out: dict = {"criteri": []}
     for g in ("crypto", "altri"):
@@ -60,6 +69,9 @@ def costruisci(root: Path = settings.DATA) -> dict:
                     "note": [f"Sa riconoscere le occasioni peggiori: quelle col voto più basso perdono in media {_r(abs(f['r_netto'][0]))[1:]} R.",
                              f"Non sa ancora scegliere bene le migliori: quelle col voto più alto rendono solo {_r(f['r_netto'][-1])} R.",
                              f"Sulle crypto le sue uscite rendono {_r(u['differenza'])[1:]} R a trade in più dell’uscita semplice. Sugli altri asset non l’ha dimostrato: lì il conto principale usa quella semplice."]}
+    f = root / "giudice" / "idee" / "esito.json"
+    if nota := nota_idee(json.loads(f.read_text(encoding="utf-8")) if f.exists() else None, ()):
+        out["note"].append(nota)
     p = root / "vivo" / "storico.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")

@@ -50,10 +50,10 @@ def _rifai_uscita(a: tuple[Path, dict, list[tuple]]) -> bool:
     return r["m_motivo"] == "fuori listino"
 
 
-def uscite_rifatte(root: Path, d: pl.DataFrame, quanti: int = 96) -> tuple[int, int]:
+def uscite_rifatte(root: Path, d: pl.DataFrame, quanti: int = 96, dove: Path | None = None) -> tuple[int, int]:
     """Uscite del modello rifatte minuto per minuto con le regole che userà dal vivo."""
     c = d.sample(quanti, seed=21)
-    g = pl.scan_parquet(sorted((prova.cartella(root, "crypto") / "giudizi").glob("*.parquet"))).filter(pl.col("n").is_in(c["n"].implode())).collect()
+    g = pl.scan_parquet(sorted(((dove or prova.cartella(root, "crypto")) / "giudizi").glob("*.parquet"))).filter(pl.col("n").is_in(c["n"].implode())).collect()
     lavori = [(root, r, g.filter(pl.col("n") == r["n"]).sort("t").select("t", "residuo", "target").rows()) for r in c.to_dicts()]
     with ProcessPoolExecutor(6) as ex:
         ok = list(ex.map(_rifai_uscita, lavori, chunksize=4))

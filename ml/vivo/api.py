@@ -21,7 +21,7 @@ from ml.giudice.conto import CAPITALE
 from ml.vivo.conti import POSTI
 from ml.vivo.motore import DAY, H1, M1, M15, Motore
 
-CHIUSI, TENTATIVI = 40, 1
+CHIUSI, TENTATIVI = 40, 2  # tentativi sul giudice: segnali (tappa 3), idee proprie (tappa 5)
 PROSSIMO = ("Il riallenamento non è ancora acceso. Ogni mese potrà studiare anche le occasioni nuove, e la versione nuova prenderà il posto della vecchia solo se fa "
             "meglio su mesi che nessuna delle due ha visto: per il primo confronto onesto servono almeno 3 mesi di dati nuovi.")
 log = logging.getLogger("ml.api")

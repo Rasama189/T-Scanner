@@ -111,11 +111,11 @@ def _variabili(a: tuple[Path, str, pl.DataFrame]) -> pl.DataFrame:
     return pl.concat(out)
 
 
-def pesca_col_modello(root: Path, presi: pl.DataFrame, quanti: int = QUANTI, log=lambda s: None) -> pl.DataFrame:
-    """Come `pesca`, ma ogni ingresso a caso esce quando lo decide il modello del suo blocco."""
+def pesca_col_modello(root: Path, presi: pl.DataFrame, quanti: int = QUANTI, log=lambda s: None, mod: Path | None = None, dove: Path | None = None) -> pl.DataFrame:
+    """Come `pesca`, ma ogni ingresso a caso esce quando lo decide il modello del suo blocco. `mod`: cartella dei modelli, `dove`: di lavoro."""
     righe = _righe(presi)
-    dove, occasioni = prova.cartella(root, "crypto") / "casuali", prova.cartella(root, "crypto") / "casuali" / "occasioni.parquet"
-    mod = prova.cartella(root, "crypto") / "modelli"
+    dove, mod = dove or prova.cartella(root, "crypto") / "casuali", mod or prova.cartella(root, "crypto") / "modelli"
+    occasioni = dove / "occasioni.parquet"
     u = insieme._universo(root).select("month", rango="rank", asset="key")
     with ProcessPoolExecutor(insieme.PROCESSI) as ex:
         c = _candidati_crypto(root, righe, quanti, ex).drop("fonte").join(righe.select("fonte", "blocco", per="id"), on="per")
