@@ -132,3 +132,17 @@ def test_universo_del_mese_dai_volumi_giornalieri():
     righe = lambda v, giorni: pl.DataFrame({"ts": [mese - (k + 1) * DAY for k in range(giorni)][::-1], "usd": [float(v)] * giorni})
     u = mercato.classifica({"A": righe(5, 120), "B": righe(9, 120), "NUOVA": righe(99, 40), "C": righe(1, 120)}, mese, top=2)
     assert u == {"B": 1, "A": 2}
+
+
+def test_materie_prime_allo_scoccare_dell_ora():
+    """La candela nuova arriva dopo qualche minuto: la borsa è ancora aperta, a meno che chiuda sempre a quell'ora."""
+    def risposta(ts):
+        q = {k: [100.0] * len(ts) for k in ("open", "high", "low", "close")} | {"volume": [5.0] * len(ts)}
+        return {"chart": {"result": [{"timestamp": ts, "meta": {}, "indicators": {"quote": [q]}}]}}
+    giorno = lambda g, fine: [T0 // 1000 + g * 86400 + k * 3600 for k in range(fine)]
+    poco_dopo = lambda ora: T0 + 2 * DAY + ora * H + 60_000
+    ts = giorno(0, 22) + giorno(1, 22)
+    aperta = lambda ora: orari.aperta(orari.sedute(risposta(ts + giorno(2, ora)), "materie", poco_dopo(ora)), poco_dopo(ora))
+    assert aperta(20) and not aperta(22)
+    tardi = T0 + 2 * DAY + 20 * H + 40 * 60_000  # dopo 40 minuti senza candele è chiusa davvero
+    assert not orari.aperta(orari.sedute(risposta(ts + giorno(2, 20)), "materie", tardi), tardi)

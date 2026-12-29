@@ -12,7 +12,8 @@ import polars as pl
 from ml.dati import borsa, yahoo
 from ml.dati.names import yahoo_symbol
 
-H1, FRESCO = 3_600_000, 10 * 60_000
+H1, DAY, FRESCO = 3_600_000, 86_400_000, 10 * 60_000
+RITARDO = 20 * 60_000  # quanto può tardare la prima candela di un'ora nuova
 VUOTE = pl.DataFrame(schema={"da": pl.Int64, "a": pl.Int64})
 log = logging.getLogger("ml.orari")
 
@@ -21,7 +22,13 @@ def sedute(js: dict, cat: str, adesso: int) -> pl.DataFrame:
     """Azioni: gli orari dichiarati da Yahoo, solo se quel giorno ci sono scambi. Materie prime: finché arrivano candele."""
     if cat != "azioni":
         d = borsa.pulisci(yahoo.parse(js, "1h", adesso + H1), cat)  # anche la candela in corso
-        return borsa.sedute(d).cast(VUOTE.schema) if d.height else VUOTE
+        if d.is_empty():
+            return VUOTE
+        s = borsa.sedute(d).cast(VUOTE.schema)
+        fine, solite = s["a"][-1], {a % DAY for a in s["a"][:-1]}
+        if 0 <= adesso - fine < RITARDO and fine % DAY not in solite:  # la candela dell'ora nuova non è ancora arrivata
+            s = pl.concat([s[:-1], s[-1:].with_columns(a=pl.col("a") + H1)])
+        return s
     r = js["chart"]["result"][0]
     ts = [int(t) * 1000 for t in r.get("timestamp") or []]
     periodi = [(p["start"] * 1000, p["end"] * 1000) for g in r["meta"].get("tradingPeriods") or [] for p in g]
