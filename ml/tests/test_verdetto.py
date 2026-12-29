@@ -23,9 +23,10 @@ def test_fasce_ordinate_dentro_ogni_blocco():
     """Un blocco andato bene non deve sembrare bravura: le fasce si fanno blocco per blocco."""
     d = pl.DataFrame({"blocco": [0] * 50 + [1] * 50, "grezzo": list(range(50)) + list(range(100, 150)),
                       "r_netto": [0.0] * 40 + [1.0] * 10 + [5.0] * 50, "t": range(100)})
+    d = d.with_columns(r_lordo=pl.col("r_netto") + 0.1)
     f = verdetto.fasce(d)
     assert f["fascia"].to_list() == [1, 2, 3, 4, 5] and f["righe"].to_list() == [20] * 5
-    assert f["r_netto"].to_list() == [2.5, 2.5, 2.5, 2.5, 3.0]
+    assert f["r_netto"].to_list() == [2.5, 2.5, 2.5, 2.5, 3.0] and f["r_lordo"].to_list() == pytest.approx([2.6, 2.6, 2.6, 2.6, 3.1])
 
 
 def test_auc():

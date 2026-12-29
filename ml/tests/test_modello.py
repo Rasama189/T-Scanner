@@ -79,3 +79,13 @@ def test_platt_raddrizza_le_probabilita():
 def test_platt_con_esiti_tutti_uguali_non_si_rompe():
     p = modello.applica_platt(modello.platt(np.array([0.2, 0.3, 0.4]), np.zeros(3)), np.array([0.3]))
     assert 0 <= p[0] < 0.5
+
+
+def test_salvato_e_riletto_risponde_uguale(tmp_path):
+    al, ca, pr = tagli(dati(4_000))
+    s = modello.Stima(COL).allena(al, ca, "y")
+    s.salva(tmp_path / "x" / "stima.json")
+    r = modello.Stima.leggi(tmp_path / "x" / "stima.json")
+    assert np.array_equal(r.prevedi(pr), s.prevedi(pr)) and (r.b, r.media, r.colonne) == (s.b, s.media, COL)
+    s.modello.salva(tmp_path / "m.json")
+    assert np.array_equal(modello.Modello.leggi(tmp_path / "m.json").prevedi(modello.matrice(pr, COL)), s.grezza(pr))

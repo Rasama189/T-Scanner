@@ -5,6 +5,9 @@ periodi che non aveva visto. Se non sa distinguere, b va a 0 e tutte le occasion
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import lightgbm as lgb
 import numpy as np
 import polars as pl
@@ -37,6 +40,26 @@ class Modello:
         """Quota del guadagno di precisione dovuta a ogni variabile."""
         g = np.mean([a.feature_importance("gain") for a in self.alberi], axis=0)
         return dict(zip(self.colonne, (g / max(g.sum(), 1e-12)).tolist()))
+
+
+    def scritto(self) -> dict:
+        return {"colonne": self.colonne, "alberi": [a.model_to_string() for a in self.alberi]}
+
+    @classmethod
+    def da(cls, x: dict) -> "Modello":
+        return cls([lgb.Booster(model_str=a) for a in x["alberi"]], x["colonne"])
+
+    def salva(self, p: Path) -> None:
+        _salva(self.scritto(), p)
+
+    @classmethod
+    def leggi(cls, p: Path) -> "Modello":
+        return cls.da(json.loads(p.read_text(encoding="utf-8")))
+
+
+def _salva(x: dict, p: Path) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(x), encoding="utf-8")
 
 
 def allena(X: np.ndarray, y: np.ndarray, colonne: list[str], obiettivo: str = "regression") -> Modello:
@@ -85,6 +108,17 @@ class Stima:
 
     def prevedi(self, d: pl.DataFrame) -> np.ndarray:
         return self.media + self.b * (self.grezza(d) - self.media)
+
+
+    def salva(self, p: Path) -> None:
+        _salva({"colonne": self.colonne, "obiettivo": self.obiettivo, "media": self.media, "b": self.b, "modello": self.modello.scritto()}, p)
+
+    @classmethod
+    def leggi(cls, p: Path) -> "Stima":
+        x = json.loads(p.read_text(encoding="utf-8"))
+        s = cls(x["colonne"], x["obiettivo"])
+        s.media, s.b, s.modello = x["media"], x["b"], Modello.da(x["modello"])
+        return s
 
 
 def _logit(p: np.ndarray) -> np.ndarray:

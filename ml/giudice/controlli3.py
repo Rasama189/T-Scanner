@@ -9,7 +9,7 @@ import numpy as np
 import polars as pl
 
 from ml.dati import bars
-from ml.giudice import blocchi, insieme, prova, regole
+from ml.giudice import blocchi, insieme, prova, rapporto, regole, variabili as V
 from ml.giudice.regole import DAY
 
 FATTI = ["r_netto", "r_stress", "mfe_r"]
@@ -60,6 +60,36 @@ def uscite_rifatte(root: Path, d: pl.DataFrame, quanti: int = 96) -> tuple[int, 
     return sum(ok), len(ok)
 
 
+def _rifai_momenti(a: tuple[Path, str, list[dict]]) -> list[float]:
+    """Un momento a trade aperto rifatto con le sole candele chiuse a quell'istante: variabili e stato del trade."""
+    root, key, righe = a
+    merc, f = pl.read_parquet(root / "occasioni" / "crypto" / "mercato.parquet"), insieme.funding(root).filter(pl.col("key") == key)
+    vite, out = insieme._vite(root, key), []
+    for r in righe:
+        t = r["t"]
+        b = next(b for b in vite if b["1h"]["ts"][0] <= t <= b["1h"]["close_ts"][-1])
+        q = pl.DataFrame([{k: r[k] for k in ("t", "lato", "fonte", "rif", "rango")}])
+        x = V.calcola(q, {k: d.filter(pl.col("close_ts") <= t) for k, d in b.items()}, merc.filter(pl.col("close_ts") <= t), f.filter(pl.col("ts") <= t), "crypto")
+        scarto = rapporto._scarto(x, pl.DataFrame([r], infer_schema_length=1))[0]
+        m = bars.load(root, r["ingresso_ts"], t + 2 * regole.MIN, [key])
+        w = regole.Trade(r["lato"], r["ingresso_ts"], m["o"][0], r["atr"])
+        for ts, o, h, l, c in m.filter(pl.col("ts") < t).select("ts", "o", "h", "l", "c").iter_rows():
+            w.candela(ts, o, h, l, c)
+        ora = w.r(m.filter(pl.col("ts") >= t)["o"][0])
+        out.append(max(scarto, abs(w.mfe_r - r["mfe_r"]), abs(w.mae_r - r["mae_r"]), abs(ora - r["r_ora"])))
+    return out
+
+
+def momenti(root: Path, d: pl.DataFrame, quanti: int = 96) -> tuple[int, float]:
+    """(quanti, differenza più grande) fra i momenti salvati e quelli rifatti senza futuro."""
+    file = sorted((prova.cartella(root, "crypto") / "tenuta").glob("*.parquet"))
+    x = pl.scan_parquet(file).filter((pl.col("t") // 3_600_000 * 31 + pl.col("id")) % 9973 == 7).collect().sample(quanti, seed=4)
+    x = x.join(d.select("id", "ingresso_ts", "atr").unique("id"), on="id")
+    with ProcessPoolExecutor(6) as ex:
+        r = [v for y in ex.map(_rifai_momenti, [(root, k, z.to_dicts()) for (k,), z in x.partition_by("asset", as_dict=True).items()]) for v in y]
+    return len(r), max(r)
+
+
 def conto_coerente(p: pl.DataFrame) -> bool:
     """Mai più di 5 posizioni, mai due sullo stesso asset, mai oltre 3 volte il capitale; il capitale torna con la somma degli utili."""
     if p.is_empty():
@@ -69,8 +99,8 @@ def conto_coerente(p: pl.DataFrame) -> bool:
         aperti = [j for j in range(i + 1) if z[j] > t or j == i]
         if len(aperti) > 5 or len({asset[j] for j in aperti}) < len(aperti) or sum(q[j] for j in aperti) > 3.15:  # il capitale cambia un poco mentre sono aperte
             return False
-    ultimo = p.sort("uscita_ts", "asset")["capitale"].last()
-    return math.isclose(max(p["utile"].sum() + 10_000, 0), ultimo, rel_tol=1e-9) or math.isclose(10_000 + p["utile"].sum(), p.filter(pl.col("uscita_ts") == pl.col("uscita_ts").max())["capitale"].max(), rel_tol=1e-9)
+    fine = p.filter(pl.col("uscita_ts") == pl.col("uscita_ts").max())["capitale"].to_list()
+    return any(math.isclose(10_000 + p["utile"].sum(), x, rel_tol=1e-9) for x in fine)
 
 
 def tutti(root: Path) -> dict:

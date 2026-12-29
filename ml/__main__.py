@@ -1,4 +1,4 @@
-"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2 | giudice"""
+"""Comandi del modulo ML: python -m ml scarica | catalogo | contratti | yahoo | spread | rapporto | occasioni | rapporto2 | giudice | rapporto3"""
 from __future__ import annotations
 
 import argparse
@@ -82,6 +82,7 @@ def main() -> int:
     sub.add_parser("rapporto", help="controllo qualità, scritto in ml/docs/TAPPA1_DATI.md")
     sub.add_parser("occasioni", help="tappa 2: candidati, variabili ed esiti da tutto lo storico")
     sub.add_parser("rapporto2", help="controlli sulle occasioni, scritti in ml/docs/TAPPA2_OCCASIONI.md")
+    sub.add_parser("rapporto3", help="verdetto sui 7 criteri, scritto in ml/docs/TAPPA3_GIUDICE.md")
     p = sub.add_parser("giudice", help="tappa 3: il giudice alla prova sui mesi che non ha visto")
     p.add_argument("--gruppo", choices=("crypto", "altri"), default=None)
     p.add_argument("--passo", choices=PASSI, default=None)
@@ -112,6 +113,11 @@ def main() -> int:
         for passo in [a.passo] if a.passo else PASSI:
             for g in [a.gruppo] if a.gruppo else ("altri", "crypto"):
                 prova.esegui(g, passo, log=lambda m: print(f"{datetime.now():%H:%M:%S} {g} {passo}: {m}", flush=True))
+        return 0
+    if a.cmd == "rapporto3":
+        from ml.giudice import rapporto3
+        os.environ["POLARS_MAX_THREADS"] = "2"
+        (settings.ROOT / "ml" / "docs" / "TAPPA3_GIUDICE.md").write_text(rapporto3.report(), encoding="utf-8", newline="\n")
         return 0
     if a.cmd == "rapporto2":
         from ml.giudice import rapporto

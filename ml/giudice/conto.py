@@ -43,3 +43,8 @@ def calo_massimo(capitale: pl.Series, inizio: float = CAPITALE) -> float:
     """Discesa più grande dal massimo, sul capitale in ordine di chiusura dei trade."""
     c = pl.concat([pl.Series([inizio]), capitale.cast(pl.Float64)])
     return float((1 - c / c.cum_max()).max())
+
+
+def curva(presi: pl.DataFrame) -> pl.DataFrame:
+    """Capitale nel tempo, in ordine di chiusura."""
+    return presi.sort("uscita_ts", "asset").select("uscita_ts", capitale=CAPITALE + pl.col("utile").cum_sum())

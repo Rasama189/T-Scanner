@@ -40,3 +40,10 @@ def test_cinque_posti_e_nessuna_occasione():
 def test_calo_massimo():
     assert conto.calo_massimo(pl.Series([11_000.0, 9_900, 12_000, 9_000])) == pytest.approx(0.25)
     assert conto.calo_massimo(pl.Series([9_000.0])) == pytest.approx(0.1)  # conta anche il capitale iniziale
+
+
+def test_la_curva_segue_le_chiusure_non_gli_ingressi():
+    """Il primo trade aperto si chiude per ultimo: il capitale finale è il suo."""
+    d = occ((1, "A", 10, 90, 0.2, 100.0, 1.0, 3.0), (2, "B", 20, 30, 0.2, 100.0, 1.0, -1.0))
+    c = conto.curva(conto.simula(d))
+    assert c["uscita_ts"].to_list() == [30, 90] and c["capitale"].to_list() == pytest.approx([9_900, 10_200])

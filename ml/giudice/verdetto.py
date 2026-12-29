@@ -25,7 +25,7 @@ def confronta_uscite(d: pl.DataFrame) -> dict:
 def fasce(d: pl.DataFrame, col: str = "grezzo", n: int = 5) -> pl.DataFrame:
     """Occasioni divise in n fasce uguali secondo il giudizio, blocco per blocco: se il giudice sa scegliere, l'ultima rende di più."""
     posto = ((pl.col(col).rank("ordinal") - 1) * n // pl.len()).over("blocco") + 1
-    return d.with_columns(fascia=posto.cast(pl.Int64)).group_by("fascia").agg(righe=pl.len(), r_netto=pl.col("r_netto").mean()).sort("fascia")
+    return d.with_columns(fascia=posto.cast(pl.Int64)).group_by("fascia").agg(pl.len().alias("righe"), pl.col("r_lordo", "r_netto").mean()).sort("fascia")
 
 
 def auc(p: np.ndarray, y: np.ndarray) -> float:
@@ -64,7 +64,7 @@ def senza_giudice(d: pl.DataFrame) -> tuple[float, float]:
     r = []
     for s in range(ORDINI):
         x = conto.simula(d.with_columns(atteso=pl.Series(np.random.default_rng(s).random(d.height))), soglia=None)
-        r.append((x["r_netto"].mean(), x["capitale"][-1]))
+        r.append((x["r_netto"].mean(), conto.curva(x)["capitale"][-1]))
     return tuple(float(v) for v in np.mean(r, axis=0))
 
 
@@ -86,9 +86,9 @@ def calcola(gruppo: str, root: Path = settings.DATA) -> dict:
     d = prova.filter(pl.col("dati") == principale)
     presi, n = conto.simula(d), len(blocchi.schema(gruppo))
     libero, capitale_libero = senza_giudice(d)
-    caso = casuali.simulazioni(casuali.pesca(root, gruppo, presi))
-    if uscite["usa_modello"]:
-        raise NotImplementedError("ingressi casuali con l'uscita del modello")
+    if uscite["usa_modello"] and gruppo != "crypto":
+        raise NotImplementedError("ingressi casuali con l'uscita del modello: solo crypto, per ora")
+    caso = casuali.simulazioni(casuali.pesca_col_modello(root, presi) if uscite["usa_modello"] else casuali.pesca(root, gruppo, presi))
     crit = criteri.valuta(presi, n, float(d["r_netto"].mean()), libero, caso)
     return {"gruppo": gruppo, "blocchi": n, "uscite": uscite, "prova": d, "presi": presi, "criteri": crit, "superato": all(c.passa for c in crit),
             "libero": libero, "capitale_libero": capitale_libero, "caso": caso, "fasce": fasce(d), "liquidi": liquidi(root),

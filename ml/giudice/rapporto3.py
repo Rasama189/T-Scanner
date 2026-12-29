@@ -40,11 +40,11 @@ def _gruppo(v: dict, info: list[dict], info_uscita: list[dict]) -> list[str]:
          "| | Criterio | Esito | Com'è andata |", "|---|---|---|---|"]
     L += [f"| {c.numero} | {c.nome} | {'✅ sì' if c.passa else '❌ no'} | {spiega(c)} |" for c in v["criteri"]]
     if p.height:
-        L += ["", f"Il conto da 10.000 $ con rischio 1% finisce a **{_n(p['capitale'].last(), 0)} $**, calo massimo {P(conto.calo_massimo(p['capitale']))}. "
+        L += ["", f"Il conto da 10.000 $ con rischio 1% finisce a **{_n(conto.curva(p)['capitale'].last(), 0)} $**, calo massimo {P(conto.calo_massimo(conto.curva(p)['capitale']))}. "
               f"Lo stesso conto senza giudice, che prende i segnali come arrivano: {_n(v['capitale_libero'], 0)} $.", ""]
     L += ["", "**Sa scegliere?** Le occasioni di ogni blocco divise in cinque fasce secondo il voto del giudice, con quello che hanno reso davvero:", "",
-          "| Fascia | Occasioni | Netto medio |", "|---|---|---|"]
-    L += [f"| {f}{' (voto più basso)' if f == 1 else ' (voto più alto)' if f == 5 else ''} | {_n(k, 0)} | {R(r)} |" for f, k, r in v["fasce"].iter_rows()]
+          "| Fascia | Occasioni | Prima dei costi | Netto medio |", "|---|---|---|---|"]
+    L += [f"| {f}{' (voto più basso)' if f == 1 else ' (voto più alto)' if f == 5 else ''} | {_n(k, 0)} | {R(l)} | {R(r)} |" for f, k, l, r in v["fasce"].iter_rows()]
     L += ["", f"Capacità di riconoscere i trade vincenti: {_n(v['auc'], 3)} (0,5 = tirare a caso, 1 = perfetto).", "",
           "**Blocco per blocco.** `b` dice quanto il modello si fida di ciò che ha imparato, misurato prima della prova: 0 = per niente, 1 = del tutto.", "",
           "| Blocco | Prova | b | Trade presi | Netto medio presi | Tutti i segnali |", "|---|---|---|---|---|---|"]
@@ -87,11 +87,40 @@ def _orizzonti(root: Path) -> list[str]:
     return L
 
 
-def report(root: Path = settings.DATA, extra: str = "") -> str:
+def report(root: Path = settings.DATA) -> str:
     v = {g: verdetto.calcola(g, root) for g in ("crypto", "altri")}
     L = ["# Tappa 3: il giudice alla prova", "", f"Generato il {datetime.now():%Y-%m-%d %H:%M}.", "",
          "Il giudice ha imparato dal passato e ha votato mesi che non aveva mai visto, blocco dopo blocco. I trade presi sono quelli del conto principale simulato: "
          "guadagno atteso di almeno 0,05 R, rischio 1%, al massimo 5 posizioni e una per asset. Costi e funding sempre inclusi. 1 R = quanto si rischia in un trade.", ""]
     for g in ("crypto", "altri"):
         L += _gruppo(v[g], *(json.loads((cartella(root, g) / f"{f}.json").read_text(encoding="utf-8")) for f in ("ingressi", "giudizi")))
-    return "\n".join(L + _orizzonti(root)) + extra
+    return "\n".join(L + _orizzonti(root) + controlli(root)) + LIMITI
+
+
+def controlli(root: Path) -> list[str]:
+    k = json.loads((root / "giudice" / "controlli.json").read_text(encoding="utf-8"))
+    si = lambda x: "sì" if x else "NO"
+    m = {g: k[g]["mescolati"] for g in ("crypto", "altri")}
+    return ["## Controlli sui dati veri", "",
+            f"- **Esiti mescolati.** Tutta la catena rifatta su esiti rimescolati: correlazione {_n(m['crypto']['correlazione'], 3, True)} sulle crypto e {_n(m['altri']['correlazione'], 3, True)} sugli altri; "
+            f"occasioni accettate {P(m['crypto']['accettate'], 1)} e {P(m['altri']['accettate'], 1)}. Se avesse trovato qualcosa, ci sarebbe un errore.",
+            f"- **Futuro cambiato.** Esiti assurdi da un blocco in poi: le previsioni precedenti restano identiche (crypto {si(k['crypto']['futuro'][0])}, altri {si(k['altri']['futuro'][0])}).",
+            f"- **Momenti a trade aperto.** {k['momenti'][0]} rifatti con le sole candele già chiuse: differenza massima {k['momenti'][1]:.0e}.",
+            f"- **Uscite del modello.** {k['uscite'][0]} su {k['uscite'][1]} identiche, rifatte minuto per minuto con le regole che userà dal vivo.",
+            f"- **Conto simulato.** Mai oltre 5 posizioni, mai due sullo stesso asset, capitale che torna con la somma degli utili: {si(all(k['conto']))}.",
+            f"- **Ripetibile.** Tutti i modelli rifatti da zero danno gli stessi esiti: {si(k['ripetibile'])}.",
+            "- **Mesi sigillati mai aperti.**" if not (root / "sigillo_aperto.txt").exists() else "- **Mesi sigillati: aperti**, vedi `data/ml/sigillo_aperto.txt`.", ""]
+
+
+LIMITI = """
+## Da tenere a mente
+
+- **Il margine è piccolo rispetto al caso.** L'intervallo del criterio 1 dice quanto il risultato può dipendere dalla fortuna: finché comprende lo zero, un guadagno non è dimostrato.
+- **Il conto simulato è severo ma non perfetto:** lo stop si considera eseguito al suo prezzo più lo slittamento, e nei crolli l'esecuzione vera è peggiore (0,08-0,13 R nel minuto dello stop, misurato nella tappa 2). Il target si considera preso appena il prezzo lo tocca.
+- Gli ingressi casuali non hanno il limite delle 5 posizioni: servono solo a confrontare il momento scelto.
+- I profili dello scanner sono stati scelti anche guardando gli anni 2024-2026: i segnali di quegli anni partono avvantaggiati.
+- Le azioni sono quelle che OKX ha quotato nel 2026, quindi scelte col senno di poi: i long del passato sembrano migliori del vero.
+- Il filtro di volume e spread usa la fotografia di una sera di dicembre 2026: nel passato gli X-Perp non esistevano.
+- Con i prezzi Yahoo i trade si seguono ora per ora.
+- Per la direzione a 5 e 15 minuti il modello usa le stesse variabili orarie del giudice, senza libro ordini né scambi: misura cosa si può prevedere **con questi dati**, non in assoluto.
+"""
