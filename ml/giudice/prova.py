@@ -154,3 +154,7 @@ def esegui(gruppo: str, passo: str, root: Path = settings.DATA, log=print) -> No
         (dove / "giudizi.json").write_text(json.dumps(giudizi(root, gruppo, log)), encoding="utf-8")
     elif passo == "uscite":
         _scrivi(uscite(root, gruppo), dove / "uscite.parquet")
+    elif passo == "orizzonti":
+        from ml.giudice import orizzonti
+        orizzonti.costruisci(root, gruppo, log)
+        orizzonti.prevedi(root, gruppo, log)

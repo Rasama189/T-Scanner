@@ -16,7 +16,7 @@ from ml import settings
 from ml.dati import bulk, catalog, contracts, quality, spreads, yahoo
 from ml.dati.registry import Registry
 
-PASSI = ("ingressi", "tenuta", "giudizi", "uscite")
+PASSI = ("ingressi", "tenuta", "giudizi", "uscite", "orizzonti")
 PASSES, PAUSE = 60, 300  # giri di recupero e attesa fra uno e l'altro: copre anche ore senza rete
 
 
